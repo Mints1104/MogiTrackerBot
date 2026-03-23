@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from mogi_tracker.database import Database, MAX_MOGI_RACES
+
+
+def build_db(tmp_path: Path, name: str = "test.db") -> Database:
+    db = Database(str(tmp_path / name))
+    db.initialize()
+    return db
+
+
+def test_create_mogi_or_get_active_is_idempotent(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    first_id, created_first = db.create_mogi_or_get_active(1, 99, 12)
+    second_id, created_second = db.create_mogi_or_get_active(1, 99, 12)
+
+    assert created_first is True
+    assert created_second is False
+    assert second_id == first_id
+
+
+def test_race_cap_is_enforced_at_12(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(1, 10, 24)
+
+    for _ in range(MAX_MOGI_RACES):
+        result = db.add_race_entry(mogi_id, "BC", 1)
+        assert result.entry is not None
+
+    extra = db.add_race_entry(mogi_id, "BC", 1)
+    assert extra.entry is None
+    assert extra.reason == "limit"
+
+
+def test_stop_marks_completed_or_cancelled_based_on_12_races(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    completed_id, _ = db.create_mogi_or_get_active(1, 20, 12)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(completed_id, "rMC", 1)
+    completed = db.stop_mogi(completed_id)
+
+    cancelled_id, _ = db.create_mogi_or_get_active(1, 20, 12)
+    for _ in range(5):
+        db.add_race_entry(cancelled_id, "rMC", 1)
+    cancelled = db.stop_mogi(cancelled_id)
+
+    assert completed is not None
+    assert completed.status == "COMPLETED"
+    assert cancelled is not None
+    assert cancelled.status == "CANCELLED"
+
+
+def test_delete_race_entry_renumbers_following_races(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(1, 30, 12)
+
+    db.add_race_entry(mogi_id, "rMC", 3)
+    db.add_race_entry(mogi_id, "PS", 5)
+    db.add_race_entry(mogi_id, "BC", 2)
+
+    deleted = db.delete_race_entry(mogi_id, 2)
+    entries = db.list_entries(mogi_id)
+
+    assert deleted is True
+    assert [(e.race_number, e.track_abbr) for e in entries] == [(1, "rMC"), (2, "BC")]
+
+
+def test_track_stats_uses_completed_mogis_only(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    # Completed mogi contributes to stats.
+    done_id, _ = db.create_mogi_or_get_active(1, 40, 24)
+    db.add_race_entry(done_id, "rMC", 2)
+    db.add_race_entry(done_id, "rMC", 6)
+    for _ in range(MAX_MOGI_RACES - 2):
+        db.add_race_entry(done_id, "BC", 5)
+    db.stop_mogi(done_id)
+
+    # Cancelled mogi should not contribute.
+    cancelled_id, _ = db.create_mogi_or_get_active(1, 40, 24)
+    db.add_race_entry(cancelled_id, "rMC", 12)
+    db.stop_mogi(cancelled_id)
+
+    stats = db.get_track_stats_for_user(1, 40)
+    rmc = next(item for item in stats if item.track_abbr == "rMC")
+
+    assert rmc.races == 2
+    assert round(rmc.average_placement, 2) == 4.00
+    assert rmc.best_placement == 2
+    assert rmc.worst_placement == 6
+
+
+def test_track_stats_ordered_by_lowest_average(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    done_id, _ = db.create_mogi_or_get_active(2, 50, 24)
+    db.add_race_entry(done_id, "FO", 2)
+    db.add_race_entry(done_id, "FO", 4)
+    db.add_race_entry(done_id, "BC", 8)
+    db.add_race_entry(done_id, "BC", 10)
+    for _ in range(MAX_MOGI_RACES - 4):
+        db.add_race_entry(done_id, "PS", 6)
+    db.stop_mogi(done_id)
+
+    stats = db.get_track_stats_for_user(2, 50)
+    assert [item.track_abbr for item in stats][:3] == ["FO", "PS", "BC"]
+
+
+def test_mogi_stats_uses_completed_mogis_only(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    completed_id, _ = db.create_mogi_or_get_active(3, 60, 24)
+    db.add_race_entry(completed_id, "rMC", 2)
+    db.add_race_entry(completed_id, "rMC", 6)
+    for _ in range(MAX_MOGI_RACES - 2):
+        db.add_race_entry(completed_id, "BC", 5)
+    db.stop_mogi(completed_id)
+
+    cancelled_id, _ = db.create_mogi_or_get_active(3, 60, 24)
+    db.add_race_entry(cancelled_id, "rMC", 12)
+    db.stop_mogi(cancelled_id)
+
+    stats = db.get_mogi_stats_for_user(3, 60)
+
+    assert len(stats) == 1
+    assert stats[0].mogi_id == completed_id
+    assert stats[0].races == MAX_MOGI_RACES
+    assert round(stats[0].average_placement, 2) == 4.83
+    assert stats[0].best_placement == 2
+    assert stats[0].worst_placement == 6

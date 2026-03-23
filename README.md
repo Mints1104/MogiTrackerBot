@@ -1,0 +1,72 @@
+# Mogi Tracker Bot
+
+Discord bot for tracking Mario Kart lounge mogis.
+
+## Current status
+
+Chunk 0 and Chunk 1 MVP are implemented:
+
+- Project scaffold
+- SQLite schema and track seed
+- `/mogi_start` with gamemode validation (12/24)
+- Optional `/mogi_start debug:true` diagnostics (ephemeral follow-up)
+- Per-user active mogi enforcement
+- Free-text race parser (example: `fo 3`)
+- Confirmation output with accumulated race history
+- `/mogi_stop`
+- `/mogi_list`
+- `/mogi_delete`
+- `/mogi_edit_race`
+- `/view_mogi`
+- `/track_stats`
+- `/mogi_stats`
+
+## Setup
+
+1. Create and activate a Python environment.
+2. Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+3. Copy `.env.example` to `.env` and set `DISCORD_TOKEN`.
+4. Optional: set `COMMAND_GUILD_ID` to speed up command sync in one test server.
+5. In Discord Developer Portal, enable Message Content Intent for the bot application.
+6. Start the bot:
+
+```bash
+python bot.py
+```
+
+## Message format while active mogi is running
+
+- Format: `<track_abbreviation> <placement>`
+- Example: `fo 3`
+- You can also use full track names, for example: `faraway oasis 3`
+- Placement must be within the active mogi gamemode range.
+- Every race entry is saved immediately when you send it.
+- While active, you can remove a wrong entry by sending `delete race <number>`.
+- A mogi has a hard limit of 12 races.
+- After race 12 is recorded, the bot automatically closes and saves the mogi.
+
+## Seeded tracks and aliases
+
+- Tracks are seeded from `TRACK_SEED` in `mogi_tracker/database.py`.
+- Aliases are generated automatically from both abbreviation and full name forms.
+- Manual alias overrides can be defined in `TRACK_ALIASES`.
+
+## Next chunk
+
+- Quality-of-life and UX polish
+
+## Mogi List Rules
+
+- `/mogi_list` shows only completed mogis.
+- If a mogi is stopped before reaching 12 races, it is marked as cancelled and hidden from `/mogi_list`.
+
+## Running Tests
+
+```bash
+python -m pytest -q
+```

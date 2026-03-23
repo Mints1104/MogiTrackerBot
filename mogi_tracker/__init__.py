@@ -1,0 +1,1 @@
+"""Mogi Tracker Bot package."""
