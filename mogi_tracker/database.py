@@ -40,6 +40,7 @@ TRACK_SEED = [
     ("rCM", "Choco Mountain"),
     ("rTF", "Toad's Factory"),
     ("AH", "Acorn Heights"),
+    ("MBC", "Mario Bros Circuit")
 ]
 
 TRACK_ALIASES: dict[str, str] = {}
