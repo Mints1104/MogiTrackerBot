@@ -646,7 +646,12 @@ class Database:
             placement=row["placement"],
         )
 
-    def get_track_stats_for_user(self, guild_id: int, user_id: int) -> list[TrackStatsRow]:
+    def get_track_stats_for_user(
+        self,
+        guild_id: int,
+        user_id: int,
+        gamemode: int,
+    ) -> list[TrackStatsRow]:
         with self.connect() as conn:
             rows = conn.execute(
                 """
@@ -663,10 +668,11 @@ class Database:
                 WHERE mogis.guild_id = ?
                   AND mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
+                                    AND mogis.gamemode = ?
                 GROUP BY race_entries.track_abbr, tracks.full_name
                 ORDER BY avg_placement ASC, races DESC, race_entries.track_abbr ASC
                 """,
-                (str(guild_id), str(user_id)),
+                                (str(guild_id), str(user_id), gamemode),
             ).fetchall()
 
         return [
@@ -681,7 +687,12 @@ class Database:
             for row in rows
         ]
 
-    def get_mogi_stats_for_user(self, guild_id: int, user_id: int) -> list[MogiStatsRow]:
+    def get_mogi_stats_for_user(
+        self,
+        guild_id: int,
+        user_id: int,
+        gamemode: int,
+    ) -> list[MogiStatsRow]:
         with self.connect() as conn:
             rows = conn.execute(
                 """
@@ -698,10 +709,11 @@ class Database:
                 WHERE mogis.guild_id = ?
                   AND mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
+                                    AND mogis.gamemode = ?
                 GROUP BY mogis.id, mogis.created_at, mogis.stopped_at
                 ORDER BY mogis.id DESC
                 """,
-                (str(guild_id), str(user_id)),
+                                (str(guild_id), str(user_id), gamemode),
             ).fetchall()
 
         return [

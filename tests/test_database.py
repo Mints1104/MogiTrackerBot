@@ -85,7 +85,7 @@ def test_track_stats_uses_completed_mogis_only(tmp_path: Path) -> None:
     db.add_race_entry(cancelled_id, "rMC", 12)
     db.stop_mogi(cancelled_id)
 
-    stats = db.get_track_stats_for_user(1, 40)
+    stats = db.get_track_stats_for_user(1, 40, 24)
     rmc = next(item for item in stats if item.track_abbr == "rMC")
 
     assert rmc.races == 2
@@ -106,7 +106,7 @@ def test_track_stats_ordered_by_lowest_average(tmp_path: Path) -> None:
         db.add_race_entry(done_id, "PS", 6)
     db.stop_mogi(done_id)
 
-    stats = db.get_track_stats_for_user(2, 50)
+    stats = db.get_track_stats_for_user(2, 50, 24)
     assert [item.track_abbr for item in stats][:3] == ["FO", "PS", "BC"]
 
 
@@ -124,7 +124,12 @@ def test_mogi_stats_uses_completed_mogis_only(tmp_path: Path) -> None:
     db.add_race_entry(cancelled_id, "rMC", 12)
     db.stop_mogi(cancelled_id)
 
-    stats = db.get_mogi_stats_for_user(3, 60)
+    completed_12p_id, _ = db.create_mogi_or_get_active(3, 60, 12)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(completed_12p_id, "FO", 1)
+    db.stop_mogi(completed_12p_id)
+
+    stats = db.get_mogi_stats_for_user(3, 60, 24)
 
     assert len(stats) == 1
     assert stats[0].mogi_id == completed_id

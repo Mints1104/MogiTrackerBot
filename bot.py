@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import re
 from typing import Final
@@ -26,6 +27,156 @@ DELETE_RACE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^delete\s+race\s+(\d{1,2})$",
     flags=re.IGNORECASE,
 )
+MAX_MESSAGE_CHARS: Final[int] = 1800
+HELP_PAGE_SIZE: Final[int] = 4
+
+
+@dataclass(frozen=True)
+class HelpCommandInfo:
+    name: str
+    usage: str
+    use_case: str
+
+
+HELP_COMMANDS: list[HelpCommandInfo] = [
+    HelpCommandInfo(
+        name="mogi_start",
+        usage="/mogi_start gamemode:<12|24> [debug:<true|false>]",
+        use_case="Starts a new mogi session for you in this server.",
+    ),
+    HelpCommandInfo(
+        name="mogi_stop",
+        usage="/mogi_stop",
+        use_case="Closes your active mogi. Completed at 12 races, otherwise cancelled.",
+    ),
+    HelpCommandInfo(
+        name="mogi_list",
+        usage="/mogi_list",
+        use_case="Shows your completed mogis only.",
+    ),
+    HelpCommandInfo(
+        name="mogi_delete",
+        usage="/mogi_delete mogi_id:<id>",
+        use_case="Soft-deletes one of your mogis by ID.",
+    ),
+    HelpCommandInfo(
+        name="mogi_edit_race",
+        usage="/mogi_edit_race mogi_id:<id> race_number:<n> placement:<p> [track:<abbr|name>]",
+        use_case="Edits a specific race entry in one of your mogis.",
+    ),
+    HelpCommandInfo(
+        name="view_mogi",
+        usage="/view_mogi mogi_id:<id>",
+        use_case="Shows race-by-race history for the chosen mogi.",
+    ),
+    HelpCommandInfo(
+        name="track_stats",
+        usage="/track_stats gamemode:<12|24>",
+        use_case="Shows average, best, and worst placement by track for the selected mode.",
+    ),
+    HelpCommandInfo(
+        name="mogi_stats",
+        usage="/mogi_stats gamemode:<12|24>",
+        use_case="Shows per-mogi performance summary for the selected mode.",
+    ),
+    HelpCommandInfo(
+        name="race entry",
+        usage="<track_abbr_or_name> <placement>  e.g.  rMC 3",
+        use_case="During active mogi, records a race result immediately.",
+    ),
+    HelpCommandInfo(
+        name="delete race",
+        usage="delete race <number>  e.g.  delete race 5",
+        use_case="During active mogi, removes that race and renumbers later races.",
+    ),
+]
+
+
+class HelpPaginationView(discord.ui.View):
+    def __init__(self, pages: list[discord.Embed], author_id: int) -> None:
+        super().__init__(timeout=300)
+        self.pages = pages
+        self.author_id = author_id
+        self.page_index = 0
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        total = len(self.pages)
+        at_start = self.page_index == 0
+        at_end = self.page_index == total - 1
+
+        self.first_button.disabled = at_start
+        self.prev_button.disabled = at_start
+        self.next_button.disabled = at_end
+        self.last_button.disabled = at_end
+        self.page_button.label = f"{self.page_index + 1}/{total}"
+
+    async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "Only the user who opened this help panel can use these buttons.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    @discord.ui.button(label="<<", style=discord.ButtonStyle.blurple)
+    async def first_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if not await self._ensure_author(interaction):
+            return
+        self.page_index = 0
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+
+    @discord.ui.button(label="<", style=discord.ButtonStyle.secondary)
+    async def prev_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if not await self._ensure_author(interaction):
+            return
+        self.page_index = max(0, self.page_index - 1)
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+
+    @discord.ui.button(label="1/1", style=discord.ButtonStyle.secondary, disabled=True)
+    async def page_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if not await self._ensure_author(interaction):
+            return
+        await interaction.response.defer()
+
+    @discord.ui.button(label=">", style=discord.ButtonStyle.secondary)
+    async def next_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if not await self._ensure_author(interaction):
+            return
+        self.page_index = min(len(self.pages) - 1, self.page_index + 1)
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+
+    @discord.ui.button(label=">>", style=discord.ButtonStyle.blurple)
+    async def last_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if not await self._ensure_author(interaction):
+            return
+        self.page_index = len(self.pages) - 1
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
 
 
 def ordinal(n: int) -> str:
@@ -49,12 +200,24 @@ class MogiTrackerBot(discord.Client):
         self.register_commands()
         if self.guild_id is not None:
             guild = discord.Object(id=self.guild_id)
+            logging.info("Sync mode: guild-only command sync for guild_id=%s", self.guild_id)
             self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
         else:
+            logging.info("Sync mode: global command sync")
             await self.tree.sync()
 
     def register_commands(self) -> None:
+        @self.tree.command(name="help", description="Show command help and usage examples.")
+        async def help_command(interaction: discord.Interaction) -> None:
+            pages = build_help_embeds()
+            view = HelpPaginationView(pages, interaction.user.id)
+            await interaction.response.send_message(
+                embed=pages[0],
+                view=view,
+                ephemeral=True,
+            )
+
         @self.tree.command(name="mogi_start", description="Start tracking a new mogi.")
         @app_commands.describe(
             gamemode="Pick either 12 or 24 players",
@@ -172,7 +335,8 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            await interaction.response.send_message(format_mogi_list(mogis))
+            pages = paginate_lines("Your Mogis", format_mogi_list_lines(mogis))
+            await send_paginated_interaction(interaction, pages)
 
         @self.tree.command(name="mogi_delete", description="Delete one of your mogis by ID.")
         @app_commands.describe(mogi_id="The mogi ID shown in /mogi_list")
@@ -336,40 +500,70 @@ class MogiTrackerBot(discord.Client):
             await interaction.response.send_message(format_mogi_race_history(mogi_id, entries))
 
         @self.tree.command(name="track_stats", description="Show your average, best and worst placement by track.")
-        async def track_stats(interaction: discord.Interaction) -> None:
+        @app_commands.describe(gamemode="Choose 12 or 24 player mogi stats")
+        async def track_stats(interaction: discord.Interaction, gamemode: int) -> None:
             if interaction.guild_id is None:
                 await interaction.response.send_message(
                     "This command only works in a server.", ephemeral=True
                 )
                 return
 
-            stats = self.db.get_track_stats_for_user(interaction.guild_id, interaction.user.id)
+            if gamemode not in (12, 24):
+                await interaction.response.send_message(
+                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
+                )
+                return
+
+            stats = self.db.get_track_stats_for_user(
+                interaction.guild_id,
+                interaction.user.id,
+                gamemode,
+            )
             if not stats:
                 await interaction.response.send_message(
-                    "No completed mogi races found yet. Finish a mogi first, then try /track_stats.",
+                    f"No completed {gamemode}p mogi races found yet. Finish one first, then try /track_stats.",
                     ephemeral=True,
                 )
                 return
 
-            await interaction.response.send_message(format_track_stats(stats))
+            pages = paginate_lines(
+                f"Track Stats ({gamemode}p Completed Mogis)",
+                format_track_stats_lines(stats),
+            )
+            await send_paginated_interaction(interaction, pages)
 
         @self.tree.command(name="mogi_stats", description="Show your performance summary for each completed mogi.")
-        async def mogi_stats(interaction: discord.Interaction) -> None:
+        @app_commands.describe(gamemode="Choose 12 or 24 player mogi stats")
+        async def mogi_stats(interaction: discord.Interaction, gamemode: int) -> None:
             if interaction.guild_id is None:
                 await interaction.response.send_message(
                     "This command only works in a server.", ephemeral=True
                 )
                 return
 
-            stats = self.db.get_mogi_stats_for_user(interaction.guild_id, interaction.user.id)
+            if gamemode not in (12, 24):
+                await interaction.response.send_message(
+                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
+                )
+                return
+
+            stats = self.db.get_mogi_stats_for_user(
+                interaction.guild_id,
+                interaction.user.id,
+                gamemode,
+            )
             if not stats:
                 await interaction.response.send_message(
-                    "No completed mogis found yet. Finish a mogi first, then try /mogi_stats.",
+                    f"No completed {gamemode}p mogis found yet. Finish one first, then try /mogi_stats.",
                     ephemeral=True,
                 )
                 return
 
-            await interaction.response.send_message(format_mogi_stats(stats))
+            pages = paginate_lines(
+                f"Mogi Stats ({gamemode}p Completed Mogis)",
+                format_mogi_stats_lines(stats),
+            )
+            await send_paginated_interaction(interaction, pages)
 
     async def on_ready(self) -> None:
         logging.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "-")
@@ -506,16 +700,18 @@ def format_start_debug_message(
 
 def format_mogi_list(mogis: list[MogiSummary]) -> str:
     lines = ["Your Mogis"]
-    for item in mogis[:20]:
+    lines.extend(format_mogi_list_lines(mogis))
+
+    return "\n".join(lines)
+
+
+def format_mogi_list_lines(mogis: list[MogiSummary]) -> list[str]:
+    lines: list[str] = []
+    for item in mogis:
         lines.append(
             f"#{item.mogi_id} | {item.status} | {item.gamemode}p | Races: {item.race_count}"
         )
-
-    remaining = len(mogis) - 20
-    if remaining > 0:
-        lines.append(f"...and {remaining} more")
-
-    return "\n".join(lines)
+    return lines
 
 
 def format_mogi_race_history(mogi_id: int, entries: list[RaceEntry]) -> str:
@@ -539,6 +735,13 @@ def format_race_edit_confirmation(mogi_id: int, result: RaceEditResult) -> str:
 
 def format_track_stats(stats: list[TrackStatsRow]) -> str:
     lines = ["Track Stats (Completed Mogis)"]
+    lines.extend(format_track_stats_lines(stats))
+
+    return "\n".join(lines)
+
+
+def format_track_stats_lines(stats: list[TrackStatsRow]) -> list[str]:
+    lines: list[str] = []
     for item in stats:
         lines.append(
             "{abbr} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
@@ -550,11 +753,18 @@ def format_track_stats(stats: list[TrackStatsRow]) -> str:
             )
         )
 
-    return "\n".join(lines)
+    return lines
 
 
 def format_mogi_stats(stats: list[MogiStatsRow]) -> str:
     lines = ["Mogi Stats (Completed Mogis)"]
+    lines.extend(format_mogi_stats_lines(stats))
+
+    return "\n".join(lines)
+
+
+def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
+    lines: list[str] = []
     for item in stats:
         lines.append(
             "#{mogi_id} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
@@ -566,7 +776,72 @@ def format_mogi_stats(stats: list[MogiStatsRow]) -> str:
             )
         )
 
-    return "\n".join(lines)
+    return lines
+
+
+def paginate_lines(title: str, lines: list[str], max_chars: int = MAX_MESSAGE_CHARS) -> list[str]:
+    if not lines:
+        return [title]
+
+    pages: list[str] = []
+    current = title
+
+    for line in lines:
+        candidate = f"{current}\n{line}"
+        if len(candidate) <= max_chars:
+            current = candidate
+            continue
+
+        pages.append(current)
+        current = f"{title}\n{line}"
+
+    pages.append(current)
+    return pages
+
+
+async def send_paginated_interaction(
+    interaction: discord.Interaction,
+    pages: list[str],
+    ephemeral: bool = False,
+) -> None:
+    await interaction.response.send_message(pages[0], ephemeral=ephemeral)
+    for page in pages[1:]:
+        await interaction.followup.send(page, ephemeral=ephemeral)
+
+
+def build_help_embeds() -> list[discord.Embed]:
+    pages = chunk_help_commands(HELP_COMMANDS, HELP_PAGE_SIZE)
+    embeds: list[discord.Embed] = []
+
+    for index, page in enumerate(pages, start=1):
+        embed = discord.Embed(
+            title="Mogi Tracker Help",
+            description="Commands, usage, and quick use-cases.",
+            color=discord.Color.blue(),
+        )
+        for item in page:
+            embed.add_field(
+                name=item.name,
+                value=(
+                    f"Usage: `{item.usage}`\n"
+                    f"Use-case: {item.use_case}"
+                ),
+                inline=False,
+            )
+
+        embed.set_footer(text=f"Page {index}/{len(pages)}")
+        embeds.append(embed)
+
+    return embeds
+
+
+def chunk_help_commands(
+    commands: list[HelpCommandInfo],
+    page_size: int,
+) -> list[list[HelpCommandInfo]]:
+    if page_size <= 0:
+        raise ValueError("page_size must be greater than 0")
+    return [commands[i : i + page_size] for i in range(0, len(commands), page_size)]
 
 
 if __name__ == "__main__":

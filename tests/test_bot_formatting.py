@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from bot import (
+    HELP_COMMANDS,
+    build_help_embeds,
+    chunk_help_commands,
+    format_mogi_stats_lines,
+    format_track_stats_lines,
+    paginate_lines,
+)
+from mogi_tracker.database import MogiStatsRow, TrackStatsRow
+
+
+def test_paginate_lines_splits_when_over_limit() -> None:
+    lines = ["A" * 30, "B" * 30, "C" * 30]
+    pages = paginate_lines("Title", lines, max_chars=50)
+
+    assert len(pages) == 3
+    assert pages[0].startswith("Title\n")
+    assert pages[1].startswith("Title\n")
+    assert pages[2].startswith("Title\n")
+
+
+def test_paginate_lines_keeps_single_page_when_short() -> None:
+    lines = ["one", "two", "three"]
+    pages = paginate_lines("Title", lines, max_chars=200)
+
+    assert len(pages) == 1
+    assert pages[0] == "Title\none\ntwo\nthree"
+
+
+def test_format_track_stats_lines_contract() -> None:
+    rows = [
+        TrackStatsRow("FO", "Faraway Oasis", 3, 2.3333, 1, 4),
+        TrackStatsRow("BC", "Bowser's Castle", 2, 5.0, 4, 6),
+    ]
+    lines = format_track_stats_lines(rows)
+
+    assert lines[0] == "FO | Avg: 2.33 | Best: 1 | Worst: 4 | Races: 3"
+    assert lines[1] == "BC | Avg: 5.00 | Best: 4 | Worst: 6 | Races: 2"
+
+
+def test_format_mogi_stats_lines_contract() -> None:
+    rows = [
+        MogiStatsRow(12, 12, 3.5, 1, 8, "2026-03-23T10:00:00+00:00", "2026-03-23T10:30:00+00:00"),
+    ]
+    lines = format_mogi_stats_lines(rows)
+
+    assert lines[0] == "#12 | Avg: 3.50 | Best: 1 | Worst: 8 | Races: 12"
+
+
+def test_paginate_lines_supports_gamemode_title_labels() -> None:
+    lines = ["#1 | Avg: 3.25 | Best: 1 | Worst: 8 | Races: 12"]
+    pages = paginate_lines("Mogi Stats (24p Completed Mogis)", lines)
+
+    assert pages[0].startswith("Mogi Stats (24p Completed Mogis)")
+
+
+def test_chunk_help_commands_splits_expected_sizes() -> None:
+    chunks = chunk_help_commands(HELP_COMMANDS, page_size=4)
+
+    assert len(chunks) >= 2
+    assert len(chunks[0]) == 4
+    assert sum(len(chunk) for chunk in chunks) == len(HELP_COMMANDS)
+
+
+def test_build_help_embeds_contains_multiple_pages() -> None:
+    embeds = build_help_embeds()
+
+    assert len(embeds) >= 2
+    assert embeds[0].title == "Mogi Tracker Help"
+    assert any(field.name == "mogi_start" for field in embeds[0].fields)

@@ -10,6 +10,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - SQLite schema and track seed
 - `/mogi_start` with gamemode validation (12/24)
 - Optional `/mogi_start debug:true` diagnostics (ephemeral follow-up)
+- `/help` paginated command guide (ephemeral)
 - Per-user active mogi enforcement
 - Free-text race parser (example: `fo 3`)
 - Confirmation output with accumulated race history
@@ -18,8 +19,8 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/mogi_delete`
 - `/mogi_edit_race`
 - `/view_mogi`
-- `/track_stats`
-- `/mogi_stats`
+- `/track_stats` (with gamemode: 12 or 24)
+- `/mogi_stats` (with gamemode: 12 or 24)
 
 ## Setup
 
@@ -36,8 +37,10 @@ pip install -r requirements.txt
 6. Start the bot:
 
 ```bash
-python bot.py
+.venv\Scripts\python.exe bot.py
 ```
+
+You should see a startup log indicating command sync mode (`guild-only` when `COMMAND_GUILD_ID` is set, otherwise `global`).
 
 ## Message format while active mogi is running
 
