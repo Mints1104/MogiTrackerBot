@@ -6,6 +6,7 @@ from bot import (
     chunk_help_commands,
     format_mogi_stats_lines,
     format_track_stats_lines,
+    paginate_codeblock_lines,
     paginate_lines,
 )
 from mogi_tracker.database import MogiStatsRow, TrackStatsRow
@@ -36,8 +37,18 @@ def test_format_track_stats_lines_contract() -> None:
     ]
     lines = format_track_stats_lines(rows)
 
-    assert lines[0] == "FO | Avg: 2.33 | Best: 1 | Worst: 4 | Races: 3"
-    assert lines[1] == "BC | Avg: 5.00 | Best: 4 | Worst: 6 | Races: 2"
+    assert lines[0] == "Track |   Avg | Count | Best | Worst"
+    assert lines[1] == "-" * len(lines[0])
+    assert lines[2] == "FO    |  2.33 |     3 |    1 |     4"
+    assert lines[3] == "BC    |  5.00 |     2 |    4 |     6"
+
+
+def test_paginate_codeblock_lines_wraps_in_codeblock() -> None:
+    lines = ["Track | Avg", "FO    | 2.33"]
+    pages = paginate_codeblock_lines("Track Stats (12p)", lines)
+
+    assert pages[0].startswith("Track Stats (12p)\n```text\n")
+    assert pages[0].endswith("\n```")
 
 
 def test_format_mogi_stats_lines_contract() -> None:
@@ -46,14 +57,16 @@ def test_format_mogi_stats_lines_contract() -> None:
     ]
     lines = format_mogi_stats_lines(rows)
 
-    assert lines[0] == "#12 | Avg: 3.50 | Best: 1 | Worst: 8"
+    assert lines[0] == "Mogi |   Avg | Best | Worst"
+    assert lines[1] == "-" * len(lines[0])
+    assert lines[2] == "  12 |  3.50 |    1 |     8"
 
 
 def test_paginate_lines_supports_gamemode_title_labels() -> None:
-    lines = ["#1 | Avg: 3.25 | Best: 1 | Worst: 8"]
-    pages = paginate_lines("Mogi Stats (24p)", lines)
+    lines = ["Mogi | Avg", "1    | 3.25"]
+    pages = paginate_codeblock_lines("Mogi Stats (24p)", lines)
 
-    assert pages[0].startswith("Mogi Stats (24p)")
+    assert pages[0].startswith("Mogi Stats (24p)\n```text\n")
 
 
 def test_chunk_help_commands_splits_expected_sizes() -> None:

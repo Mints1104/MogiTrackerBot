@@ -501,9 +501,10 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            pages = paginate_lines(
+            lines = format_track_stats_lines(stats)
+            pages = paginate_codeblock_lines(
                 f"Track Stats ({gamemode}p)",
-                format_track_stats_lines(stats),
+                lines,
             )
             await send_paginated_interaction(interaction, pages)
 
@@ -534,9 +535,10 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            pages = paginate_lines(
+            lines = format_mogi_stats_lines(stats)
+            pages = paginate_codeblock_lines(
                 f"Mogi Stats ({gamemode}p)",
-                format_mogi_stats_lines(stats),
+                lines,
             )
             await send_paginated_interaction(interaction, pages)
 
@@ -700,16 +702,26 @@ def format_track_stats(stats: list[TrackStatsRow]) -> str:
 
 
 def format_track_stats_lines(stats: list[TrackStatsRow]) -> list[str]:
-    lines: list[str] = []
+    if not stats:
+        return []
+
+    track_width = max(len("Track"), max(len(item.track_abbr) for item in stats))
+    avg_width = max(len("Avg"), 5)
+    count_width = max(len("Count"), max(len(str(item.races)) for item in stats))
+    best_width = max(len("Best"), max(len(str(item.best_placement)) for item in stats))
+    worst_width = max(len("Worst"), max(len(str(item.worst_placement)) for item in stats))
+
+    header = (
+        f"{'Track':<{track_width}} | {'Avg':>{avg_width}} | {'Count':>{count_width}} | "
+        f"{'Best':>{best_width}} | {'Worst':>{worst_width}}"
+    )
+    lines: list[str] = [header, "-" * len(header)]
+
     for item in stats:
         lines.append(
-            "{abbr} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
-                abbr=item.track_abbr,
-                avg=item.average_placement,
-                best=item.best_placement,
-                worst=item.worst_placement,
-                races=item.races,
-            )
+            f"{item.track_abbr:<{track_width}} | {item.average_placement:>{avg_width}.2f} | "
+            f"{item.races:>{count_width}} | {item.best_placement:>{best_width}} | "
+            f"{item.worst_placement:>{worst_width}}"
         )
 
     return lines
@@ -723,15 +735,24 @@ def format_mogi_stats(stats: list[MogiStatsRow]) -> str:
 
 
 def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
-    lines: list[str] = []
+    if not stats:
+        return []
+
+    mogi_width = max(len("Mogi"), max(len(str(item.mogi_id)) for item in stats))
+    avg_width = max(len("Avg"), 5)
+    best_width = max(len("Best"), max(len(str(item.best_placement)) for item in stats))
+    worst_width = max(len("Worst"), max(len(str(item.worst_placement)) for item in stats))
+
+    header = (
+        f"{'Mogi':>{mogi_width}} | {'Avg':>{avg_width}} | "
+        f"{'Best':>{best_width}} | {'Worst':>{worst_width}}"
+    )
+    lines: list[str] = [header, "-" * len(header)]
+
     for item in stats:
         lines.append(
-            "#{mogi_id} | Avg: {avg:.2f} | Best: {best} | Worst: {worst}".format(
-                mogi_id=item.mogi_id,
-                avg=item.average_placement,
-                best=item.best_placement,
-                worst=item.worst_placement,
-            )
+            f"{item.mogi_id:>{mogi_width}} | {item.average_placement:>{avg_width}.2f} | "
+            f"{item.best_placement:>{best_width}} | {item.worst_placement:>{worst_width}}"
         )
 
     return lines
@@ -754,6 +775,36 @@ def paginate_lines(title: str, lines: list[str], max_chars: int = MAX_MESSAGE_CH
         current = f"{title}\n{line}"
 
     pages.append(current)
+    return pages
+
+
+def paginate_codeblock_lines(
+    title: str,
+    lines: list[str],
+    max_chars: int = MAX_MESSAGE_CHARS,
+) -> list[str]:
+    if not lines:
+        return [title]
+
+    overhead = len(f"{title}\n```text\n\n```")
+    body_limit = max(1, max_chars - overhead)
+
+    pages: list[str] = []
+    current_lines: list[str] = []
+    current_len = 0
+
+    for line in lines:
+        line_len = len(line) if not current_lines else len(line) + 1
+        if current_len + line_len <= body_limit:
+            current_lines.append(line)
+            current_len += line_len
+            continue
+
+        pages.append(f"{title}\n```text\n" + "\n".join(current_lines) + "\n```")
+        current_lines = [line]
+        current_len = len(line)
+
+    pages.append(f"{title}\n```text\n" + "\n".join(current_lines) + "\n```")
     return pages
 
 
