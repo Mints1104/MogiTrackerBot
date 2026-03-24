@@ -15,7 +15,6 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - Free-text race parser (example: `fo 3`)
 - Confirmation output with accumulated race history
 - `/mogi_stop`
-- `/mogi_list`
 - `/mogi_delete`
 - `/mogi_edit_race`
 - `/view_mogi`
@@ -63,10 +62,10 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 
 - Quality-of-life and UX polish
 
-## Mogi List Rules
+## Mogi Stats Rules
 
-- `/mogi_list` shows only completed mogis.
-- If a mogi is stopped before reaching 12 races, it is marked as cancelled and hidden from `/mogi_list`.
+- Use `/mogi_stats gamemode:12` or `/mogi_stats gamemode:24` for completed mogi history.
+- If a mogi is stopped before reaching 12 races, it is marked as cancelled and hidden from stats output.
 
 ## Running Tests
 

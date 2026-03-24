@@ -14,7 +14,6 @@ from mogi_tracker.database import (
     Database,
     MAX_MOGI_RACES,
     MogiStatsRow,
-    MogiSummary,
     RaceEditResult,
     RaceEntry,
     TrackStatsRow,
@@ -48,11 +47,6 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         name="mogi_stop",
         usage="/mogi_stop",
         use_case="Closes your active mogi. Completed at 12 races, otherwise cancelled.",
-    ),
-    HelpCommandInfo(
-        name="mogi_list",
-        usage="/mogi_list",
-        use_case="Shows your completed mogis only.",
     ),
     HelpCommandInfo(
         name="mogi_delete",
@@ -303,7 +297,7 @@ class MogiTrackerBot(discord.Client):
                             f"Mogi #{active.mogi_id} is now closed as COMPLETED.",
                                 f"Recorded races: {result.race_count}/{MAX_MOGI_RACES}.",
                             "All races were already saved as you entered them.",
-                            "Use /mogi_list to view completed mogis.",
+                            f"Use /mogi_stats gamemode:{active.gamemode} to view completed mogis.",
                         ]
                     )
                 )
@@ -314,32 +308,13 @@ class MogiTrackerBot(discord.Client):
                     [
                         f"Mogi #{active.mogi_id} is now closed as CANCELLED.",
                         f"Recorded races: {result.race_count}/{MAX_MOGI_RACES}.",
-                        "All recorded races remain stored, but this mogi will not appear in /mogi_list.",
+                        "All recorded races remain stored, but this mogi will not appear in stats.",
                     ]
                 )
             )
 
-        @self.tree.command(name="mogi_list", description="List your mogis in this server.")
-        async def mogi_list(interaction: discord.Interaction) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
-            mogis = self.db.list_mogis_for_user(interaction.guild_id, interaction.user.id)
-            if not mogis:
-                await interaction.response.send_message(
-                    "You have no mogis yet. Start one with /mogi_start.",
-                    ephemeral=True,
-                )
-                return
-
-            pages = paginate_lines("Your Mogis", format_mogi_list_lines(mogis))
-            await send_paginated_interaction(interaction, pages)
-
         @self.tree.command(name="mogi_delete", description="Delete one of your mogis by ID.")
-        @app_commands.describe(mogi_id="The mogi ID shown in /mogi_list")
+        @app_commands.describe(mogi_id="The mogi ID shown in /mogi_stats")
         async def mogi_delete(interaction: discord.Interaction, mogi_id: int) -> None:
             if interaction.guild_id is None:
                 await interaction.response.send_message(
@@ -389,7 +364,7 @@ class MogiTrackerBot(discord.Client):
                 "\n".join(
                     [
                         f"Deleted mogi #{mogi_id}.",
-                        "It will no longer appear in /mogi_list.",
+                        "It will no longer appear in /mogi_stats.",
                     ]
                 )
             )
@@ -527,7 +502,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             pages = paginate_lines(
-                f"Track Stats ({gamemode}p Completed Mogis)",
+                f"Track Stats ({gamemode}p)",
                 format_track_stats_lines(stats),
             )
             await send_paginated_interaction(interaction, pages)
@@ -560,7 +535,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             pages = paginate_lines(
-                f"Mogi Stats ({gamemode}p Completed Mogis)",
+                f"Mogi Stats ({gamemode}p)",
                 format_mogi_stats_lines(stats),
             )
             await send_paginated_interaction(interaction, pages)
@@ -659,7 +634,7 @@ class MogiTrackerBot(discord.Client):
                 "\n".join(
                     [
                         f"Mogi #{active.mogi_id} has been saved successfully.",
-                        "Use /mogi_list to view your mogi history.",
+                        f"Use /mogi_stats gamemode:{active.gamemode} to view your mogi history.",
                     ]
                 )
             )
@@ -698,22 +673,6 @@ def format_start_debug_message(
     )
 
 
-def format_mogi_list(mogis: list[MogiSummary]) -> str:
-    lines = ["Your Mogis"]
-    lines.extend(format_mogi_list_lines(mogis))
-
-    return "\n".join(lines)
-
-
-def format_mogi_list_lines(mogis: list[MogiSummary]) -> list[str]:
-    lines: list[str] = []
-    for item in mogis:
-        lines.append(
-            f"#{item.mogi_id} | {item.status} | {item.gamemode}p | Races: {item.race_count}"
-        )
-    return lines
-
-
 def format_mogi_race_history(mogi_id: int, entries: list[RaceEntry]) -> str:
     lines = [f"Mogi #{mogi_id}", "Races"]
     lines.extend(
@@ -734,7 +693,7 @@ def format_race_edit_confirmation(mogi_id: int, result: RaceEditResult) -> str:
 
 
 def format_track_stats(stats: list[TrackStatsRow]) -> str:
-    lines = ["Track Stats (Completed Mogis)"]
+    lines = ["Track Stats"]
     lines.extend(format_track_stats_lines(stats))
 
     return "\n".join(lines)
@@ -767,12 +726,11 @@ def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
     lines: list[str] = []
     for item in stats:
         lines.append(
-            "#{mogi_id} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
+            "#{mogi_id} | Avg: {avg:.2f} | Best: {best} | Worst: {worst}".format(
                 mogi_id=item.mogi_id,
                 avg=item.average_placement,
                 best=item.best_placement,
                 worst=item.worst_placement,
-                races=item.races,
             )
         )
 

@@ -61,16 +61,6 @@ class RaceEntry:
 
 
 @dataclass(frozen=True)
-class MogiSummary:
-    mogi_id: int
-    gamemode: int
-    status: str
-    race_count: int
-    created_at: str
-    stopped_at: str | None
-
-
-@dataclass(frozen=True)
 class MogiRecord:
     mogi_id: int
     gamemode: int
@@ -448,40 +438,6 @@ class Database:
                 track_abbr=row["track_abbr"],
                 track_name=row["track_name"],
                 placement=row["placement"],
-            )
-            for row in rows
-        ]
-
-    def list_mogis_for_user(self, guild_id: int, user_id: int) -> list[MogiSummary]:
-        with self.connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT
-                    mogis.id AS mogi_id,
-                    mogis.gamemode,
-                    mogis.status,
-                    mogis.created_at,
-                    mogis.stopped_at,
-                    COUNT(race_entries.id) AS race_count
-                FROM mogis
-                LEFT JOIN race_entries ON race_entries.mogi_id = mogis.id
-                WHERE mogis.guild_id = ?
-                  AND mogis.user_id = ?
-                GROUP BY mogis.id, mogis.gamemode, mogis.status, mogis.created_at, mogis.stopped_at
-                HAVING mogis.status = 'COMPLETED'
-                ORDER BY mogis.id DESC
-                """,
-                (str(guild_id), str(user_id)),
-            ).fetchall()
-
-        return [
-            MogiSummary(
-                mogi_id=row["mogi_id"],
-                gamemode=row["gamemode"],
-                status=row["status"],
-                race_count=row["race_count"],
-                created_at=row["created_at"],
-                stopped_at=row["stopped_at"],
             )
             for row in rows
         ]

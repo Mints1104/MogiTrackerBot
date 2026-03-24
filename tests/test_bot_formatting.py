@@ -46,14 +46,14 @@ def test_format_mogi_stats_lines_contract() -> None:
     ]
     lines = format_mogi_stats_lines(rows)
 
-    assert lines[0] == "#12 | Avg: 3.50 | Best: 1 | Worst: 8 | Races: 12"
+    assert lines[0] == "#12 | Avg: 3.50 | Best: 1 | Worst: 8"
 
 
 def test_paginate_lines_supports_gamemode_title_labels() -> None:
-    lines = ["#1 | Avg: 3.25 | Best: 1 | Worst: 8 | Races: 12"]
-    pages = paginate_lines("Mogi Stats (24p Completed Mogis)", lines)
+    lines = ["#1 | Avg: 3.25 | Best: 1 | Worst: 8"]
+    pages = paginate_lines("Mogi Stats (24p)", lines)
 
-    assert pages[0].startswith("Mogi Stats (24p Completed Mogis)")
+    assert pages[0].startswith("Mogi Stats (24p)")
 
 
 def test_chunk_help_commands_splits_expected_sizes() -> None:
