@@ -65,12 +65,12 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     ),
     HelpCommandInfo(
         name="track_stats",
-        usage="/track_stats gamemode:<12|24>",
+        usage="/track_stats gamemode:<12|24> [formatting:<table|pt>]",
         use_case="Shows average, best, and worst placement by track for the selected mode.",
     ),
     HelpCommandInfo(
         name="mogi_stats",
-        usage="/mogi_stats gamemode:<12|24>",
+        usage="/mogi_stats gamemode:<12|24> [formatting:<table|pt>]",
         use_case="Shows per-mogi performance summary for the selected mode.",
     ),
     HelpCommandInfo(
@@ -475,8 +475,21 @@ class MogiTrackerBot(discord.Client):
             await interaction.response.send_message(format_mogi_race_history(mogi_id, entries))
 
         @self.tree.command(name="track_stats", description="Show your average, best and worst placement by track.")
-        @app_commands.describe(gamemode="Choose 12 or 24 player mogi stats")
-        async def track_stats(interaction: discord.Interaction, gamemode: int) -> None:
+        @app_commands.describe(
+            gamemode="Choose 12 or 24 player mogi stats",
+            formatting="Output style: table (default) or pt",
+        )
+        @app_commands.choices(
+            formatting=[
+                app_commands.Choice(name="table", value="table"),
+                app_commands.Choice(name="pt", value="pt"),
+            ]
+        )
+        async def track_stats(
+            interaction: discord.Interaction,
+            gamemode: int,
+            formatting: app_commands.Choice[str] | None = None,
+        ) -> None:
             if interaction.guild_id is None:
                 await interaction.response.send_message(
                     "This command only works in a server.", ephemeral=True
@@ -501,16 +514,32 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            lines = format_track_stats_lines(stats)
-            pages = paginate_codeblock_lines(
-                f"Track Stats ({gamemode}p)",
-                lines,
-            )
+            output_mode = formatting.value if formatting is not None else "table"
+            title = f"Track Stats ({gamemode}p)"
+            if output_mode == "pt":
+                lines = format_track_stats_lines_plaintext(stats)
+                pages = paginate_lines(title, lines)
+            else:
+                lines = format_track_stats_lines(stats)
+                pages = paginate_codeblock_lines(title, lines)
             await send_paginated_interaction(interaction, pages)
 
         @self.tree.command(name="mogi_stats", description="Show your performance summary for each completed mogi.")
-        @app_commands.describe(gamemode="Choose 12 or 24 player mogi stats")
-        async def mogi_stats(interaction: discord.Interaction, gamemode: int) -> None:
+        @app_commands.describe(
+            gamemode="Choose 12 or 24 player mogi stats",
+            formatting="Output style: table (default) or pt",
+        )
+        @app_commands.choices(
+            formatting=[
+                app_commands.Choice(name="table", value="table"),
+                app_commands.Choice(name="pt", value="pt"),
+            ]
+        )
+        async def mogi_stats(
+            interaction: discord.Interaction,
+            gamemode: int,
+            formatting: app_commands.Choice[str] | None = None,
+        ) -> None:
             if interaction.guild_id is None:
                 await interaction.response.send_message(
                     "This command only works in a server.", ephemeral=True
@@ -535,11 +564,14 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            lines = format_mogi_stats_lines(stats)
-            pages = paginate_codeblock_lines(
-                f"Mogi Stats ({gamemode}p)",
-                lines,
-            )
+            output_mode = formatting.value if formatting is not None else "table"
+            title = f"Mogi Stats ({gamemode}p)"
+            if output_mode == "pt":
+                lines = format_mogi_stats_lines_plaintext(stats)
+                pages = paginate_lines(title, lines)
+            else:
+                lines = format_mogi_stats_lines(stats)
+                pages = paginate_codeblock_lines(title, lines)
             await send_paginated_interaction(interaction, pages)
 
     async def on_ready(self) -> None:
@@ -727,6 +759,22 @@ def format_track_stats_lines(stats: list[TrackStatsRow]) -> list[str]:
     return lines
 
 
+def format_track_stats_lines_plaintext(stats: list[TrackStatsRow]) -> list[str]:
+    lines: list[str] = []
+    for item in stats:
+        lines.append(
+            "{abbr} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
+                abbr=item.track_abbr,
+                avg=item.average_placement,
+                best=item.best_placement,
+                worst=item.worst_placement,
+                races=item.races,
+            )
+        )
+
+    return lines
+
+
 def format_mogi_stats(stats: list[MogiStatsRow]) -> str:
     lines = ["Mogi Stats (Completed Mogis)"]
     lines.extend(format_mogi_stats_lines(stats))
@@ -753,6 +801,21 @@ def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
         lines.append(
             f"{item.mogi_id:>{mogi_width}} | {item.average_placement:>{avg_width}.2f} | "
             f"{item.best_placement:>{best_width}} | {item.worst_placement:>{worst_width}}"
+        )
+
+    return lines
+
+
+def format_mogi_stats_lines_plaintext(stats: list[MogiStatsRow]) -> list[str]:
+    lines: list[str] = []
+    for item in stats:
+        lines.append(
+            "#{mogi_id} | Avg: {avg:.2f} | Best: {best} | Worst: {worst}".format(
+                mogi_id=item.mogi_id,
+                avg=item.average_placement,
+                best=item.best_placement,
+                worst=item.worst_placement,
+            )
         )
 
     return lines

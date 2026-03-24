@@ -72,3 +72,14 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 ```bash
 python -m pytest -q
 ```
+
+## Deploy (Oracle Always Free)
+
+- Checklist: `DEPLOY_ORACLE.md`
+- One-command setup script: `deploy/oracle_setup.sh`
+
+Example:
+
+```bash
+DISCORD_TOKEN=YOUR_TOKEN bash deploy/oracle_setup.sh
+```
