@@ -14,7 +14,7 @@ TRACK_SEED = [
     ("FO", "Faraway Oasis"),
     ("rMC", "Mario Circuit"),
     ("CC", "Crown City"),
-    ("rWsh", "Wario Shipyard"),
+    ("rWSh", "Wario Shipyard"),
     ("rDKP", "DK Pass"),
     ("RR", "Rainbow Road"),
     ("BC", "Bowser's Castle"),
