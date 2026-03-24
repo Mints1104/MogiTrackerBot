@@ -8,6 +8,9 @@ import logging
 import re
 
 MAX_MOGI_RACES = 12
+LEGACY_TRACK_ABBR_MIGRATIONS = [
+    ("rWsh", "rWSh"),
+]
 
 
 TRACK_SEED = [
@@ -207,6 +210,9 @@ class Database:
             TRACK_SEED,
         )
 
+        for old_abbr, new_abbr in LEGACY_TRACK_ABBR_MIGRATIONS:
+            self._migrate_track_abbreviation(conn, old_abbr, new_abbr)
+
         generated_aliases = self._build_generated_aliases()
         merged_aliases = dict(generated_aliases)
         merged_aliases.update(TRACK_ALIASES)
@@ -217,6 +223,41 @@ class Database:
             "INSERT INTO track_aliases (alias, abbr) VALUES (?, ?)",
             [(alias, abbr) for alias, abbr in merged_aliases.items()],
         )
+
+    def _migrate_track_abbreviation(
+        self,
+        conn: sqlite3.Connection,
+        old_abbr: str,
+        new_abbr: str,
+    ) -> None:
+        if old_abbr == new_abbr:
+            return
+
+        old_track = conn.execute(
+            "SELECT full_name FROM tracks WHERE abbr = ?",
+            (old_abbr,),
+        ).fetchone()
+        if old_track is None:
+            return
+
+        conn.execute(
+            """
+            INSERT INTO tracks (abbr, full_name)
+            VALUES (?, ?)
+            ON CONFLICT(abbr) DO NOTHING
+            """,
+            (new_abbr, old_track["full_name"]),
+        )
+
+        conn.execute(
+            "UPDATE race_entries SET track_abbr = ? WHERE track_abbr = ?",
+            (new_abbr, old_abbr),
+        )
+        conn.execute(
+            "UPDATE track_aliases SET abbr = ? WHERE abbr = ?",
+            (new_abbr, old_abbr),
+        )
+        conn.execute("DELETE FROM tracks WHERE abbr = ?", (old_abbr,))
 
     def _build_generated_aliases(self) -> dict[str, str]:
         aliases: dict[str, str] = {}

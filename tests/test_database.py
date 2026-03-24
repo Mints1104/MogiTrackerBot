@@ -137,3 +137,40 @@ def test_mogi_stats_uses_completed_mogis_only(tmp_path: Path) -> None:
     assert round(stats[0].average_placement, 2) == 4.83
     assert stats[0].best_placement == 2
     assert stats[0].worst_placement == 6
+
+
+def test_initialize_migrates_legacy_wario_shipyard_abbreviation(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO tracks (abbr, full_name) VALUES (?, ?)",
+            ("rWsh", "Wario Shipyard"),
+        )
+        cursor = conn.execute(
+            """
+            INSERT INTO mogis (guild_id, user_id, gamemode, status, created_at)
+            VALUES (?, ?, ?, 'ACTIVE', ?)
+            """,
+            ("1", "999", 12, "2026-03-24T00:00:00+00:00"),
+        )
+        mogi_id = int(cursor.lastrowid)
+        conn.execute(
+            """
+            INSERT INTO race_entries (mogi_id, race_number, track_abbr, placement, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (mogi_id, 1, "rWsh", 2, "2026-03-24T00:01:00+00:00"),
+        )
+
+    db.initialize()
+
+    migrated_entries = db.list_entries(mogi_id)
+    assert migrated_entries[0].track_abbr == "rWSh"
+
+    with db.connect() as conn:
+        legacy_track = conn.execute(
+            "SELECT 1 FROM tracks WHERE abbr = ?",
+            ("rWsh",),
+        ).fetchone()
+    assert legacy_track is None
