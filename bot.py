@@ -51,7 +51,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="mogi_delete",
         usage="/mogi_delete mogi_id:<id>",
-        use_case="Soft-deletes one of your mogis by ID.",
+        use_case="Deletes one of your mogis by ID.",
     ),
     HelpCommandInfo(
         name="mogi_edit_race",
@@ -420,7 +420,7 @@ class MogiTrackerBot(discord.Client):
                 resolved = self.db.resolve_track(track)
                 if resolved is None:
                     await interaction.response.send_message(
-                        f"Unknown track '{track}'. Use a seeded abbreviation or full track name.",
+                        f"Unknown track '{track}'. Use the track abbreviation or full track name.",
                         ephemeral=True,
                     )
                     return
@@ -482,7 +482,7 @@ class MogiTrackerBot(discord.Client):
         @app_commands.choices(
             formatting=[
                 app_commands.Choice(name="table", value="table"),
-                app_commands.Choice(name="pt", value="pt"),
+                app_commands.Choice(name="plaintext", value="plaintext"),
             ]
         )
         async def track_stats(
@@ -527,12 +527,12 @@ class MogiTrackerBot(discord.Client):
         @self.tree.command(name="mogi_stats", description="Show your performance summary for each completed mogi.")
         @app_commands.describe(
             gamemode="Choose 12 or 24 player mogi stats",
-            formatting="Output style: table (default) or pt",
+            formatting="Output style: table (default) or plaintext",
         )
         @app_commands.choices(
             formatting=[
                 app_commands.Choice(name="table", value="table"),
-                app_commands.Choice(name="pt", value="pt"),
+                app_commands.Choice(name="plaintext", value="plaintext"),
             ]
         )
         async def mogi_stats(
@@ -632,7 +632,7 @@ class MogiTrackerBot(discord.Client):
         resolved = self.db.resolve_track(raw_abbr)
         if resolved is None:
             await message.reply(
-                f"Unknown track '{raw_abbr}'. Try a seeded abbreviation (for example: rWS) or full track name (for example: Wario Stadium)."
+                f"Unknown track '{raw_abbr}'. Ensure you are using either the abbreviation (e.g: rWS) or full track name (e.g: Wario Stadium)."
             )
             return
 
