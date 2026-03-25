@@ -170,9 +170,8 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_mogis_user_status
                     ON mogis(guild_id, user_id, status);
 
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_mogi_per_user
-                    ON mogis(guild_id, user_id)
-                    WHERE status = 'ACTIVE';
+                CREATE INDEX IF NOT EXISTS idx_mogis_user_status_global
+                    ON mogis(user_id, status);
 
                 CREATE INDEX IF NOT EXISTS idx_race_entries_mogi
                     ON race_entries(mogi_id, race_number);
@@ -182,7 +181,35 @@ class Database:
                 """
             )
             self._migrate_legacy_statuses(conn)
+            self._migrate_global_user_scope(conn)
             self._seed_tracks(conn)
+
+    def _migrate_global_user_scope(self, conn: sqlite3.Connection) -> None:
+        # Keep only the newest ACTIVE mogi per user when moving from guild-scoped to global scope.
+        conn.execute(
+            """
+            UPDATE mogis
+            SET status = 'CANCELLED',
+                stopped_at = COALESCE(stopped_at, ?)
+            WHERE status = 'ACTIVE'
+              AND id NOT IN (
+                  SELECT MAX(id)
+                  FROM mogis
+                  WHERE status = 'ACTIVE'
+                  GROUP BY user_id
+              )
+            """,
+            (_utc_now(),),
+        )
+
+        conn.execute("DROP INDEX IF EXISTS idx_one_active_mogi_per_user")
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_mogi_per_user
+                ON mogis(user_id)
+                WHERE status = 'ACTIVE'
+            """
+        )
 
     def _migrate_legacy_statuses(self, conn: sqlite3.Connection) -> None:
         conn.execute(
@@ -297,13 +324,12 @@ class Database:
                 """
                 SELECT id, gamemode
                 FROM mogis
-                WHERE guild_id = ?
-                  AND user_id = ?
+                                WHERE user_id = ?
                   AND status = 'ACTIVE'
                 ORDER BY id DESC
                 LIMIT 1
                 """,
-                (str(guild_id), str(user_id)),
+                                (str(user_id),),
             ).fetchone()
         if row is None:
             return None
@@ -332,13 +358,12 @@ class Database:
                 """
                 SELECT id
                 FROM mogis
-                WHERE guild_id = ?
-                  AND user_id = ?
+                                WHERE user_id = ?
                   AND status = 'ACTIVE'
                 ORDER BY id DESC
                 LIMIT 1
                 """,
-                (str(guild_id), str(user_id)),
+                                (str(user_id),),
             ).fetchone()
 
             if active is not None:
@@ -498,11 +523,10 @@ class Database:
                 SELECT id, gamemode, status, created_at, stopped_at, deleted_at
                 FROM mogis
                 WHERE id = ?
-                  AND guild_id = ?
                   AND user_id = ?
                 LIMIT 1
                 """,
-                (mogi_id, str(guild_id), str(user_id)),
+                                (mogi_id, str(user_id)),
             ).fetchone()
 
         if row is None:
@@ -524,11 +548,10 @@ class Database:
                 UPDATE mogis
                 SET status = 'DELETED', deleted_at = ?
                 WHERE id = ?
-                  AND guild_id = ?
                   AND user_id = ?
                   AND status != 'DELETED'
                 """,
-                (_utc_now(), mogi_id, str(guild_id), str(user_id)),
+                                (_utc_now(), mogi_id, str(user_id)),
             )
             return result.rowcount > 0
 
@@ -666,14 +689,13 @@ class Database:
                 FROM race_entries
                 JOIN tracks ON tracks.abbr = race_entries.track_abbr
                 JOIN mogis ON mogis.id = race_entries.mogi_id
-                WHERE mogis.guild_id = ?
-                  AND mogis.user_id = ?
+                                WHERE mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
                                     AND mogis.gamemode = ?
                 GROUP BY race_entries.track_abbr, tracks.full_name
                 ORDER BY avg_placement ASC, races DESC, race_entries.track_abbr ASC
                 """,
-                                (str(guild_id), str(user_id), gamemode),
+                                                                (str(user_id), gamemode),
             ).fetchall()
 
         return [
@@ -707,14 +729,13 @@ class Database:
                     MAX(race_entries.placement) AS worst_placement
                 FROM mogis
                 JOIN race_entries ON race_entries.mogi_id = mogis.id
-                WHERE mogis.guild_id = ?
-                  AND mogis.user_id = ?
+                                WHERE mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
                                     AND mogis.gamemode = ?
                 GROUP BY mogis.id, mogis.created_at, mogis.stopped_at
                 ORDER BY mogis.id DESC
                 """,
-                                (str(guild_id), str(user_id), gamemode),
+                                                                (str(user_id), gamemode),
             ).fetchall()
 
         return [

@@ -220,3 +220,31 @@ def test_resolve_track_accepts_legacy_ktb_alias(tmp_path: Path) -> None:
 
     assert resolved is not None
     assert resolved[0] == "rKTB"
+
+
+def test_active_mogi_is_global_per_user_across_guilds(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    first_id, created_first = db.create_mogi_or_get_active(100, 777, 12)
+    second_id, created_second = db.create_mogi_or_get_active(200, 777, 12)
+
+    assert created_first is True
+    assert created_second is False
+    assert second_id == first_id
+
+
+def test_stats_are_global_per_user_across_guilds(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    done_id, _ = db.create_mogi_or_get_active(10, 501, 24)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(done_id, "rMC", 4)
+    db.stop_mogi(done_id)
+
+    track_stats = db.get_track_stats_for_user(99, 501, 24)
+    mogi_stats = db.get_mogi_stats_for_user(99, 501, 24)
+
+    assert len(track_stats) == 1
+    assert track_stats[0].track_abbr == "rMC"
+    assert len(mogi_stats) == 1
+    assert mogi_stats[0].mogi_id == done_id
