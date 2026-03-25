@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 import re
-from typing import Final
+from typing import Final, Optional
 
 import discord
 from discord import app_commands
@@ -381,7 +381,7 @@ class MogiTrackerBot(discord.Client):
             mogi_id: int,
             race_number: int,
             placement: int,
-            track: str | None = None,
+            track: Optional[str] = None,
         ) -> None:
             if interaction.guild_id is None:
                 await interaction.response.send_message(
@@ -488,7 +488,7 @@ class MogiTrackerBot(discord.Client):
         async def track_stats(
             interaction: discord.Interaction,
             gamemode: int,
-            formatting: app_commands.Choice[str] | None = None,
+            formatting: Optional[app_commands.Choice[str]] = None,
         ) -> None:
             if interaction.guild_id is None:
                 await interaction.response.send_message(
@@ -538,7 +538,7 @@ class MogiTrackerBot(discord.Client):
         async def mogi_stats(
             interaction: discord.Interaction,
             gamemode: int,
-            formatting: app_commands.Choice[str] | None = None,
+            formatting: Optional[app_commands.Choice[str]] = None,
         ) -> None:
             if interaction.guild_id is None:
                 await interaction.response.send_message(
