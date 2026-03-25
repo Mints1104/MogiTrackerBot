@@ -10,6 +10,7 @@ import re
 MAX_MOGI_RACES = 12
 LEGACY_TRACK_ABBR_MIGRATIONS = [
     ("rWsh", "rWSh"),
+    ("KTB", "rKTB"),
 ]
 
 
@@ -29,7 +30,7 @@ TRACK_SEED = [
     ("rAF", "Airship Fortress"),
     ("SP", "Starview Peak"),
     ("rSHS", "Sky-High Sundae"),
-    ("KTB", "Koopa Troopa Beach"),
+    ("rKTB", "Koopa Troopa Beach"),
     ("PS", "Peach Stadium"),
     ("rPB", "Peach Beach"),
     ("rDDJ", "Dino Dino Jungle"),
@@ -46,7 +47,9 @@ TRACK_SEED = [
     ("MBC", "Mario Bros Circuit")
 ]
 
-TRACK_ALIASES: dict[str, str] = {}
+TRACK_ALIASES: dict[str, str] = {
+    "KTB": "rKTB",
+}
 
 
 @dataclass(frozen=True)

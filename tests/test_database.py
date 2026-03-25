@@ -174,3 +174,49 @@ def test_initialize_migrates_legacy_wario_shipyard_abbreviation(tmp_path: Path) 
             ("rWsh",),
         ).fetchone()
     assert legacy_track is None
+
+
+def test_initialize_migrates_legacy_koopa_troopa_beach_abbreviation(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO tracks (abbr, full_name) VALUES (?, ?)",
+            ("KTB", "Koopa Troopa Beach"),
+        )
+        cursor = conn.execute(
+            """
+            INSERT INTO mogis (guild_id, user_id, gamemode, status, created_at)
+            VALUES (?, ?, ?, 'ACTIVE', ?)
+            """,
+            ("1", "888", 12, "2026-03-24T00:00:00+00:00"),
+        )
+        mogi_id = int(cursor.lastrowid)
+        conn.execute(
+            """
+            INSERT INTO race_entries (mogi_id, race_number, track_abbr, placement, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (mogi_id, 1, "KTB", 3, "2026-03-24T00:01:00+00:00"),
+        )
+
+    db.initialize()
+
+    migrated_entries = db.list_entries(mogi_id)
+    assert migrated_entries[0].track_abbr == "rKTB"
+
+    with db.connect() as conn:
+        legacy_track = conn.execute(
+            "SELECT 1 FROM tracks WHERE abbr = ?",
+            ("KTB",),
+        ).fetchone()
+    assert legacy_track is None
+
+
+def test_resolve_track_accepts_legacy_ktb_alias(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    resolved = db.resolve_track("KTB")
+
+    assert resolved is not None
+    assert resolved[0] == "rKTB"

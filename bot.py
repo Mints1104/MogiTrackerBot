@@ -250,8 +250,8 @@ class MogiTrackerBot(discord.Client):
                 "\n".join(
                     [
                         f"Started mogi #{mogi_id} ({gamemode} players).",
-                        "Now send entries like: FO 3",
-                        "I will auto-append each race and confirm your running history.",
+                        "Send entries e.g. FO 3 or Faraway Oasis 3",
+                        "Each race will be tracked and the mogi will be auto-submitted after the 12th race is entered",
                     ]
                 )
             )
