@@ -44,7 +44,17 @@ TRACK_SEED = [
     ("rCM", "Choco Mountain"),
     ("rTF", "Toad's Factory"),
     ("AH", "Acorn Heights"),
-    ("MBC", "Mario Bros Circuit")
+    ("MBC", "Mario Bros Circuit"),
+    ("rVL1", "Vanilla Lake 1"),
+    ("rGV1", "Ghost Valley 1"),
+    ("rGV2", "Ghost Valley 2"),
+    ("rGV3", "Ghost Valley 3"),
+    ("rCI1", "Choco Island 1"),
+    ("rCI2", "Choco Island 2"),
+    ("rMC1", "Mario Circuit 1"),
+    ("rMC2", "Mario Circuit 2"),
+    ("rMC3", "Mario Circuit 3"),
+    ("rKB1", "Koopa Beach 1"),
 ]
 
 TRACK_ALIASES: dict[str, str] = {
@@ -106,6 +116,23 @@ class TrackStatsRow:
     average_placement: float
     best_placement: int
     worst_placement: int
+
+
+@dataclass(frozen=True)
+class MonthlyTrackStatsRow:
+    month: str
+    track_abbr: str
+    track_name: str
+    races: int
+    average_placement: float
+    best_placement: int
+    worst_placement: int
+
+
+@dataclass(frozen=True)
+class ResetUserDataResult:
+    mogis_deleted: int
+    races_deleted: int
 
 
 @dataclass(frozen=True)
@@ -555,6 +582,26 @@ class Database:
             )
             return result.rowcount > 0
 
+    def reset_user_data(self, user_id: int) -> ResetUserDataResult:
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            races_deleted = conn.execute(
+                """
+                DELETE FROM race_entries
+                WHERE mogi_id IN (SELECT id FROM mogis WHERE user_id = ?)
+                """,
+                (str(user_id),),
+            ).rowcount
+            mogis_deleted = conn.execute(
+                "DELETE FROM mogis WHERE user_id = ?",
+                (str(user_id),),
+            ).rowcount
+
+        return ResetUserDataResult(
+            mogis_deleted=int(mogis_deleted),
+            races_deleted=int(races_deleted),
+        )
+
     def get_race_entry_for_mogi(self, mogi_id: int, race_number: int) -> RaceEntry | None:
         with self.connect() as conn:
             row = conn.execute(
@@ -700,6 +747,48 @@ class Database:
 
         return [
             TrackStatsRow(
+                track_abbr=row["track_abbr"],
+                track_name=row["track_name"],
+                races=int(row["races"]),
+                average_placement=float(row["avg_placement"]),
+                best_placement=int(row["best_placement"]),
+                worst_placement=int(row["worst_placement"]),
+            )
+            for row in rows
+        ]
+
+    def get_monthly_track_stats_for_user(
+        self,
+        guild_id: int,
+        user_id: int,
+        gamemode: int,
+    ) -> list[MonthlyTrackStatsRow]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    substr(mogis.created_at, 1, 7) AS month,
+                    race_entries.track_abbr AS track_abbr,
+                    tracks.full_name AS track_name,
+                    COUNT(*) AS races,
+                    AVG(race_entries.placement) AS avg_placement,
+                    MIN(race_entries.placement) AS best_placement,
+                    MAX(race_entries.placement) AS worst_placement
+                FROM race_entries
+                JOIN tracks ON tracks.abbr = race_entries.track_abbr
+                JOIN mogis ON mogis.id = race_entries.mogi_id
+                WHERE mogis.user_id = ?
+                  AND mogis.status = 'COMPLETED'
+                  AND mogis.gamemode = ?
+                GROUP BY month, race_entries.track_abbr, tracks.full_name
+                ORDER BY race_entries.track_abbr ASC, month ASC
+                """,
+                (str(user_id), gamemode),
+            ).fetchall()
+
+        return [
+            MonthlyTrackStatsRow(
+                month=row["month"],
                 track_abbr=row["track_abbr"],
                 track_name=row["track_name"],
                 races=int(row["races"]),

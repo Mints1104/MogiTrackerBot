@@ -14,8 +14,10 @@ from mogi_tracker.database import (
     Database,
     MAX_MOGI_RACES,
     MogiStatsRow,
+    MonthlyTrackStatsRow,
     RaceEditResult,
     RaceEntry,
+    ResetUserDataResult,
     TrackStatsRow,
 )
 
@@ -54,6 +56,11 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         use_case="Deletes one of your mogis by ID.",
     ),
     HelpCommandInfo(
+        name="mogi_reset",
+        usage="/mogi_reset confirm:<true|false>",
+        use_case="Permanently deletes ALL of your mogis and race history. Irreversible.",
+    ),
+    HelpCommandInfo(
         name="mogi_edit_race",
         usage="/mogi_edit_race mogi_id:<id> race_number:<n> placement:<p> [track:<abbr|name>]",
         use_case="Edits a specific race entry in one of your mogis.",
@@ -67,6 +74,11 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         name="track_stats",
         usage="/track_stats gamemode:<12|24> [formatting:<table|pt>]",
         use_case="Shows average, best, and worst placement by track for the selected mode.",
+    ),
+    HelpCommandInfo(
+        name="track_stats_monthly",
+        usage="/track_stats_monthly gamemode:<12|24> [formatting:<table|pt>]",
+        use_case="Shows track averages grouped by month for the selected mode.",
     ),
     HelpCommandInfo(
         name="mogi_stats",
@@ -369,6 +381,31 @@ class MogiTrackerBot(discord.Client):
                 )
             )
 
+        @self.tree.command(
+            name="mogi_reset",
+            description="Permanently delete ALL of your tracked mogi data.",
+        )
+        @app_commands.describe(
+            confirm="Set to true to confirm this irreversible action.",
+        )
+        async def mogi_reset(interaction: discord.Interaction, confirm: bool) -> None:
+            if interaction.guild_id is None:
+                await interaction.response.send_message(
+                    "This command only works in a server.", ephemeral=True
+                )
+                return
+
+            if not confirm:
+                await interaction.response.send_message(
+                    "This permanently deletes ALL your mogis and race history across every server. "
+                    "Run /mogi_reset confirm:true to proceed.",
+                    ephemeral=True,
+                )
+                return
+
+            result = self.db.reset_user_data(interaction.user.id)
+            await interaction.response.send_message(format_mogi_reset_confirmation(result))
+
         @self.tree.command(name="mogi_edit_race", description="Edit placement (and optional track) for a race.")
         @app_commands.describe(
             mogi_id="The mogi ID to edit",
@@ -482,7 +519,7 @@ class MogiTrackerBot(discord.Client):
         @app_commands.choices(
             formatting=[
                 app_commands.Choice(name="table", value="table"),
-                app_commands.Choice(name="plaintext", value="plaintext"),
+                app_commands.Choice(name="pt", value="pt"),
             ]
         )
         async def track_stats(
@@ -524,15 +561,68 @@ class MogiTrackerBot(discord.Client):
                 pages = paginate_codeblock_lines(title, lines)
             await send_paginated_interaction(interaction, pages)
 
-        @self.tree.command(name="mogi_stats", description="Show your performance summary for each completed mogi.")
+        @self.tree.command(
+            name="track_stats_monthly",
+            description="Show your track averages grouped by month.",
+        )
         @app_commands.describe(
             gamemode="Choose 12 or 24 player mogi stats",
-            formatting="Output style: table (default) or plaintext",
+            formatting="Output style: table (default) or pt",
         )
         @app_commands.choices(
             formatting=[
                 app_commands.Choice(name="table", value="table"),
-                app_commands.Choice(name="plaintext", value="plaintext"),
+                app_commands.Choice(name="pt", value="pt"),
+            ]
+        )
+        async def track_stats_monthly(
+            interaction: discord.Interaction,
+            gamemode: int,
+            formatting: Optional[app_commands.Choice[str]] = None,
+        ) -> None:
+            if interaction.guild_id is None:
+                await interaction.response.send_message(
+                    "This command only works in a server.", ephemeral=True
+                )
+                return
+
+            if gamemode not in (12, 24):
+                await interaction.response.send_message(
+                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
+                )
+                return
+
+            stats = self.db.get_monthly_track_stats_for_user(
+                interaction.guild_id,
+                interaction.user.id,
+                gamemode,
+            )
+            if not stats:
+                await interaction.response.send_message(
+                    f"No completed {gamemode}p mogi races found yet. Finish one first, then try /track_stats_monthly.",
+                    ephemeral=True,
+                )
+                return
+
+            output_mode = formatting.value if formatting is not None else "table"
+            title = f"Monthly Track Stats ({gamemode}p)"
+            if output_mode == "pt":
+                lines = format_monthly_track_stats_lines_plaintext(stats)
+                pages = paginate_lines(title, lines)
+            else:
+                lines = format_monthly_track_stats_lines(stats)
+                pages = paginate_codeblock_lines(title, lines)
+            await send_paginated_interaction(interaction, pages)
+
+        @self.tree.command(name="mogi_stats", description="Show your performance summary for each completed mogi.")
+        @app_commands.describe(
+            gamemode="Choose 12 or 24 player mogi stats",
+            formatting="Output style: table (default) or pt",
+        )
+        @app_commands.choices(
+            formatting=[
+                app_commands.Choice(name="table", value="table"),
+                app_commands.Choice(name="pt", value="pt"),
             ]
         )
         async def mogi_stats(
@@ -726,6 +816,17 @@ def format_race_edit_confirmation(mogi_id: int, result: RaceEditResult) -> str:
     )
 
 
+def format_mogi_reset_confirmation(result: ResetUserDataResult) -> str:
+    race_word = "race" if result.races_deleted == 1 else "races"
+    mogi_word = "mogi" if result.mogis_deleted == 1 else "mogis"
+    return "\n".join(
+        [
+            "Your mogi data has been reset.",
+            f"Deleted {result.mogis_deleted} {mogi_word} and {result.races_deleted} {race_word}.",
+        ]
+    )
+
+
 def format_track_stats(stats: list[TrackStatsRow]) -> str:
     lines = ["Track Stats"]
     lines.extend(format_track_stats_lines(stats))
@@ -764,6 +865,50 @@ def format_track_stats_lines_plaintext(stats: list[TrackStatsRow]) -> list[str]:
     for item in stats:
         lines.append(
             "{abbr} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
+                abbr=item.track_abbr,
+                avg=item.average_placement,
+                best=item.best_placement,
+                worst=item.worst_placement,
+                races=item.races,
+            )
+        )
+
+    return lines
+
+
+def format_monthly_track_stats_lines(stats: list[MonthlyTrackStatsRow]) -> list[str]:
+    if not stats:
+        return []
+
+    month_width = max(len("Month"), max(len(item.month) for item in stats))
+    track_width = max(len("Track"), max(len(item.track_abbr) for item in stats))
+    avg_width = max(len("Avg"), 5)
+    count_width = max(len("Count"), max(len(str(item.races)) for item in stats))
+    best_width = max(len("Best"), max(len(str(item.best_placement)) for item in stats))
+    worst_width = max(len("Worst"), max(len(str(item.worst_placement)) for item in stats))
+
+    header = (
+        f"{'Track':<{track_width}} | {'Month':<{month_width}} | {'Avg':>{avg_width}} | "
+        f"{'Count':>{count_width}} | {'Best':>{best_width}} | {'Worst':>{worst_width}}"
+    )
+    lines: list[str] = [header, "-" * len(header)]
+
+    for item in stats:
+        lines.append(
+            f"{item.track_abbr:<{track_width}} | {item.month:<{month_width}} | "
+            f"{item.average_placement:>{avg_width}.2f} | {item.races:>{count_width}} | "
+            f"{item.best_placement:>{best_width}} | {item.worst_placement:>{worst_width}}"
+        )
+
+    return lines
+
+
+def format_monthly_track_stats_lines_plaintext(stats: list[MonthlyTrackStatsRow]) -> list[str]:
+    lines: list[str] = []
+    for item in stats:
+        lines.append(
+            "{abbr} | {month} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
+                month=item.month,
                 abbr=item.track_abbr,
                 avg=item.average_placement,
                 best=item.best_placement,

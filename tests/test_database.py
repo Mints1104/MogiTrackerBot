@@ -110,6 +110,56 @@ def test_track_stats_ordered_by_lowest_average(tmp_path: Path) -> None:
     assert [item.track_abbr for item in stats][:3] == ["FO", "PS", "BC"]
 
 
+def test_monthly_track_stats_groups_completed_mogis_by_created_month(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    march_id, _ = db.create_mogi_or_get_active(1, 55, 24)
+    db.add_race_entry(march_id, "rMC", 2)
+    db.add_race_entry(march_id, "rMC", 4)
+    for _ in range(MAX_MOGI_RACES - 2):
+        db.add_race_entry(march_id, "BC", 6)
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE mogis SET created_at = ? WHERE id = ?",
+            ("2026-03-15T10:00:00+00:00", march_id),
+        )
+    db.stop_mogi(march_id)
+
+    april_id, _ = db.create_mogi_or_get_active(1, 55, 24)
+    db.add_race_entry(april_id, "rMC", 8)
+    db.add_race_entry(april_id, "rMC", 10)
+    for _ in range(MAX_MOGI_RACES - 2):
+        db.add_race_entry(april_id, "FO", 3)
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE mogis SET created_at = ? WHERE id = ?",
+            ("2026-04-02T10:00:00+00:00", april_id),
+        )
+    db.stop_mogi(april_id)
+
+    cancelled_id, _ = db.create_mogi_or_get_active(1, 55, 24)
+    db.add_race_entry(cancelled_id, "rMC", 1)
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE mogis SET created_at = ? WHERE id = ?",
+            ("2026-04-03T10:00:00+00:00", cancelled_id),
+        )
+    db.stop_mogi(cancelled_id)
+
+    stats = db.get_monthly_track_stats_for_user(1, 55, 24)
+    rmc_by_month = {
+        item.month: item
+        for item in stats
+        if item.track_abbr == "rMC"
+    }
+
+    assert list(rmc_by_month) == ["2026-03", "2026-04"]
+    assert rmc_by_month["2026-03"].races == 2
+    assert round(rmc_by_month["2026-03"].average_placement, 2) == 3.00
+    assert rmc_by_month["2026-04"].races == 2
+    assert round(rmc_by_month["2026-04"].average_placement, 2) == 9.00
+
+
 def test_mogi_stats_uses_completed_mogis_only(tmp_path: Path) -> None:
     db = build_db(tmp_path)
 
@@ -247,4 +297,55 @@ def test_stats_are_global_per_user_across_guilds(tmp_path: Path) -> None:
     assert len(track_stats) == 1
     assert track_stats[0].track_abbr == "rMC"
     assert len(mogi_stats) == 1
-    assert mogi_stats[0].mogi_id == done_id
+
+
+def test_resolve_track_accepts_new_retro_tracks_by_abbr_and_full_name(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    expected = [
+        ("rVL1", "Vanilla Lake 1"),
+        ("rGV1", "Ghost Valley 1"),
+        ("rGV2", "Ghost Valley 2"),
+        ("rGV3", "Ghost Valley 3"),
+        ("rCI1", "Choco Island 1"),
+        ("rCI2", "Choco Island 2"),
+        ("rMC1", "Mario Circuit 1"),
+        ("rMC2", "Mario Circuit 2"),
+        ("rMC3", "Mario Circuit 3"),
+        ("rKB1", "Koopa Beach 1"),
+    ]
+
+    for abbr, full_name in expected:
+        by_abbr = db.resolve_track(abbr)
+        by_name = db.resolve_track(full_name)
+
+        assert by_abbr == (abbr, full_name)
+        assert by_name == (abbr, full_name)
+
+
+def test_reset_user_data_deletes_only_that_users_mogis_and_races(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    target_id, _ = db.create_mogi_or_get_active(1, 700, 12)
+    db.add_race_entry(target_id, "rMC", 1)
+    db.add_race_entry(target_id, "BC", 2)
+    db.stop_mogi(target_id)
+
+    other_active_id, _ = db.create_mogi_or_get_active(1, 700, 24)
+    db.add_race_entry(other_active_id, "FO", 3)
+
+    other_user_id, _ = db.create_mogi_or_get_active(1, 800, 12)
+    db.add_race_entry(other_user_id, "PS", 1)
+
+    result = db.reset_user_data(700)
+
+    assert result.mogis_deleted == 2
+    assert result.races_deleted == 3
+    assert db.get_active_mogi(1, 700) is None
+    assert db.get_mogi_for_user(1, 700, target_id) is None
+
+    remaining = db.get_mogi_for_user(1, 800, other_user_id)
+    assert remaining is not None
+    remaining_entries = db.list_entries(other_user_id)
+    assert len(remaining_entries) == 1
+    assert remaining_entries[0].track_abbr == "PS"

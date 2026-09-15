@@ -4,6 +4,9 @@ from bot import (
     HELP_COMMANDS,
     build_help_embeds,
     chunk_help_commands,
+    format_mogi_reset_confirmation,
+    format_monthly_track_stats_lines_plaintext,
+    format_monthly_track_stats_lines,
     format_mogi_stats_lines_plaintext,
     format_mogi_stats_lines,
     format_track_stats_lines_plaintext,
@@ -11,7 +14,12 @@ from bot import (
     paginate_codeblock_lines,
     paginate_lines,
 )
-from mogi_tracker.database import MogiStatsRow, TrackStatsRow
+from mogi_tracker.database import (
+    MogiStatsRow,
+    MonthlyTrackStatsRow,
+    ResetUserDataResult,
+    TrackStatsRow,
+)
 
 
 def test_paginate_lines_splits_when_over_limit() -> None:
@@ -56,6 +64,30 @@ def test_format_track_stats_lines_plaintext_contract() -> None:
     assert lines[1] == "BC | Avg: 5.00 | Best: 4 | Worst: 6 | Races: 2"
 
 
+def test_format_monthly_track_stats_lines_contract() -> None:
+    rows = [
+        MonthlyTrackStatsRow("2026-04", "FO", "Faraway Oasis", 3, 2.3333, 1, 4),
+        MonthlyTrackStatsRow("2026-03", "BC", "Bowser's Castle", 2, 5.0, 4, 6),
+    ]
+    lines = format_monthly_track_stats_lines(rows)
+
+    assert lines[0] == "Track | Month   |   Avg | Count | Best | Worst"
+    assert lines[1] == "-" * len(lines[0])
+    assert lines[2] == "FO    | 2026-04 |  2.33 |     3 |    1 |     4"
+    assert lines[3] == "BC    | 2026-03 |  5.00 |     2 |    4 |     6"
+
+
+def test_format_monthly_track_stats_lines_plaintext_contract() -> None:
+    rows = [
+        MonthlyTrackStatsRow("2026-04", "FO", "Faraway Oasis", 3, 2.3333, 1, 4),
+        MonthlyTrackStatsRow("2026-03", "BC", "Bowser's Castle", 2, 5.0, 4, 6),
+    ]
+    lines = format_monthly_track_stats_lines_plaintext(rows)
+
+    assert lines[0] == "FO | 2026-04 | Avg: 2.33 | Best: 1 | Worst: 4 | Races: 3"
+    assert lines[1] == "BC | 2026-03 | Avg: 5.00 | Best: 4 | Worst: 6 | Races: 2"
+
+
 def test_paginate_codeblock_lines_wraps_in_codeblock() -> None:
     lines = ["Track | Avg", "FO    | 2.33"]
     pages = paginate_codeblock_lines("Track Stats (12p)", lines)
@@ -82,6 +114,14 @@ def test_format_mogi_stats_lines_plaintext_contract() -> None:
     lines = format_mogi_stats_lines_plaintext(rows)
 
     assert lines[0] == "#12 | Avg: 3.50 | Best: 1 | Worst: 8"
+
+
+def test_format_mogi_reset_confirmation_pluralizes_counts() -> None:
+    plural = format_mogi_reset_confirmation(ResetUserDataResult(mogis_deleted=3, races_deleted=20))
+    singular = format_mogi_reset_confirmation(ResetUserDataResult(mogis_deleted=1, races_deleted=1))
+
+    assert plural == "Your mogi data has been reset.\nDeleted 3 mogis and 20 races."
+    assert singular == "Your mogi data has been reset.\nDeleted 1 mogi and 1 race."
 
 
 def test_paginate_lines_supports_gamemode_title_labels() -> None:

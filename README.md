@@ -16,9 +16,11 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - Confirmation output with accumulated race history
 - `/mogi_stop`
 - `/mogi_delete`
+- `/mogi_reset` (irreversible: deletes all of your mogis and race history)
 - `/mogi_edit_race`
 - `/view_mogi`
 - `/track_stats` (with gamemode: 12 or 24)
+- `/track_stats_monthly` (with gamemode: 12 or 24)
 - `/mogi_stats` (with gamemode: 12 or 24)
 
 ## Setup
@@ -57,10 +59,6 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - Tracks are seeded from `TRACK_SEED` in `mogi_tracker/database.py`.
 - Aliases are generated automatically from both abbreviation and full name forms.
 - Manual alias overrides can be defined in `TRACK_ALIASES`.
-
-## Next chunk
-
-- Quality-of-life and UX polish
 
 ## Mogi Stats Rules
 
