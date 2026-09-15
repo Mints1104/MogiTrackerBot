@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from bot import (
+    ENTRY_PATTERN,
     HELP_COMMANDS,
     build_help_embeds,
     chunk_help_commands,
@@ -20,6 +21,20 @@ from mogi_tracker.database import (
     ResetUserDataResult,
     TrackStatsRow,
 )
+
+
+def test_entry_pattern_accepts_track_abbreviations_ending_in_digits() -> None:
+    match = ENTRY_PATTERN.match("rVL1 3")
+
+    assert match is not None
+    assert match.groups() == ("rVL1", "3")
+
+
+def test_entry_pattern_accepts_full_track_names_ending_in_digits() -> None:
+    match = ENTRY_PATTERN.match("Mario Circuit 1 12")
+
+    assert match is not None
+    assert match.groups() == ("Mario Circuit 1", "12")
 
 
 def test_paginate_lines_splits_when_over_limit() -> None:
