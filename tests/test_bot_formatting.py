@@ -5,19 +5,19 @@ from bot import (
     HELP_COMMANDS,
     build_help_embeds,
     chunk_help_commands,
+    current_month_key,
+    format_month_label,
     format_mogi_reset_confirmation,
-    format_monthly_track_stats_lines_plaintext,
-    format_monthly_track_stats_lines,
     format_mogi_stats_lines_plaintext,
     format_mogi_stats_lines,
     format_track_stats_lines_plaintext,
     format_track_stats_lines,
     paginate_codeblock_lines,
     paginate_lines,
+    resolve_default_month_index,
 )
 from mogi_tracker.database import (
     MogiStatsRow,
-    MonthlyTrackStatsRow,
     ResetUserDataResult,
     TrackStatsRow,
 )
@@ -79,28 +79,25 @@ def test_format_track_stats_lines_plaintext_contract() -> None:
     assert lines[1] == "BC | Avg: 5.00 | Best: 4 | Worst: 6 | Races: 2"
 
 
-def test_format_monthly_track_stats_lines_contract() -> None:
-    rows = [
-        MonthlyTrackStatsRow("2026-04", "FO", "Faraway Oasis", 3, 2.3333, 1, 4),
-        MonthlyTrackStatsRow("2026-03", "BC", "Bowser's Castle", 2, 5.0, 4, 6),
-    ]
-    lines = format_monthly_track_stats_lines(rows)
-
-    assert lines[0] == "Track | Month   |   Avg | Count | Best | Worst"
-    assert lines[1] == "-" * len(lines[0])
-    assert lines[2] == "FO    | 2026-04 |  2.33 |     3 |    1 |     4"
-    assert lines[3] == "BC    | 2026-03 |  5.00 |     2 |    4 |     6"
+def test_format_month_label_renders_full_month_name() -> None:
+    assert format_month_label("2026-04") == "April 2026"
 
 
-def test_format_monthly_track_stats_lines_plaintext_contract() -> None:
-    rows = [
-        MonthlyTrackStatsRow("2026-04", "FO", "Faraway Oasis", 3, 2.3333, 1, 4),
-        MonthlyTrackStatsRow("2026-03", "BC", "Bowser's Castle", 2, 5.0, 4, 6),
-    ]
-    lines = format_monthly_track_stats_lines_plaintext(rows)
+def test_resolve_default_month_index_prefers_current_month_when_present() -> None:
+    months = ["2026-02", "2026-03", "2026-04"]
 
-    assert lines[0] == "FO | 2026-04 | Avg: 2.33 | Best: 1 | Worst: 4 | Races: 3"
-    assert lines[1] == "BC | 2026-03 | Avg: 5.00 | Best: 4 | Worst: 6 | Races: 2"
+    assert resolve_default_month_index(months, "2026-03") == 1
+
+
+def test_resolve_default_month_index_falls_back_to_latest_month() -> None:
+    months = ["2026-02", "2026-03"]
+
+    assert resolve_default_month_index(months, "2026-06") == 1
+
+
+def test_current_month_key_matches_utc_year_month_format() -> None:
+    assert len(current_month_key()) == 7
+    assert current_month_key()[4] == "-"
 
 
 def test_paginate_codeblock_lines_wraps_in_codeblock() -> None:

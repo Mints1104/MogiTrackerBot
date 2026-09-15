@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import logging
 import re
 from typing import Final, Optional
@@ -14,7 +15,6 @@ from mogi_tracker.database import (
     Database,
     MAX_MOGI_RACES,
     MogiStatsRow,
-    MonthlyTrackStatsRow,
     RaceEditResult,
     RaceEntry,
     ResetUserDataResult,
@@ -73,12 +73,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="track_stats",
         usage="/track_stats gamemode:<12|24> [formatting:<table|pt>]",
-        use_case="Shows average, best, and worst placement by track for the selected mode.",
-    ),
-    HelpCommandInfo(
-        name="track_stats_monthly",
-        usage="/track_stats_monthly gamemode:<12|24> [formatting:<table|pt>]",
-        use_case="Shows track averages grouped by month for the selected mode.",
+        use_case="Shows placement by track, month by month. Use the buttons to page between months or switch to All Time.",
     ),
     HelpCommandInfo(
         name="mogi_stats",
@@ -191,6 +186,125 @@ def ordinal(n: int) -> str:
     else:
         suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
     return f"{n}{suffix}"
+
+
+def current_month_key() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def format_month_label(month: str) -> str:
+    return datetime.strptime(month, "%Y-%m").strftime("%B %Y")
+
+
+def resolve_default_month_index(months: list[str], current_month: str) -> int:
+    if current_month in months:
+        return months.index(current_month)
+    return len(months) - 1
+
+
+class TrackStatsView(discord.ui.View):
+    def __init__(
+        self,
+        db: Database,
+        author_id: int,
+        guild_id: int,
+        user_id: int,
+        gamemode: int,
+        output_mode: str,
+        months: list[str],
+        initial_month: str,
+    ) -> None:
+        super().__init__(timeout=300)
+        self.db = db
+        self.author_id = author_id
+        self.guild_id = guild_id
+        self.user_id = user_id
+        self.gamemode = gamemode
+        self.output_mode = output_mode
+        self.months = months
+        self.month_index = resolve_default_month_index(months, initial_month)
+        self.showing_all_time = False
+        self._update_buttons()
+
+    async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "Only the user who ran this command can use these buttons.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    def _update_buttons(self) -> None:
+        self.prev_button.disabled = self.showing_all_time or self.month_index <= 0
+        self.next_button.disabled = (
+            self.showing_all_time or self.month_index >= len(self.months) - 1
+        )
+        self.all_time_button.style = (
+            discord.ButtonStyle.green if self.showing_all_time else discord.ButtonStyle.blurple
+        )
+
+    def build_embed(self) -> discord.Embed:
+        if self.showing_all_time:
+            stats = self.db.get_track_stats_for_user(self.guild_id, self.user_id, self.gamemode)
+            period_label = "All Time"
+        else:
+            month = self.months[self.month_index]
+            stats = self.db.get_track_stats_for_user_by_month(
+                self.guild_id, self.user_id, self.gamemode, month
+            )
+            period_label = format_month_label(month)
+
+        if not stats:
+            body = "No races recorded for this period."
+        elif self.output_mode == "pt":
+            body = "\n".join(format_track_stats_lines_plaintext(stats))
+        else:
+            body = "```text\n" + "\n".join(format_track_stats_lines(stats)) + "\n```"
+
+        embed = discord.Embed(
+            title=f"Track Stats ({self.gamemode}p)",
+            description=body,
+            color=discord.Color.blurple(),
+        )
+        embed.set_footer(text=period_label)
+        return embed
+
+    @discord.ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary)
+    async def prev_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if not await self._ensure_author(interaction):
+            return
+        self.month_index = max(0, self.month_index - 1)
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="All Time", style=discord.ButtonStyle.blurple)
+    async def all_time_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if not await self._ensure_author(interaction):
+            return
+        self.showing_all_time = not self.showing_all_time
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+    async def next_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if not await self._ensure_author(interaction):
+            return
+        self.month_index = min(len(self.months) - 1, self.month_index + 1)
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
 
 class MogiTrackerBot(discord.Client):
@@ -539,12 +653,12 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            stats = self.db.get_track_stats_for_user(
+            months = self.db.get_track_stats_months_for_user(
                 interaction.guild_id,
                 interaction.user.id,
                 gamemode,
             )
-            if not stats:
+            if not months:
                 await interaction.response.send_message(
                     f"No completed {gamemode}p mogi races found yet. Finish one first, then try /track_stats.",
                     ephemeral=True,
@@ -552,67 +666,17 @@ class MogiTrackerBot(discord.Client):
                 return
 
             output_mode = formatting.value if formatting is not None else "table"
-            title = f"Track Stats ({gamemode}p)"
-            if output_mode == "pt":
-                lines = format_track_stats_lines_plaintext(stats)
-                pages = paginate_lines(title, lines)
-            else:
-                lines = format_track_stats_lines(stats)
-                pages = paginate_codeblock_lines(title, lines)
-            await send_paginated_interaction(interaction, pages)
-
-        @self.tree.command(
-            name="track_stats_monthly",
-            description="Show your track averages grouped by month.",
-        )
-        @app_commands.describe(
-            gamemode="Choose 12 or 24 player mogi stats",
-            formatting="Output style: table (default) or pt",
-        )
-        @app_commands.choices(
-            formatting=[
-                app_commands.Choice(name="table", value="table"),
-                app_commands.Choice(name="pt", value="pt"),
-            ]
-        )
-        async def track_stats_monthly(
-            interaction: discord.Interaction,
-            gamemode: int,
-            formatting: Optional[app_commands.Choice[str]] = None,
-        ) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
-            if gamemode not in (12, 24):
-                await interaction.response.send_message(
-                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
-                )
-                return
-
-            stats = self.db.get_monthly_track_stats_for_user(
-                interaction.guild_id,
-                interaction.user.id,
-                gamemode,
+            view = TrackStatsView(
+                db=self.db,
+                author_id=interaction.user.id,
+                guild_id=interaction.guild_id,
+                user_id=interaction.user.id,
+                gamemode=gamemode,
+                output_mode=output_mode,
+                months=months,
+                initial_month=current_month_key(),
             )
-            if not stats:
-                await interaction.response.send_message(
-                    f"No completed {gamemode}p mogi races found yet. Finish one first, then try /track_stats_monthly.",
-                    ephemeral=True,
-                )
-                return
-
-            output_mode = formatting.value if formatting is not None else "table"
-            title = f"Monthly Track Stats ({gamemode}p)"
-            if output_mode == "pt":
-                lines = format_monthly_track_stats_lines_plaintext(stats)
-                pages = paginate_lines(title, lines)
-            else:
-                lines = format_monthly_track_stats_lines(stats)
-                pages = paginate_codeblock_lines(title, lines)
-            await send_paginated_interaction(interaction, pages)
+            await interaction.response.send_message(embed=view.build_embed(), view=view)
 
         @self.tree.command(name="mogi_stats", description="Show your performance summary for each completed mogi.")
         @app_commands.describe(
@@ -865,50 +929,6 @@ def format_track_stats_lines_plaintext(stats: list[TrackStatsRow]) -> list[str]:
     for item in stats:
         lines.append(
             "{abbr} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
-                abbr=item.track_abbr,
-                avg=item.average_placement,
-                best=item.best_placement,
-                worst=item.worst_placement,
-                races=item.races,
-            )
-        )
-
-    return lines
-
-
-def format_monthly_track_stats_lines(stats: list[MonthlyTrackStatsRow]) -> list[str]:
-    if not stats:
-        return []
-
-    month_width = max(len("Month"), max(len(item.month) for item in stats))
-    track_width = max(len("Track"), max(len(item.track_abbr) for item in stats))
-    avg_width = max(len("Avg"), 5)
-    count_width = max(len("Count"), max(len(str(item.races)) for item in stats))
-    best_width = max(len("Best"), max(len(str(item.best_placement)) for item in stats))
-    worst_width = max(len("Worst"), max(len(str(item.worst_placement)) for item in stats))
-
-    header = (
-        f"{'Track':<{track_width}} | {'Month':<{month_width}} | {'Avg':>{avg_width}} | "
-        f"{'Count':>{count_width}} | {'Best':>{best_width}} | {'Worst':>{worst_width}}"
-    )
-    lines: list[str] = [header, "-" * len(header)]
-
-    for item in stats:
-        lines.append(
-            f"{item.track_abbr:<{track_width}} | {item.month:<{month_width}} | "
-            f"{item.average_placement:>{avg_width}.2f} | {item.races:>{count_width}} | "
-            f"{item.best_placement:>{best_width}} | {item.worst_placement:>{worst_width}}"
-        )
-
-    return lines
-
-
-def format_monthly_track_stats_lines_plaintext(stats: list[MonthlyTrackStatsRow]) -> list[str]:
-    lines: list[str] = []
-    for item in stats:
-        lines.append(
-            "{abbr} | {month} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
-                month=item.month,
                 abbr=item.track_abbr,
                 avg=item.average_placement,
                 best=item.best_placement,

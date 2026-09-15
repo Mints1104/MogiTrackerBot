@@ -110,7 +110,7 @@ def test_track_stats_ordered_by_lowest_average(tmp_path: Path) -> None:
     assert [item.track_abbr for item in stats][:3] == ["FO", "PS", "BC"]
 
 
-def test_monthly_track_stats_groups_completed_mogis_by_created_month(tmp_path: Path) -> None:
+def test_track_stats_months_and_by_month_scope_to_completed_mogis(tmp_path: Path) -> None:
     db = build_db(tmp_path)
 
     march_id, _ = db.create_mogi_or_get_active(1, 55, 24)
@@ -146,18 +146,18 @@ def test_monthly_track_stats_groups_completed_mogis_by_created_month(tmp_path: P
         )
     db.stop_mogi(cancelled_id)
 
-    stats = db.get_monthly_track_stats_for_user(1, 55, 24)
-    rmc_by_month = {
-        item.month: item
-        for item in stats
-        if item.track_abbr == "rMC"
-    }
+    months = db.get_track_stats_months_for_user(1, 55, 24)
+    assert months == ["2026-03", "2026-04"]
 
-    assert list(rmc_by_month) == ["2026-03", "2026-04"]
-    assert rmc_by_month["2026-03"].races == 2
-    assert round(rmc_by_month["2026-03"].average_placement, 2) == 3.00
-    assert rmc_by_month["2026-04"].races == 2
-    assert round(rmc_by_month["2026-04"].average_placement, 2) == 9.00
+    march_stats = db.get_track_stats_for_user_by_month(1, 55, 24, "2026-03")
+    march_rmc = next(item for item in march_stats if item.track_abbr == "rMC")
+    assert march_rmc.races == 2
+    assert round(march_rmc.average_placement, 2) == 3.00
+
+    april_stats = db.get_track_stats_for_user_by_month(1, 55, 24, "2026-04")
+    april_rmc = next(item for item in april_stats if item.track_abbr == "rMC")
+    assert april_rmc.races == 2
+    assert round(april_rmc.average_placement, 2) == 9.00
 
 
 def test_mogi_stats_uses_completed_mogis_only(tmp_path: Path) -> None:

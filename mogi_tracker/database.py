@@ -119,17 +119,6 @@ class TrackStatsRow:
 
 
 @dataclass(frozen=True)
-class MonthlyTrackStatsRow:
-    month: str
-    track_abbr: str
-    track_name: str
-    races: int
-    average_placement: float
-    best_placement: int
-    worst_placement: int
-
-
-@dataclass(frozen=True)
 class ResetUserDataResult:
     mogis_deleted: int
     races_deleted: int
@@ -757,17 +746,38 @@ class Database:
             for row in rows
         ]
 
-    def get_monthly_track_stats_for_user(
+    def get_track_stats_months_for_user(
         self,
         guild_id: int,
         user_id: int,
         gamemode: int,
-    ) -> list[MonthlyTrackStatsRow]:
+    ) -> list[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT substr(created_at, 1, 7) AS month
+                FROM mogis
+                WHERE user_id = ?
+                  AND status = 'COMPLETED'
+                  AND gamemode = ?
+                ORDER BY month ASC
+                """,
+                (str(user_id), gamemode),
+            ).fetchall()
+
+        return [row["month"] for row in rows]
+
+    def get_track_stats_for_user_by_month(
+        self,
+        guild_id: int,
+        user_id: int,
+        gamemode: int,
+        month: str,
+    ) -> list[TrackStatsRow]:
         with self.connect() as conn:
             rows = conn.execute(
                 """
                 SELECT
-                    substr(mogis.created_at, 1, 7) AS month,
                     race_entries.track_abbr AS track_abbr,
                     tracks.full_name AS track_name,
                     COUNT(*) AS races,
@@ -780,15 +790,15 @@ class Database:
                 WHERE mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
                   AND mogis.gamemode = ?
-                GROUP BY month, race_entries.track_abbr, tracks.full_name
-                ORDER BY race_entries.track_abbr ASC, month ASC
+                  AND substr(mogis.created_at, 1, 7) = ?
+                GROUP BY race_entries.track_abbr, tracks.full_name
+                ORDER BY avg_placement ASC, races DESC, race_entries.track_abbr ASC
                 """,
-                (str(user_id), gamemode),
+                (str(user_id), gamemode, month),
             ).fetchall()
 
         return [
-            MonthlyTrackStatsRow(
-                month=row["month"],
+            TrackStatsRow(
                 track_abbr=row["track_abbr"],
                 track_name=row["track_name"],
                 races=int(row["races"]),

@@ -19,8 +19,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/mogi_reset` (irreversible: deletes all of your mogis and race history)
 - `/mogi_edit_race`
 - `/view_mogi`
-- `/track_stats` (with gamemode: 12 or 24)
-- `/track_stats_monthly` (with gamemode: 12 or 24)
+- `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, or switch to All Time
 - `/mogi_stats` (with gamemode: 12 or 24)
 
 ## Setup
