@@ -119,6 +119,14 @@ class TrackStatsRow:
 
 
 @dataclass(frozen=True)
+class TrackHistoryPoint:
+    mogi_id: int
+    race_number: int
+    placement: int
+    played_at: str
+
+
+@dataclass(frozen=True)
 class ResetUserDataResult:
     mogis_deleted: int
     races_deleted: int
@@ -809,6 +817,42 @@ class Database:
             for row in rows
         ]
 
+    def get_track_history_for_user(
+        self,
+        guild_id: int,
+        user_id: int,
+        gamemode: int,
+        track_abbr: str,
+    ) -> list[TrackHistoryPoint]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    race_entries.mogi_id AS mogi_id,
+                    race_entries.race_number AS race_number,
+                    race_entries.placement AS placement,
+                    race_entries.created_at AS played_at
+                FROM race_entries
+                JOIN mogis ON mogis.id = race_entries.mogi_id
+                WHERE mogis.user_id = ?
+                  AND mogis.status = 'COMPLETED'
+                  AND mogis.gamemode = ?
+                  AND race_entries.track_abbr = ?
+                ORDER BY race_entries.mogi_id ASC, race_entries.race_number ASC
+                """,
+                (str(user_id), gamemode, track_abbr),
+            ).fetchall()
+
+        return [
+            TrackHistoryPoint(
+                mogi_id=int(row["mogi_id"]),
+                race_number=int(row["race_number"]),
+                placement=int(row["placement"]),
+                played_at=row["played_at"],
+            )
+            for row in rows
+        ]
+
     def get_mogi_stats_for_user(
         self,
         guild_id: int,
@@ -832,7 +876,7 @@ class Database:
                   AND mogis.status = 'COMPLETED'
                                     AND mogis.gamemode = ?
                 GROUP BY mogis.id, mogis.created_at, mogis.stopped_at
-                ORDER BY mogis.id DESC
+                ORDER BY mogis.id ASC
                 """,
                                                                 (str(user_id), gamemode),
             ).fetchall()

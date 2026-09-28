@@ -20,7 +20,8 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/mogi_edit_race`
 - `/view_mogi`
 - `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, or switch to All Time
-- `/mogi_stats` (with gamemode: 12 or 24)
+- `/track_history` (track + gamemode) — graph of your placements on one track over time
+- `/mogi_stats` (with gamemode: 12 or 24) — 30 mogis per page, opens on your latest
 
 ## Setup
 

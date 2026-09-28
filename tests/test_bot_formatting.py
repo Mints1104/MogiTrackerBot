@@ -4,23 +4,41 @@ from bot import (
     ENTRY_PATTERN,
     HELP_COMMANDS,
     build_help_embeds,
-    chunk_help_commands,
+    build_mogi_stats_embeds,
+    chunk_items,
     current_month_key,
     format_month_label,
     format_mogi_reset_confirmation,
     format_mogi_stats_lines_plaintext,
     format_mogi_stats_lines,
+    format_track_history_summary,
     format_track_stats_lines_plaintext,
     format_track_stats_lines,
-    paginate_codeblock_lines,
-    paginate_lines,
+    match_track_choices,
     resolve_default_month_index,
 )
 from mogi_tracker.database import (
     MogiStatsRow,
     ResetUserDataResult,
+    TrackHistoryPoint,
     TrackStatsRow,
 )
+
+
+def make_mogi_row(mogi_id: int) -> MogiStatsRow:
+    return MogiStatsRow(mogi_id, 12, 5.0, 1, 9, "2026-03-23T10:00:00+00:00", None)
+
+
+def make_history(placements: list[int]) -> list[TrackHistoryPoint]:
+    return [
+        TrackHistoryPoint(
+            mogi_id=index + 1,
+            race_number=1,
+            placement=placement,
+            played_at=f"2026-03-{index + 1:02d}T10:00:00+00:00",
+        )
+        for index, placement in enumerate(placements)
+    ]
 
 
 def test_entry_pattern_accepts_track_abbreviations_ending_in_digits() -> None:
@@ -35,24 +53,6 @@ def test_entry_pattern_accepts_full_track_names_ending_in_digits() -> None:
 
     assert match is not None
     assert match.groups() == ("Mario Circuit 1", "12")
-
-
-def test_paginate_lines_splits_when_over_limit() -> None:
-    lines = ["A" * 30, "B" * 30, "C" * 30]
-    pages = paginate_lines("Title", lines, max_chars=50)
-
-    assert len(pages) == 3
-    assert pages[0].startswith("Title\n")
-    assert pages[1].startswith("Title\n")
-    assert pages[2].startswith("Title\n")
-
-
-def test_paginate_lines_keeps_single_page_when_short() -> None:
-    lines = ["one", "two", "three"]
-    pages = paginate_lines("Title", lines, max_chars=200)
-
-    assert len(pages) == 1
-    assert pages[0] == "Title\none\ntwo\nthree"
 
 
 def test_format_track_stats_lines_contract() -> None:
@@ -100,14 +100,6 @@ def test_current_month_key_matches_utc_year_month_format() -> None:
     assert current_month_key()[4] == "-"
 
 
-def test_paginate_codeblock_lines_wraps_in_codeblock() -> None:
-    lines = ["Track | Avg", "FO    | 2.33"]
-    pages = paginate_codeblock_lines("Track Stats (12p)", lines)
-
-    assert pages[0].startswith("Track Stats (12p)\n```text\n")
-    assert pages[0].endswith("\n```")
-
-
 def test_format_mogi_stats_lines_contract() -> None:
     rows = [
         MogiStatsRow(12, 12, 3.5, 1, 8, "2026-03-23T10:00:00+00:00", "2026-03-23T10:30:00+00:00"),
@@ -128,6 +120,63 @@ def test_format_mogi_stats_lines_plaintext_contract() -> None:
     assert lines[0] == "#12 | Avg: 3.50 | Best: 1 | Worst: 8"
 
 
+def test_build_mogi_stats_embeds_splits_into_pages_of_30_oldest_first() -> None:
+    rows = [make_mogi_row(mogi_id) for mogi_id in range(1, 66)]
+
+    embeds = build_mogi_stats_embeds(rows, 12, "table")
+
+    assert len(embeds) == 3
+    assert embeds[0].footer.text == "Mogis 1–30 of 65 (oldest → newest)"
+    assert embeds[-1].footer.text == "Mogis 61–65 of 65 (oldest → newest)"
+    assert embeds[-1].description.startswith("```text\n")
+    assert "  65 |" in embeds[-1].description
+    assert "  30 |" not in embeds[-1].description
+
+
+def test_build_mogi_stats_embeds_plaintext_mode() -> None:
+    embeds = build_mogi_stats_embeds([make_mogi_row(7)], 24, "pt")
+
+    assert len(embeds) == 1
+    assert embeds[0].title == "Mogi Stats (24p)"
+    assert embeds[0].description == "#7 | Avg: 5.00 | Best: 1 | Worst: 9"
+
+
+def test_format_track_history_summary_reports_recent_trend() -> None:
+    placements = [8] * 10 + [2] * 10
+
+    summary = format_track_history_summary(make_history(placements))
+
+    assert summary.splitlines() == [
+        "Races: 20",
+        "Average: 5.00",
+        "Best: 2nd · Worst: 8th",
+        "Last 10 average: 2.00 (3.00 better than overall)",
+        "Played: 2026-03-01 → 2026-03-20",
+    ]
+
+
+def test_format_track_history_summary_skips_trend_with_few_races() -> None:
+    summary = format_track_history_summary(make_history([3, 5]))
+
+    assert "Last 10" not in summary
+    assert summary.splitlines()[0] == "Races: 2"
+
+
+def test_match_track_choices_filters_by_abbreviation() -> None:
+    assert [abbr for abbr, _ in match_track_choices("gv")] == ["rGV1", "rGV2", "rGV3"]
+
+
+def test_match_track_choices_ranks_prefix_matches_first() -> None:
+    abbrs = [abbr for abbr, _ in match_track_choices("b")]
+
+    assert abbrs[:2] == ["BC", "BCi"]
+    assert "rPB" in abbrs
+
+
+def test_match_track_choices_caps_empty_query_at_discord_limit() -> None:
+    assert len(match_track_choices("")) == 25
+
+
 def test_format_mogi_reset_confirmation_pluralizes_counts() -> None:
     plural = format_mogi_reset_confirmation(ResetUserDataResult(mogis_deleted=3, races_deleted=20))
     singular = format_mogi_reset_confirmation(ResetUserDataResult(mogis_deleted=1, races_deleted=1))
@@ -136,15 +185,8 @@ def test_format_mogi_reset_confirmation_pluralizes_counts() -> None:
     assert singular == "Your mogi data has been reset.\nDeleted 1 mogi and 1 race."
 
 
-def test_paginate_lines_supports_gamemode_title_labels() -> None:
-    lines = ["Mogi | Avg", "1    | 3.25"]
-    pages = paginate_codeblock_lines("Mogi Stats (24p)", lines)
-
-    assert pages[0].startswith("Mogi Stats (24p)\n```text\n")
-
-
-def test_chunk_help_commands_splits_expected_sizes() -> None:
-    chunks = chunk_help_commands(HELP_COMMANDS, page_size=4)
+def test_chunk_items_splits_expected_sizes() -> None:
+    chunks = chunk_items(HELP_COMMANDS, page_size=4)
 
     assert len(chunks) >= 2
     assert len(chunks[0]) == 4

@@ -1,23 +1,28 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import io
 import logging
 import re
-from typing import Final, Optional
+from typing import Final, Optional, TypeVar
 
 import discord
 from discord import app_commands
 from dotenv import load_dotenv
 
+from mogi_tracker.charts import render_track_history_chart
 from mogi_tracker.config import load_settings
 from mogi_tracker.database import (
     Database,
     MAX_MOGI_RACES,
+    TRACK_SEED,
     MogiStatsRow,
     RaceEditResult,
     RaceEntry,
     ResetUserDataResult,
+    TrackHistoryPoint,
     TrackStatsRow,
 )
 
@@ -28,8 +33,12 @@ DELETE_RACE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^delete\s+race\s+(\d{1,2})$",
     flags=re.IGNORECASE,
 )
-MAX_MESSAGE_CHARS: Final[int] = 1800
 HELP_PAGE_SIZE: Final[int] = 4
+MOGI_STATS_PAGE_SIZE: Final[int] = 30
+AUTOCOMPLETE_LIMIT: Final[int] = 25
+RECENT_RACES_WINDOW: Final[int] = 10
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -76,9 +85,14 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         use_case="Shows placement by track, month by month. Use the buttons to page between months or switch to All Time.",
     ),
     HelpCommandInfo(
+        name="track_history",
+        usage="/track_history track:<abbr|name> gamemode:<12|24>",
+        use_case="Graphs your placements on one track over time, with a 5-race moving average.",
+    ),
+    HelpCommandInfo(
         name="mogi_stats",
         usage="/mogi_stats gamemode:<12|24> [formatting:<table|pt>]",
-        use_case="Shows per-mogi performance summary for the selected mode.",
+        use_case="Shows per-mogi performance, 30 per page. Opens on your latest mogis; use the buttons to page back.",
     ),
     HelpCommandInfo(
         name="race entry",
@@ -93,12 +107,17 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
 ]
 
 
-class HelpPaginationView(discord.ui.View):
-    def __init__(self, pages: list[discord.Embed], author_id: int) -> None:
+class EmbedPaginationView(discord.ui.View):
+    def __init__(
+        self,
+        pages: list[discord.Embed],
+        author_id: int,
+        start_index: int = 0,
+    ) -> None:
         super().__init__(timeout=300)
         self.pages = pages
         self.author_id = author_id
-        self.page_index = 0
+        self.page_index = start_index
         self._update_buttons()
 
     def _update_buttons(self) -> None:
@@ -115,7 +134,7 @@ class HelpPaginationView(discord.ui.View):
     async def _ensure_author(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
             await interaction.response.send_message(
-                "Only the user who opened this help panel can use these buttons.",
+                "Only the user who ran this command can use these buttons.",
                 ephemeral=True,
             )
             return False
@@ -331,7 +350,7 @@ class MogiTrackerBot(discord.Client):
         @self.tree.command(name="help", description="Show command help and usage examples.")
         async def help_command(interaction: discord.Interaction) -> None:
             pages = build_help_embeds()
-            view = HelpPaginationView(pages, interaction.user.id)
+            view = EmbedPaginationView(pages, interaction.user.id)
             await interaction.response.send_message(
                 embed=pages[0],
                 view=view,
@@ -719,14 +738,77 @@ class MogiTrackerBot(discord.Client):
                 return
 
             output_mode = formatting.value if formatting is not None else "table"
-            title = f"Mogi Stats ({gamemode}p)"
-            if output_mode == "pt":
-                lines = format_mogi_stats_lines_plaintext(stats)
-                pages = paginate_lines(title, lines)
-            else:
-                lines = format_mogi_stats_lines(stats)
-                pages = paginate_codeblock_lines(title, lines)
-            await send_paginated_interaction(interaction, pages)
+            pages = build_mogi_stats_embeds(stats, gamemode, output_mode)
+            view = EmbedPaginationView(
+                pages,
+                interaction.user.id,
+                start_index=len(pages) - 1,
+            )
+            await interaction.response.send_message(embed=pages[-1], view=view)
+
+        @self.tree.command(
+            name="track_history",
+            description="Graph your placements on one track over time.",
+        )
+        @app_commands.describe(
+            track="Track abbreviation or full name",
+            gamemode="Choose 12 or 24 player mogi stats",
+        )
+        @app_commands.autocomplete(track=track_autocomplete)
+        async def track_history(
+            interaction: discord.Interaction,
+            track: str,
+            gamemode: int,
+        ) -> None:
+            if interaction.guild_id is None:
+                await interaction.response.send_message(
+                    "This command only works in a server.", ephemeral=True
+                )
+                return
+
+            if gamemode not in (12, 24):
+                await interaction.response.send_message(
+                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
+                )
+                return
+
+            resolved = self.db.resolve_track(track)
+            if resolved is None:
+                await interaction.response.send_message(
+                    f"Unknown track '{track}'. Use the track abbreviation or full track name.",
+                    ephemeral=True,
+                )
+                return
+            track_abbr, track_name = resolved
+
+            points = self.db.get_track_history_for_user(
+                interaction.guild_id,
+                interaction.user.id,
+                gamemode,
+                track_abbr,
+            )
+            if not points:
+                await interaction.response.send_message(
+                    f"No completed {gamemode}p races on {track_abbr} yet.",
+                    ephemeral=True,
+                )
+                return
+
+            await interaction.response.defer()
+            png = await asyncio.to_thread(
+                render_track_history_chart,
+                [point.placement for point in points],
+                f"{track_abbr} — {track_name} ({gamemode}p)",
+                gamemode,
+            )
+            chart = discord.File(io.BytesIO(png), filename="track_history.png")
+            embed = discord.Embed(
+                title=f"Track History: {track_name} ({gamemode}p)",
+                description=format_track_history_summary(points),
+                color=discord.Color.blurple(),
+            )
+            embed.set_image(url="attachment://track_history.png")
+            await interaction.followup.send(embed=embed, file=chart)
 
     async def on_ready(self) -> None:
         logging.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "-")
@@ -986,68 +1068,85 @@ def format_mogi_stats_lines_plaintext(stats: list[MogiStatsRow]) -> list[str]:
     return lines
 
 
-def paginate_lines(title: str, lines: list[str], max_chars: int = MAX_MESSAGE_CHARS) -> list[str]:
-    if not lines:
-        return [title]
+def build_mogi_stats_embeds(
+    stats: list[MogiStatsRow],
+    gamemode: int,
+    output_mode: str,
+) -> list[discord.Embed]:
+    pages = chunk_items(stats, MOGI_STATS_PAGE_SIZE)
+    embeds: list[discord.Embed] = []
 
-    pages: list[str] = []
-    current = title
+    for index, page in enumerate(pages):
+        if output_mode == "pt":
+            body = "\n".join(format_mogi_stats_lines_plaintext(page))
+        else:
+            body = "```text\n" + "\n".join(format_mogi_stats_lines(page)) + "\n```"
 
-    for line in lines:
-        candidate = f"{current}\n{line}"
-        if len(candidate) <= max_chars:
-            current = candidate
-            continue
+        first = index * MOGI_STATS_PAGE_SIZE + 1
+        last = first + len(page) - 1
+        embed = discord.Embed(
+            title=f"Mogi Stats ({gamemode}p)",
+            description=body,
+            color=discord.Color.blurple(),
+        )
+        embed.set_footer(text=f"Mogis {first}–{last} of {len(stats)} (oldest → newest)")
+        embeds.append(embed)
 
-        pages.append(current)
-        current = f"{title}\n{line}"
-
-    pages.append(current)
-    return pages
-
-
-def paginate_codeblock_lines(
-    title: str,
-    lines: list[str],
-    max_chars: int = MAX_MESSAGE_CHARS,
-) -> list[str]:
-    if not lines:
-        return [title]
-
-    overhead = len(f"{title}\n```text\n\n```")
-    body_limit = max(1, max_chars - overhead)
-
-    pages: list[str] = []
-    current_lines: list[str] = []
-    current_len = 0
-
-    for line in lines:
-        line_len = len(line) if not current_lines else len(line) + 1
-        if current_len + line_len <= body_limit:
-            current_lines.append(line)
-            current_len += line_len
-            continue
-
-        pages.append(f"{title}\n```text\n" + "\n".join(current_lines) + "\n```")
-        current_lines = [line]
-        current_len = len(line)
-
-    pages.append(f"{title}\n```text\n" + "\n".join(current_lines) + "\n```")
-    return pages
+    return embeds
 
 
-async def send_paginated_interaction(
+def format_track_history_summary(points: list[TrackHistoryPoint]) -> str:
+    placements = [point.placement for point in points]
+    overall = sum(placements) / len(placements)
+    lines = [
+        f"Races: {len(placements)}",
+        f"Average: {overall:.2f}",
+        f"Best: {ordinal(min(placements))} · Worst: {ordinal(max(placements))}",
+    ]
+
+    if len(placements) > RECENT_RACES_WINDOW:
+        recent = placements[-RECENT_RACES_WINDOW:]
+        recent_avg = sum(recent) / len(recent)
+        delta = round(overall - recent_avg, 2)
+        if delta > 0:
+            trend = f"{delta:.2f} better than overall"
+        elif delta < 0:
+            trend = f"{-delta:.2f} worse than overall"
+        else:
+            trend = "same as overall"
+        lines.append(f"Last {RECENT_RACES_WINDOW} average: {recent_avg:.2f} ({trend})")
+
+    lines.append(f"Played: {points[0].played_at[:10]} → {points[-1].played_at[:10]}")
+    return "\n".join(lines)
+
+
+def match_track_choices(query: str, limit: int = AUTOCOMPLETE_LIMIT) -> list[tuple[str, str]]:
+    needle = query.strip().lower()
+    matches = [
+        (abbr, name)
+        for abbr, name in TRACK_SEED
+        if needle in abbr.lower() or needle in name.lower()
+    ]
+    matches.sort(
+        key=lambda item: not (
+            item[0].lower().startswith(needle) or item[1].lower().startswith(needle)
+        )
+    )
+    return matches[:limit]
+
+
+async def track_autocomplete(
     interaction: discord.Interaction,
-    pages: list[str],
-    ephemeral: bool = False,
-) -> None:
-    await interaction.response.send_message(pages[0], ephemeral=ephemeral)
-    for page in pages[1:]:
-        await interaction.followup.send(page, ephemeral=ephemeral)
+    current: str,
+) -> list[app_commands.Choice[str]]:
+    return [
+        app_commands.Choice(name=f"{abbr} — {name}", value=abbr)
+        for abbr, name in match_track_choices(current)
+    ]
 
 
 def build_help_embeds() -> list[discord.Embed]:
-    pages = chunk_help_commands(HELP_COMMANDS, HELP_PAGE_SIZE)
+    pages = chunk_items(HELP_COMMANDS, HELP_PAGE_SIZE)
     embeds: list[discord.Embed] = []
 
     for index, page in enumerate(pages, start=1):
@@ -1072,13 +1171,10 @@ def build_help_embeds() -> list[discord.Embed]:
     return embeds
 
 
-def chunk_help_commands(
-    commands: list[HelpCommandInfo],
-    page_size: int,
-) -> list[list[HelpCommandInfo]]:
+def chunk_items(items: list[T], page_size: int) -> list[list[T]]:
     if page_size <= 0:
         raise ValueError("page_size must be greater than 0")
-    return [commands[i : i + page_size] for i in range(0, len(commands), page_size)]
+    return [items[i : i + page_size] for i in range(0, len(items), page_size)]
 
 
 if __name__ == "__main__":

@@ -189,6 +189,58 @@ def test_mogi_stats_uses_completed_mogis_only(tmp_path: Path) -> None:
     assert stats[0].worst_placement == 6
 
 
+def test_mogi_stats_are_ordered_oldest_first(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    mogi_ids = []
+    for _ in range(3):
+        mogi_id, _ = db.create_mogi_or_get_active(3, 61, 12)
+        for _ in range(MAX_MOGI_RACES):
+            db.add_race_entry(mogi_id, "FO", 1)
+        db.stop_mogi(mogi_id)
+        mogi_ids.append(mogi_id)
+
+    stats = db.get_mogi_stats_for_user(3, 61, 12)
+
+    assert [item.mogi_id for item in stats] == mogi_ids
+
+
+def test_track_history_returns_completed_races_on_one_track_in_order(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    first_id, _ = db.create_mogi_or_get_active(4, 62, 12)
+    db.add_race_entry(first_id, "rMC1", 7)
+    db.add_race_entry(first_id, "FO", 1)
+    db.add_race_entry(first_id, "rMC1", 5)
+    for _ in range(MAX_MOGI_RACES - 3):
+        db.add_race_entry(first_id, "BC", 6)
+    db.stop_mogi(first_id)
+
+    second_id, _ = db.create_mogi_or_get_active(4, 62, 12)
+    db.add_race_entry(second_id, "rMC1", 2)
+    for _ in range(MAX_MOGI_RACES - 1):
+        db.add_race_entry(second_id, "BC", 6)
+    db.stop_mogi(second_id)
+
+    cancelled_id, _ = db.create_mogi_or_get_active(4, 62, 12)
+    db.add_race_entry(cancelled_id, "rMC1", 12)
+    db.stop_mogi(cancelled_id)
+
+    other_mode_id, _ = db.create_mogi_or_get_active(4, 62, 24)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(other_mode_id, "rMC1", 20)
+    db.stop_mogi(other_mode_id)
+
+    history = db.get_track_history_for_user(4, 62, 12, "rMC1")
+
+    assert [(point.mogi_id, point.race_number, point.placement) for point in history] == [
+        (first_id, 1, 7),
+        (first_id, 3, 5),
+        (second_id, 1, 2),
+    ]
+    assert history[0].played_at
+
+
 def test_initialize_migrates_legacy_wario_shipyard_abbreviation(tmp_path: Path) -> None:
     db = build_db(tmp_path)
 
