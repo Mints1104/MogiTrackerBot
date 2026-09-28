@@ -1,0 +1,66 @@
+# MogiTrackerBot
+
+Discord bot (discord.py 2.5) that tracks a user's Mario Kart World lounge mogis in SQLite:
+race-by-race placements entered as chat messages, plus stats and charts via slash commands.
+
+## Layout
+
+- `bot.py` — Discord client. Slash commands live in `MogiTrackerBot.register_commands`; free-text
+  race entry is parsed in `on_message` (`ENTRY_PATTERN`, `DELETE_RACE_PATTERN`). Also holds the button
+  views (`EmbedPaginationView`, `TrackStatsView`), `resolve_course` (track-or-route lookup), autocomplete,
+  formatting helpers, and `HELP_COMMANDS` (the `/help` content).
+- `mogi_tracker/database.py` — schema, startup migrations (`Database.initialize`), `TRACK_SEED`, all queries.
+- `mogi_tracker/routes.py` — the 202 Mario Kart World routes (connectors), keyed by destination, plus
+  route parsing (`split_route`).
+- `mogi_tracker/charts.py` — matplotlib rendering for `/track_history`.
+- `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`, `LOG_LEVEL`).
+- `tests/` — pytest; DB tests use a fresh SQLite file per test.
+
+## Commands
+
+```bash
+# tests (the default Windows temp dir is not writable for pytest here, hence --basetemp)
+.venv/Scripts/python.exe -m pytest -q --basetemp=.pytest_tmp
+rm -rf .pytest_tmp
+
+# run locally (needs .env with DISCORD_TOKEN)
+.venv/Scripts/python.exe bot.py
+```
+
+## Rules and gotchas
+
+- **Production runs Python 3.9.** discord.py evaluates slash-command parameter annotations at runtime, so
+  command signatures must use `Optional[X]`, not `X | None`. Elsewhere `X | None` is fine thanks to
+  `from __future__ import annotations`. No `match` statements. Pin dependencies to versions that support
+  3.9 (e.g. matplotlib 3.9.4 is the last release for 3.9).
+- Users are scoped globally by `user_id`; the `guild_id` parameters on DB methods are kept for API shape
+  but not used in queries. One active mogi per user.
+- Only `COMPLETED` mogis (12 races) count toward stats; `CANCELLED` and `DELETED` are excluded.
+- Tracks and routes share the `tracks` table, distinguished by `kind` (`'track'` / `'route'`). Route
+  abbreviations look like `WS→rKTB`. Stats queries take a `kind` argument so the two never mix.
+- Schema changes need an idempotent `_migrate_*` step in `Database.initialize`; the production DB is
+  long-lived and there is no migration tool.
+- Adding a track: append to `TRACK_SEED` (aliases are generated from abbr and full name). Renaming an
+  abbreviation: add to `LEGACY_TRACK_ABBR_MIGRATIONS` so existing race entries move over.
+- Routes: `ROUTES_BY_DESTINATION` mirrors the table on https://www.mariowiki.com/Route. `tests/test_routes.py`
+  asserts the wiki's published figures (202 routes, per-destination counts, the 10 one-way routes); update
+  both together if a game update adds routes. The SNES courses (rMC1-3, rGV1-3, rCI1-2, rVL1, rKB1) have none.
+- When adding or changing a command or entry format, update `HELP_COMMANDS` in `bot.py` and the README.
+- Stats views render into embeds (description limit 4096 chars); `/mogi_stats` pages 30 mogis at a time.
+- Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
+  `asyncio.to_thread` and pyplot's global state is not thread-safe.
+- `__pycache__/*.pyc` files are tracked in git for historical reasons; don't stage them.
+
+## Deploying
+
+The bot runs as the `mogitracker` systemd service on an Oracle Cloud VM (see `DEPLOY_ORACLE.md`).
+Deploys copy changed files over with `scp`, then restart the service:
+
+1. `scp` changed files (`bot.py`, `mogi_tracker/*.py`, `requirements.txt`) into the app directory,
+   keeping the same relative paths.
+2. If `requirements.txt` changed: `./.venv/bin/pip install -r requirements.txt` on the VM.
+3. `sudo systemctl restart mogitracker`, then check `sudo journalctl -u mogitracker -n 30 --no-pager`
+   for `Logged in as ...` and no tracebacks.
+
+Slash commands sync globally unless `COMMAND_GUILD_ID` is set, so new commands can take up to an hour
+to appear in Discord. Host, user and key path are in `CLAUDE.local.md` (not committed).

@@ -7,7 +7,11 @@ from pathlib import Path
 import logging
 import re
 
+from mogi_tracker.routes import ROUTES, route_abbr
+
 MAX_MOGI_RACES = 12
+TRACK_KIND = "track"
+ROUTE_KIND = "route"
 LEGACY_TRACK_ABBR_MIGRATIONS = [
     ("rWsh", "rWSh"),
     ("KTB", "rKTB"),
@@ -160,7 +164,8 @@ class Database:
                 """
                 CREATE TABLE IF NOT EXISTS tracks (
                     abbr TEXT PRIMARY KEY,
-                    full_name TEXT NOT NULL
+                    full_name TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'track'
                 );
 
                 CREATE TABLE IF NOT EXISTS track_aliases (
@@ -206,7 +211,13 @@ class Database:
             )
             self._migrate_legacy_statuses(conn)
             self._migrate_global_user_scope(conn)
+            self._migrate_track_kind(conn)
             self._seed_tracks(conn)
+
+    def _migrate_track_kind(self, conn: sqlite3.Connection) -> None:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)")}
+        if "kind" not in columns:
+            conn.execute("ALTER TABLE tracks ADD COLUMN kind TEXT NOT NULL DEFAULT 'track'")
 
     def _migrate_global_user_scope(self, conn: sqlite3.Connection) -> None:
         # Keep only the newest ACTIVE mogi per user when moving from guild-scoped to global scope.
@@ -255,13 +266,22 @@ class Database:
     def _seed_tracks(self, conn: sqlite3.Connection) -> None:
         self._warn_on_problematic_seeds()
 
+        track_names = dict(TRACK_SEED)
+        route_rows = [
+            (
+                route_abbr(origin, destination),
+                f"{track_names[origin]} → {track_names[destination]}",
+                ROUTE_KIND,
+            )
+            for origin, destination in ROUTES
+        ]
         conn.executemany(
             """
-            INSERT INTO tracks (abbr, full_name)
-            VALUES (?, ?)
-            ON CONFLICT(abbr) DO UPDATE SET full_name = excluded.full_name
+            INSERT INTO tracks (abbr, full_name, kind)
+            VALUES (?, ?, ?)
+            ON CONFLICT(abbr) DO UPDATE SET full_name = excluded.full_name, kind = excluded.kind
             """,
-            TRACK_SEED,
+            [(abbr, name, TRACK_KIND) for abbr, name in TRACK_SEED] + route_rows,
         )
 
         for old_abbr, new_abbr in LEGACY_TRACK_ABBR_MIGRATIONS:
@@ -719,6 +739,7 @@ class Database:
         guild_id: int,
         user_id: int,
         gamemode: int,
+        kind: str = TRACK_KIND,
     ) -> list[TrackStatsRow]:
         with self.connect() as conn:
             rows = conn.execute(
@@ -733,13 +754,14 @@ class Database:
                 FROM race_entries
                 JOIN tracks ON tracks.abbr = race_entries.track_abbr
                 JOIN mogis ON mogis.id = race_entries.mogi_id
-                                WHERE mogis.user_id = ?
+                WHERE mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
-                                    AND mogis.gamemode = ?
+                  AND mogis.gamemode = ?
+                  AND tracks.kind = ?
                 GROUP BY race_entries.track_abbr, tracks.full_name
                 ORDER BY avg_placement ASC, races DESC, race_entries.track_abbr ASC
                 """,
-                                                                (str(user_id), gamemode),
+                (str(user_id), gamemode, kind),
             ).fetchall()
 
         return [
@@ -781,6 +803,7 @@ class Database:
         user_id: int,
         gamemode: int,
         month: str,
+        kind: str = TRACK_KIND,
     ) -> list[TrackStatsRow]:
         with self.connect() as conn:
             rows = conn.execute(
@@ -799,10 +822,11 @@ class Database:
                   AND mogis.status = 'COMPLETED'
                   AND mogis.gamemode = ?
                   AND substr(mogis.created_at, 1, 7) = ?
+                  AND tracks.kind = ?
                 GROUP BY race_entries.track_abbr, tracks.full_name
                 ORDER BY avg_placement ASC, races DESC, race_entries.track_abbr ASC
                 """,
-                (str(user_id), gamemode, month),
+                (str(user_id), gamemode, month, kind),
             ).fetchall()
 
         return [

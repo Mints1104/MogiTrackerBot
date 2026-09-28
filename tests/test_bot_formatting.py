@@ -14,7 +14,7 @@ from bot import (
     format_track_history_summary,
     format_track_stats_lines_plaintext,
     format_track_stats_lines,
-    match_track_choices,
+    match_course_choices,
     resolve_default_month_index,
 )
 from mogi_tracker.database import (
@@ -162,19 +162,65 @@ def test_format_track_history_summary_skips_trend_with_few_races() -> None:
     assert summary.splitlines()[0] == "Races: 2"
 
 
-def test_match_track_choices_filters_by_abbreviation() -> None:
-    assert [abbr for abbr, _ in match_track_choices("gv")] == ["rGV1", "rGV2", "rGV3"]
+def test_match_course_choices_filters_by_abbreviation() -> None:
+    assert [abbr for abbr, _ in match_course_choices("gv")] == ["rGV1", "rGV2", "rGV3"]
 
 
-def test_match_track_choices_ranks_prefix_matches_first() -> None:
-    abbrs = [abbr for abbr, _ in match_track_choices("b")]
+def test_match_course_choices_ranks_prefix_matches_first() -> None:
+    abbrs = [abbr for abbr, _ in match_course_choices("b")]
 
     assert abbrs[:2] == ["BC", "BCi"]
-    assert "rPB" in abbrs
 
 
-def test_match_track_choices_caps_empty_query_at_discord_limit() -> None:
-    assert len(match_track_choices("")) == 25
+def test_match_course_choices_caps_empty_query_at_discord_limit() -> None:
+    assert len(match_course_choices("")) == 25
+
+
+def test_match_course_choices_shows_full_route_names() -> None:
+    choices = dict(match_course_choices("WS→"))
+
+    assert choices["WS→rKTB"] == "Whistlestop Summit → Koopa Troopa Beach"
+
+
+def test_match_course_choices_matches_route_shaped_queries() -> None:
+    assert [abbr for abbr, _ in match_course_choices("WS -> KTB")] == ["WS→rKTB"]
+    assert [abbr for abbr, _ in match_course_choices("whistlestop to koopa")] == ["WS→rKTB"]
+
+
+def test_match_course_choices_ranks_routes_whose_start_prefix_matches_first() -> None:
+    abbrs = [abbr for abbr, _ in match_course_choices("ws to k")]
+
+    assert abbrs[:2] == ["WS→DKS", "WS→rKTB"]
+    assert "rMMM→rDKP" in abbrs
+
+
+def test_match_course_choices_lists_all_routes_from_start_when_end_is_empty() -> None:
+    abbrs = [abbr for abbr, _ in match_course_choices("DKS -> ")]
+
+    assert abbrs == ["DKS→CC", "DKS→MBC", "DKS→PS", "DKS→WS", "DKS→rDH", "DKS→rKTB"]
+
+
+def test_entry_pattern_accepts_route_entries() -> None:
+    assert ENTRY_PATTERN.match("WS -> KTB 3").groups() == ("WS -> KTB", "3")
+    assert ENTRY_PATTERN.match("WS→rKTB 12").groups() == ("WS→rKTB", "12")
+    assert ENTRY_PATTERN.match("Whistlestop Summit to Koopa Troopa Beach 7").groups() == (
+        "Whistlestop Summit to Koopa Troopa Beach",
+        "7",
+    )
+
+
+def test_entry_pattern_accepts_great_block_ruins_full_name() -> None:
+    assert ENTRY_PATTERN.match("Great ? Block Ruins 4").groups() == ("Great ? Block Ruins", "4")
+
+
+def test_format_track_stats_lines_uses_route_label() -> None:
+    lines = format_track_stats_lines(
+        [TrackStatsRow("WS→rKTB", "Whistlestop Summit → Koopa Troopa Beach", 3, 4.0, 2, 6)],
+        "Route",
+    )
+
+    assert lines[0] == "Route   |   Avg | Count | Best | Worst"
+    assert lines[2] == "WS→rKTB |  4.00 |     3 |    2 |     6"
 
 
 def test_format_mogi_reset_confirmation_pluralizes_counts() -> None:

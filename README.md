@@ -19,8 +19,9 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/mogi_reset` (irreversible: deletes all of your mogis and race history)
 - `/mogi_edit_race`
 - `/view_mogi`
-- `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, or switch to All Time
-- `/track_history` (track + gamemode) — graph of your placements on one track over time
+- `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes
+- `/track_history` (track or route + gamemode) — graph of your placements over time
+- Route (connector) races, e.g. `WS -> KTB 3`
 - `/mogi_stats` (with gamemode: 12 or 24) — 30 mogis per page, opens on your latest
 
 ## Setup
@@ -48,6 +49,12 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - Format: `<track_abbreviation> <placement>`
 - Example: `fo 3`
 - You can also use full track names, for example: `faraway oasis 3`
+- Routes (driving from one track into the next) use `<start> -> <end> <placement>`, e.g. `WS -> KTB 3`.
+  `to`, `>`, `=>` and `→` also work as the separator, and either side can be an abbreviation or full name
+  (`Whistlestop Summit to Koopa Troopa Beach 3`). Routes are stored as `WS→rKTB` and tracked separately
+  from the 3-lap track.
+- Only the 202 real Mario Kart World routes are accepted; anything else is rejected with the list of valid
+  destinations from that start track. The SNES courses have no routes.
 - Placement must be within the active mogi gamemode range.
 - Every race entry is saved immediately when you send it.
 - While active, you can remove a wrong entry by sending `delete race <number>`.
@@ -59,6 +66,8 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - Tracks are seeded from `TRACK_SEED` in `mogi_tracker/database.py`.
 - Aliases are generated automatically from both abbreviation and full name forms.
 - Manual alias overrides can be defined in `TRACK_ALIASES`.
+- Routes are defined in `mogi_tracker/routes.py` (sourced from [mariowiki.com/Route](https://www.mariowiki.com/Route))
+  and seeded into the same `tracks` table with `kind = 'route'`.
 
 ## Mogi Stats Rules
 

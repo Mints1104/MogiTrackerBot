@@ -17,6 +17,8 @@ from mogi_tracker.config import load_settings
 from mogi_tracker.database import (
     Database,
     MAX_MOGI_RACES,
+    ROUTE_KIND,
+    TRACK_KIND,
     TRACK_SEED,
     MogiStatsRow,
     RaceEditResult,
@@ -25,9 +27,17 @@ from mogi_tracker.database import (
     TrackHistoryPoint,
     TrackStatsRow,
 )
+from mogi_tracker.routes import (
+    ROUTE_SEPARATOR,
+    ROUTES,
+    destinations_from,
+    is_valid_route,
+    route_abbr,
+    split_route,
+)
 
 ENTRY_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^([A-Za-z][A-Za-z0-9'\- ]{1,40})\s+(\d{1,2})$"
+    r"^([A-Za-z][A-Za-z0-9'?\-=>→ ]{1,80})\s+(\d{1,2})$"
 )
 DELETE_RACE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^delete\s+race\s+(\d{1,2})$",
@@ -37,6 +47,7 @@ HELP_PAGE_SIZE: Final[int] = 4
 MOGI_STATS_PAGE_SIZE: Final[int] = 30
 AUTOCOMPLETE_LIMIT: Final[int] = 25
 RECENT_RACES_WINDOW: Final[int] = 10
+TRACK_NAMES: Final[dict[str, str]] = dict(TRACK_SEED)
 
 T = TypeVar("T")
 
@@ -71,8 +82,8 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     ),
     HelpCommandInfo(
         name="mogi_edit_race",
-        usage="/mogi_edit_race mogi_id:<id> race_number:<n> placement:<p> [track:<abbr|name>]",
-        use_case="Edits a specific race entry in one of your mogis.",
+        usage="/mogi_edit_race mogi_id:<id> race_number:<n> placement:<p> [track:<track|route>]",
+        use_case="Edits a specific race entry in one of your mogis. The track can also be a route, e.g. WS -> rKTB.",
     ),
     HelpCommandInfo(
         name="view_mogi",
@@ -82,12 +93,12 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="track_stats",
         usage="/track_stats gamemode:<12|24> [formatting:<table|pt>]",
-        use_case="Shows placement by track, month by month. Use the buttons to page between months or switch to All Time.",
+        use_case="Shows placement by track, month by month. Buttons page between months, switch to All Time, or flip between Tracks and Routes.",
     ),
     HelpCommandInfo(
         name="track_history",
-        usage="/track_history track:<abbr|name> gamemode:<12|24>",
-        use_case="Graphs your placements on one track over time, with a 5-race moving average.",
+        usage="/track_history track:<track|route> gamemode:<12|24>",
+        use_case="Graphs your placements on one track or route over time, with a 5-race moving average.",
     ),
     HelpCommandInfo(
         name="mogi_stats",
@@ -96,8 +107,13 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     ),
     HelpCommandInfo(
         name="race entry",
-        usage="<track_abbr_or_name> <placement>  e.g.  rMC 3",
-        use_case="During active mogi, records a race result immediately.",
+        usage="<track> <placement>  e.g.  rMC 3",
+        use_case="During active mogi, records a race result immediately. Use an abbreviation or full track name.",
+    ),
+    HelpCommandInfo(
+        name="route entry",
+        usage="<start> -> <end> <placement>  e.g.  WS -> KTB 3",
+        use_case="Records a route (connector) race. Also accepts 'to', '>' or '→', e.g. Whistlestop Summit to Koopa Troopa Beach 3.",
     ),
     HelpCommandInfo(
         name="delete race",
@@ -221,6 +237,38 @@ def resolve_default_month_index(months: list[str], current_month: str) -> int:
     return len(months) - 1
 
 
+class CourseError(ValueError):
+    pass
+
+
+def resolve_single_track(db: Database, raw: str) -> tuple[str, str]:
+    resolved = db.resolve_track(raw)
+    if resolved is None:
+        raise CourseError(
+            f"Unknown track '{raw}'. Use an abbreviation (e.g. rWS), a full name "
+            "(e.g. Wario Stadium), or a route (e.g. WS -> rKTB)."
+        )
+    return resolved
+
+
+def resolve_course(db: Database, raw: str) -> tuple[str, str]:
+    route = split_route(raw)
+    if route is None:
+        return resolve_single_track(db, raw)
+
+    origin, origin_name = resolve_single_track(db, route[0])
+    destination, destination_name = resolve_single_track(db, route[1])
+    if not is_valid_route(origin, destination):
+        options = destinations_from(origin)
+        if not options:
+            raise CourseError(f"{origin} has no routes leading out of it.")
+        raise CourseError(
+            f"{origin} → {destination} isn't a route in Mario Kart World. "
+            f"From {origin} you can go to: {', '.join(options)}."
+        )
+    return route_abbr(origin, destination), f"{origin_name} → {destination_name}"
+
+
 class TrackStatsView(discord.ui.View):
     def __init__(
         self,
@@ -243,6 +291,7 @@ class TrackStatsView(discord.ui.View):
         self.months = months
         self.month_index = resolve_default_month_index(months, initial_month)
         self.showing_all_time = False
+        self.kind = TRACK_KIND
         self._update_buttons()
 
     async def _ensure_author(self, interaction: discord.Interaction) -> bool:
@@ -262,27 +311,31 @@ class TrackStatsView(discord.ui.View):
         self.all_time_button.style = (
             discord.ButtonStyle.green if self.showing_all_time else discord.ButtonStyle.blurple
         )
+        self.kind_button.label = "Tracks" if self.kind == ROUTE_KIND else "Routes"
 
     def build_embed(self) -> discord.Embed:
         if self.showing_all_time:
-            stats = self.db.get_track_stats_for_user(self.guild_id, self.user_id, self.gamemode)
+            stats = self.db.get_track_stats_for_user(
+                self.guild_id, self.user_id, self.gamemode, self.kind
+            )
             period_label = "All Time"
         else:
             month = self.months[self.month_index]
             stats = self.db.get_track_stats_for_user_by_month(
-                self.guild_id, self.user_id, self.gamemode, month
+                self.guild_id, self.user_id, self.gamemode, month, self.kind
             )
             period_label = format_month_label(month)
 
+        label = "Route" if self.kind == ROUTE_KIND else "Track"
         if not stats:
-            body = "No races recorded for this period."
+            body = f"No {label.lower()} races recorded for this period."
         elif self.output_mode == "pt":
             body = "\n".join(format_track_stats_lines_plaintext(stats))
         else:
-            body = "```text\n" + "\n".join(format_track_stats_lines(stats)) + "\n```"
+            body = "```text\n" + "\n".join(format_track_stats_lines(stats, label)) + "\n```"
 
         embed = discord.Embed(
-            title=f"Track Stats ({self.gamemode}p)",
+            title=f"{label} Stats ({self.gamemode}p)",
             description=body,
             color=discord.Color.blurple(),
         )
@@ -322,6 +375,18 @@ class TrackStatsView(discord.ui.View):
         if not await self._ensure_author(interaction):
             return
         self.month_index = min(len(self.months) - 1, self.month_index + 1)
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="Routes", style=discord.ButtonStyle.secondary)
+    async def kind_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if not await self._ensure_author(interaction):
+            return
+        self.kind = TRACK_KIND if self.kind == ROUTE_KIND else ROUTE_KIND
         self._update_buttons()
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
@@ -544,8 +609,9 @@ class MogiTrackerBot(discord.Client):
             mogi_id="The mogi ID to edit",
             race_number="The race number inside the mogi",
             placement="New placement value",
-            track="Optional new track abbreviation or full track name",
+            track="Optional new track or route, e.g. rMC or WS -> rKTB",
         )
+        @app_commands.autocomplete(track=course_autocomplete)
         async def mogi_edit_race(
             interaction: discord.Interaction,
             mogi_id: int,
@@ -587,14 +653,11 @@ class MogiTrackerBot(discord.Client):
 
             new_track_abbr: str | None = None
             if track is not None and track.strip():
-                resolved = self.db.resolve_track(track)
-                if resolved is None:
-                    await interaction.response.send_message(
-                        f"Unknown track '{track}'. Use the track abbreviation or full track name.",
-                        ephemeral=True,
-                    )
+                try:
+                    new_track_abbr, _ = resolve_course(self.db, track)
+                except CourseError as error:
+                    await interaction.response.send_message(str(error), ephemeral=True)
                     return
-                new_track_abbr, _ = resolved
 
             edited = self.db.update_race_entry(
                 mogi_id=mogi_id,
@@ -751,10 +814,10 @@ class MogiTrackerBot(discord.Client):
             description="Graph your placements on one track over time.",
         )
         @app_commands.describe(
-            track="Track abbreviation or full name",
+            track="Track or route, e.g. rMC or WS -> rKTB",
             gamemode="Choose 12 or 24 player mogi stats",
         )
-        @app_commands.autocomplete(track=track_autocomplete)
+        @app_commands.autocomplete(track=course_autocomplete)
         async def track_history(
             interaction: discord.Interaction,
             track: str,
@@ -772,14 +835,11 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            resolved = self.db.resolve_track(track)
-            if resolved is None:
-                await interaction.response.send_message(
-                    f"Unknown track '{track}'. Use the track abbreviation or full track name.",
-                    ephemeral=True,
-                )
+            try:
+                track_abbr, track_name = resolve_course(self.db, track)
+            except CourseError as error:
+                await interaction.response.send_message(str(error), ephemeral=True)
                 return
-            track_abbr, track_name = resolved
 
             points = self.db.get_track_history_for_user(
                 interaction.guild_id,
@@ -865,14 +925,11 @@ class MogiTrackerBot(discord.Client):
             )
             return
 
-        resolved = self.db.resolve_track(raw_abbr)
-        if resolved is None:
-            await message.reply(
-                f"Unknown track '{raw_abbr}'. Ensure you are using either the abbreviation (e.g: rWS) or full track name (e.g: Wario Stadium)."
-            )
+        try:
+            track_abbr, _ = resolve_course(self.db, raw_abbr)
+        except CourseError as error:
+            await message.reply(str(error))
             return
-
-        track_abbr, _ = resolved
         add_result = self.db.add_race_entry(active.mogi_id, track_abbr, placement)
         if add_result.entry is None:
             if add_result.reason == "limit":
@@ -980,18 +1037,18 @@ def format_track_stats(stats: list[TrackStatsRow]) -> str:
     return "\n".join(lines)
 
 
-def format_track_stats_lines(stats: list[TrackStatsRow]) -> list[str]:
+def format_track_stats_lines(stats: list[TrackStatsRow], label: str = "Track") -> list[str]:
     if not stats:
         return []
 
-    track_width = max(len("Track"), max(len(item.track_abbr) for item in stats))
+    track_width = max(len(label), max(len(item.track_abbr) for item in stats))
     avg_width = max(len("Avg"), 5)
     count_width = max(len("Count"), max(len(str(item.races)) for item in stats))
     best_width = max(len("Best"), max(len(str(item.best_placement)) for item in stats))
     worst_width = max(len("Worst"), max(len(str(item.worst_placement)) for item in stats))
 
     header = (
-        f"{'Track':<{track_width}} | {'Avg':>{avg_width}} | {'Count':>{count_width}} | "
+        f"{label:<{track_width}} | {'Avg':>{avg_width}} | {'Count':>{count_width}} | "
         f"{'Best':>{best_width}} | {'Worst':>{worst_width}}"
     )
     lines: list[str] = [header, "-" * len(header)]
@@ -1120,11 +1177,37 @@ def format_track_history_summary(points: list[TrackHistoryPoint]) -> str:
     return "\n".join(lines)
 
 
-def match_track_choices(query: str, limit: int = AUTOCOMPLETE_LIMIT) -> list[tuple[str, str]]:
+def _matches_track(needle: str, abbr: str) -> bool:
+    return needle in abbr.lower() or needle in TRACK_NAMES[abbr].lower()
+
+
+def _starts_with_track(needle: str, abbr: str) -> bool:
+    return abbr.lower().startswith(needle) or TRACK_NAMES[abbr].lower().startswith(needle)
+
+
+def match_course_choices(query: str, limit: int = AUTOCOMPLETE_LIMIT) -> list[tuple[str, str]]:
+    parts = ROUTE_SEPARATOR.split(query.lstrip(), maxsplit=1)
+    if len(parts) == 2:
+        start, end = parts[0].strip().lower(), parts[1].strip().lower()
+        routes = [
+            (origin, destination)
+            for origin, destination in ROUTES
+            if _matches_track(start, origin) and _matches_track(end, destination)
+        ]
+        routes.sort(key=lambda route: not _starts_with_track(start, route[0]))
+        return [
+            (route_abbr(origin, destination), route_name(origin, destination))
+            for origin, destination in routes[:limit]
+        ]
+
     needle = query.strip().lower()
+    courses = list(TRACK_SEED) + [
+        (route_abbr(origin, destination), route_name(origin, destination))
+        for origin, destination in ROUTES
+    ]
     matches = [
         (abbr, name)
-        for abbr, name in TRACK_SEED
+        for abbr, name in courses
         if needle in abbr.lower() or needle in name.lower()
     ]
     matches.sort(
@@ -1135,13 +1218,17 @@ def match_track_choices(query: str, limit: int = AUTOCOMPLETE_LIMIT) -> list[tup
     return matches[:limit]
 
 
-async def track_autocomplete(
+def route_name(origin: str, destination: str) -> str:
+    return f"{TRACK_NAMES[origin]} → {TRACK_NAMES[destination]}"
+
+
+async def course_autocomplete(
     interaction: discord.Interaction,
     current: str,
 ) -> list[app_commands.Choice[str]]:
     return [
-        app_commands.Choice(name=f"{abbr} — {name}", value=abbr)
-        for abbr, name in match_track_choices(current)
+        app_commands.Choice(name=f"{abbr} — {name}"[:100], value=abbr)
+        for abbr, name in match_course_choices(current)
     ]
 
 
