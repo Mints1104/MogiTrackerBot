@@ -15,6 +15,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - Free-text race parser (example: `fo 3`)
 - Confirmation output with accumulated race history
 - `/mogi_stop`
+- `/race` and `/delete_race` — slash-command race entry that works anywhere the app can be used
 - `/mogi_delete`
 - `/mogi_reset` (irreversible: deletes all of your mogis and race history)
 - `/mogi_edit_race`
@@ -43,6 +44,13 @@ pip install -r requirements.txt
 ```
 
 You should see a startup log indicating command sync mode (`guild-only` when `COMMAND_GUILD_ID` is set, otherwise `global`).
+
+## Where it works
+
+- **Servers the bot is added to**: all slash commands, plus typed race entries (below).
+- **DMs with the bot**: same as above — slash commands and typed entries both work.
+- **Anywhere else, via "Add App" (user install)**: slash commands and buttons only. Discord doesn't send
+  the bot channel messages there, so record races with `/race` and `/delete_race` instead of typing.
 
 ## Message format while active mogi is running
 

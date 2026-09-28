@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from bot import DM_GUILD_ID, MogiTrackerBot
+from mogi_tracker.database import MAX_MOGI_RACES, ActiveMogi, Database
+
+
+@pytest.fixture()
+def bot(tmp_path: Path) -> MogiTrackerBot:
+    db = Database(str(tmp_path / "entry.db"))
+    db.initialize()
+    return MogiTrackerBot(db, None)
+
+
+def start_mogi(bot: MogiTrackerBot, gamemode: int = 12) -> ActiveMogi:
+    bot.db.create_mogi_or_get_active(DM_GUILD_ID, 42, gamemode)
+    active = bot.db.get_active_mogi(DM_GUILD_ID, 42)
+    assert active is not None
+    return active
+
+
+def test_record_race_entry_accepts_routes(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+
+    replies = bot.record_race_entry(active, "WS to KTB", 3)
+
+    assert len(replies) == 1
+    assert replies[0].startswith("Race 1\nWhistlestop Summit → Koopa Troopa Beach\nPlacement : 3")
+    assert "1: 3rd (WS→rKTB)" in replies[0]
+
+
+def test_record_race_entry_rejects_out_of_range_placement(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot, gamemode=12)
+
+    assert bot.record_race_entry(active, "FO", 13) == [
+        "Invalid placement 13. For this mogi, use a value from 1 to 12."
+    ]
+    assert bot.db.list_entries(active.mogi_id) == []
+
+
+def test_record_race_entry_reports_invalid_route(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+
+    [reply] = bot.record_race_entry(active, "FO -> RR", 1)
+
+    assert reply.startswith("FO → RR isn't a route in Mario Kart World.")
+
+
+def test_record_race_entry_saves_mogi_after_final_race(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+    for _ in range(MAX_MOGI_RACES - 1):
+        bot.record_race_entry(active, "FO", 5)
+
+    replies = bot.record_race_entry(active, "FO", 1)
+
+    assert len(replies) == 2
+    assert replies[1].startswith(f"Mogi #{active.mogi_id} has been saved successfully.")
+    assert bot.db.get_active_mogi(DM_GUILD_ID, 42) is None
+
+
+def test_remove_race_entry_renumbers_and_reports(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+    bot.record_race_entry(active, "FO", 2)
+    bot.record_race_entry(active, "BC", 4)
+
+    reply = bot.remove_race_entry(active, 1)
+
+    assert reply == f"Deleted race 1.\nUpdated race order:\nMogi #{active.mogi_id}\nRaces\n1: 4th (BC)"
+    assert bot.remove_race_entry(active, 9) == "Race 9 was not found in your active mogi."
+
+
+def test_commands_are_allowed_in_dms_and_user_installs(bot: MogiTrackerBot) -> None:
+    bot.register_commands()
+
+    names = {command.name for command in bot.tree.get_commands()}
+    assert {"race", "delete_race", "mogi_start"} <= names
+    assert bot.tree.allowed_contexts.dm_channel
+    assert bot.tree.allowed_contexts.private_channel
+    assert bot.tree.allowed_installs.user
+    assert bot.tree.allowed_installs.guild
+
+
+def test_guild_sync_mode_leaves_contexts_unset(tmp_path: Path) -> None:
+    db = Database(str(tmp_path / "guild.db"))
+    guild_bot = MogiTrackerBot(db, guild_id=123)
+
+    assert not guild_bot.tree.allowed_contexts.dm_channel
+    assert not guild_bot.tree.allowed_installs.user

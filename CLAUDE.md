@@ -34,7 +34,12 @@ rm -rf .pytest_tmp
   `from __future__ import annotations`. No `match` statements. Pin dependencies to versions that support
   3.9 (e.g. matplotlib 3.9.4 is the last release for 3.9).
 - Users are scoped globally by `user_id`; the `guild_id` parameters on DB methods are kept for API shape
-  but not used in queries. One active mogi per user.
+  but not used in queries. One active mogi per user. In DMs there is no guild, so callers pass
+  `interaction.guild_id or DM_GUILD_ID` (0).
+- The bot works in guilds, DMs, and as a user-installed app (commands allow those contexts in global
+  sync mode only; Discord rejects contexts on guild-scoped commands). User-installed apps never receive
+  channel messages, so every typed interaction needs a slash-command equivalent (`/race`, `/delete_race`).
+  Typed entries and those commands share `record_race_entry` / `remove_race_entry`.
 - Only `COMPLETED` mogis (12 races) count toward stats; `CANCELLED` and `DELETED` are excluded.
 - Tracks and routes share the `tracks` table, distinguished by `kind` (`'track'` / `'route'`). Route
   abbreviations look like `WS→rKTB`. Stats queries take a `kind` argument so the two never mix.

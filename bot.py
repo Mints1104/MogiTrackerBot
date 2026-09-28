@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 from mogi_tracker.charts import render_track_history_chart
 from mogi_tracker.config import load_settings
 from mogi_tracker.database import (
+    ActiveMogi,
     Database,
     MAX_MOGI_RACES,
     ROUTE_KIND,
@@ -47,6 +48,8 @@ HELP_PAGE_SIZE: Final[int] = 4
 MOGI_STATS_PAGE_SIZE: Final[int] = 30
 AUTOCOMPLETE_LIMIT: Final[int] = 25
 RECENT_RACES_WINDOW: Final[int] = 10
+# Stored as the mogi's guild_id when it is started from a DM; stats are per user, not per guild.
+DM_GUILD_ID: Final[int] = 0
 TRACK_NAMES: Final[dict[str, str]] = dict(TRACK_SEED)
 
 T = TypeVar("T")
@@ -63,12 +66,22 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="mogi_start",
         usage="/mogi_start gamemode:<12|24> [debug:<true|false>]",
-        use_case="Starts a new mogi session for you in this server.",
+        use_case="Starts a new mogi session for you. Works in servers and in DMs with the bot.",
     ),
     HelpCommandInfo(
         name="mogi_stop",
         usage="/mogi_stop",
         use_case="Closes your active mogi. Completed at 12 races, otherwise cancelled.",
+    ),
+    HelpCommandInfo(
+        name="race",
+        usage="/race track:<track|route> placement:<p>",
+        use_case="Records a race in your active mogi. Works anywhere, including servers where the bot is only installed on your account.",
+    ),
+    HelpCommandInfo(
+        name="delete_race",
+        usage="/delete_race race_number:<n>",
+        use_case="Removes a race from your active mogi and renumbers the races after it.",
     ),
     HelpCommandInfo(
         name="mogi_delete",
@@ -108,7 +121,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="race entry",
         usage="<track> <placement>  e.g.  rMC 3",
-        use_case="During active mogi, records a race result immediately. Use an abbreviation or full track name.",
+        use_case="During active mogi, records a race result immediately. Works in servers the bot is added to and in DMs with the bot; elsewhere use /race.",
     ),
     HelpCommandInfo(
         name="route entry",
@@ -396,7 +409,19 @@ class MogiTrackerBot(discord.Client):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(intents=intents)
-        self.tree = app_commands.CommandTree(self)
+        if guild_id is None:
+            self.tree = app_commands.CommandTree(
+                self,
+                allowed_contexts=app_commands.AppCommandContext(
+                    guild=True,
+                    dm_channel=True,
+                    private_channel=True,
+                ),
+                allowed_installs=app_commands.AppInstallationType(guild=True, user=True),
+            )
+        else:
+            # Discord rejects contexts/install types on guild-scoped commands.
+            self.tree = app_commands.CommandTree(self)
         self.db = db
         self.guild_id = guild_id
 
@@ -432,12 +457,6 @@ class MogiTrackerBot(discord.Client):
             gamemode: int,
             debug: bool = False,
         ) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
             if gamemode not in (12, 24):
                 await interaction.response.send_message(
                     "Invalid gamemode. Use 12 or 24.", ephemeral=True
@@ -445,7 +464,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             mogi_id, created = self.db.create_mogi_or_get_active(
-                guild_id=interaction.guild_id,
+                guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
                 gamemode=gamemode,
             )
@@ -469,7 +488,7 @@ class MogiTrackerBot(discord.Client):
             if debug:
                 await interaction.followup.send(
                     format_start_debug_message(
-                        guild_id=interaction.guild_id,
+                        guild_id=interaction.guild_id or DM_GUILD_ID,
                         user_id=interaction.user.id,
                         gamemode=gamemode,
                         mogi_id=mogi_id,
@@ -479,13 +498,7 @@ class MogiTrackerBot(discord.Client):
 
         @self.tree.command(name="mogi_stop", description="Stop your active mogi.")
         async def mogi_stop(interaction: discord.Interaction) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
-            active = self.db.get_active_mogi(interaction.guild_id, interaction.user.id)
+            active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
             if active is None:
                 await interaction.response.send_message(
                     "You have no active mogi to stop.", ephemeral=True
@@ -523,17 +536,49 @@ class MogiTrackerBot(discord.Client):
                 )
             )
 
-        @self.tree.command(name="mogi_delete", description="Delete one of your mogis by ID.")
-        @app_commands.describe(mogi_id="The mogi ID shown in /mogi_stats")
-        async def mogi_delete(interaction: discord.Interaction, mogi_id: int) -> None:
-            if interaction.guild_id is None:
+        @self.tree.command(name="race", description="Record a race in your active mogi.")
+        @app_commands.describe(
+            track="Track or route, e.g. rMC or WS -> rKTB",
+            placement="Your finishing position",
+        )
+        @app_commands.autocomplete(track=course_autocomplete)
+        async def race(
+            interaction: discord.Interaction,
+            track: str,
+            placement: int,
+        ) -> None:
+            active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
+            if active is None:
                 await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
+                    "You have no active mogi. Start one with /mogi_start.", ephemeral=True
                 )
                 return
 
+            replies = self.record_race_entry(active, track, placement)
+            await interaction.response.send_message(replies[0])
+            for extra in replies[1:]:
+                await interaction.followup.send(extra)
+
+        @self.tree.command(
+            name="delete_race",
+            description="Delete a race from your active mogi and renumber the races after it.",
+        )
+        @app_commands.describe(race_number="The race number to delete")
+        async def delete_race(interaction: discord.Interaction, race_number: int) -> None:
+            active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
+            if active is None:
+                await interaction.response.send_message(
+                    "You have no active mogi. Start one with /mogi_start.", ephemeral=True
+                )
+                return
+
+            await interaction.response.send_message(self.remove_race_entry(active, race_number))
+
+        @self.tree.command(name="mogi_delete", description="Delete one of your mogis by ID.")
+        @app_commands.describe(mogi_id="The mogi ID shown in /mogi_stats")
+        async def mogi_delete(interaction: discord.Interaction, mogi_id: int) -> None:
             mogi = self.db.get_mogi_for_user(
-                guild_id=interaction.guild_id,
+                guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
                 mogi_id=mogi_id,
             )
@@ -559,7 +604,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             deleted = self.db.soft_delete_mogi_for_user(
-                guild_id=interaction.guild_id,
+                guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
                 mogi_id=mogi_id,
             )
@@ -587,12 +632,6 @@ class MogiTrackerBot(discord.Client):
             confirm="Set to true to confirm this irreversible action.",
         )
         async def mogi_reset(interaction: discord.Interaction, confirm: bool) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
             if not confirm:
                 await interaction.response.send_message(
                     "This permanently deletes ALL your mogis and race history across every server. "
@@ -619,12 +658,6 @@ class MogiTrackerBot(discord.Client):
             placement: int,
             track: Optional[str] = None,
         ) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
             if race_number < 1:
                 await interaction.response.send_message(
                     "Race number must be 1 or higher.",
@@ -633,7 +666,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             mogi = self.db.get_mogi_for_user(
-                guild_id=interaction.guild_id,
+                guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
                 mogi_id=mogi_id,
             )
@@ -679,14 +712,8 @@ class MogiTrackerBot(discord.Client):
         @self.tree.command(name="view_mogi", description="Show race history for one mogi ID.")
         @app_commands.describe(mogi_id="The mogi ID to view")
         async def view_mogi(interaction: discord.Interaction, mogi_id: int) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
             mogi = self.db.get_mogi_for_user(
-                guild_id=interaction.guild_id,
+                guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
                 mogi_id=mogi_id,
             )
@@ -723,12 +750,6 @@ class MogiTrackerBot(discord.Client):
             gamemode: int,
             formatting: Optional[app_commands.Choice[str]] = None,
         ) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
             if gamemode not in (12, 24):
                 await interaction.response.send_message(
                     "Invalid gamemode. Use 12 or 24.", ephemeral=True
@@ -736,7 +757,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             months = self.db.get_track_stats_months_for_user(
-                interaction.guild_id,
+                interaction.guild_id or DM_GUILD_ID,
                 interaction.user.id,
                 gamemode,
             )
@@ -751,7 +772,7 @@ class MogiTrackerBot(discord.Client):
             view = TrackStatsView(
                 db=self.db,
                 author_id=interaction.user.id,
-                guild_id=interaction.guild_id,
+                guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
                 gamemode=gamemode,
                 output_mode=output_mode,
@@ -776,12 +797,6 @@ class MogiTrackerBot(discord.Client):
             gamemode: int,
             formatting: Optional[app_commands.Choice[str]] = None,
         ) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
             if gamemode not in (12, 24):
                 await interaction.response.send_message(
                     "Invalid gamemode. Use 12 or 24.", ephemeral=True
@@ -789,7 +804,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             stats = self.db.get_mogi_stats_for_user(
-                interaction.guild_id,
+                interaction.guild_id or DM_GUILD_ID,
                 interaction.user.id,
                 gamemode,
             )
@@ -823,12 +838,6 @@ class MogiTrackerBot(discord.Client):
             track: str,
             gamemode: int,
         ) -> None:
-            if interaction.guild_id is None:
-                await interaction.response.send_message(
-                    "This command only works in a server.", ephemeral=True
-                )
-                return
-
             if gamemode not in (12, 24):
                 await interaction.response.send_message(
                     "Invalid gamemode. Use 12 or 24.", ephemeral=True
@@ -842,7 +851,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             points = self.db.get_track_history_for_user(
-                interaction.guild_id,
+                interaction.guild_id or DM_GUILD_ID,
                 interaction.user.id,
                 gamemode,
                 track_abbr,
@@ -876,88 +885,52 @@ class MogiTrackerBot(discord.Client):
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot:
             return
-        if message.guild is None:
-            return
 
-        active = self.db.get_active_mogi(message.guild.id, message.author.id)
+        guild_id = message.guild.id if message.guild is not None else DM_GUILD_ID
+        active = self.db.get_active_mogi(guild_id, message.author.id)
         if active is None:
             return
 
-        delete_match = DELETE_RACE_PATTERN.match(message.content.strip())
+        content = message.content.strip()
+        delete_match = DELETE_RACE_PATTERN.match(content)
         if delete_match is not None:
-            race_to_delete = int(delete_match.group(1))
-            deleted = self.db.delete_race_entry(active.mogi_id, race_to_delete)
-            if not deleted:
-                await message.reply(
-                    f"Race {race_to_delete} was not found in your active mogi."
-                )
-                return
-
-            entries_after_delete = self.db.list_entries(active.mogi_id)
-            if not entries_after_delete:
-                await message.reply(
-                    "Deleted race {race_number}. No races are currently recorded.".format(
-                        race_number=race_to_delete
-                    )
-                )
-                return
-
-            await message.reply(
-                "\n".join(
-                    [
-                        f"Deleted race {race_to_delete}.",
-                        "Updated race order:",
-                        format_mogi_race_history(active.mogi_id, entries_after_delete),
-                    ]
-                )
-            )
+            await message.reply(self.remove_race_entry(active, int(delete_match.group(1))))
             return
 
-        match = ENTRY_PATTERN.match(message.content.strip())
+        match = ENTRY_PATTERN.match(content)
         if match is None:
             return
 
-        raw_abbr, placement_text = match.groups()
-        placement = int(placement_text)
+        raw_course, placement_text = match.groups()
+        replies = self.record_race_entry(active, raw_course, int(placement_text))
+        await message.reply(replies[0])
+        for extra in replies[1:]:
+            await message.channel.send(extra)
+
+    def record_race_entry(self, active: ActiveMogi, raw_course: str, placement: int) -> list[str]:
         if placement < 1 or placement > active.gamemode:
-            await message.reply(
+            return [
                 f"Invalid placement {placement}. For this mogi, use a value from 1 to {active.gamemode}."
-            )
-            return
+            ]
 
         try:
-            track_abbr, _ = resolve_course(self.db, raw_abbr)
+            track_abbr, _ = resolve_course(self.db, raw_course)
         except CourseError as error:
-            await message.reply(str(error))
-            return
+            return [str(error)]
+
         add_result = self.db.add_race_entry(active.mogi_id, track_abbr, placement)
         if add_result.entry is None:
             if add_result.reason == "limit":
-                await message.reply(
-                    "This mogi already has 12 races recorded. No additional races can be added."
-                )
-                return
-
+                return ["This mogi already has 12 races recorded. No additional races can be added."]
             if add_result.reason == "closed":
-                await message.reply(
-                    "This mogi is already closed. Start a new one with /mogi_start."
-                )
-                return
-
-            await message.reply(
-                "Could not record this race. Please try again."
-            )
-            return
+                return ["This mogi is already closed. Start a new one with /mogi_start."]
+            return ["Could not record this race. Please try again."]
 
         entry = add_result.entry
-
-        entries = self.db.list_entries(active.mogi_id)
-
-        await message.reply(format_entry_confirmation(entry, entries))
-
+        replies = [format_entry_confirmation(entry, self.db.list_entries(active.mogi_id))]
         if entry.race_number == MAX_MOGI_RACES:
             self.db.stop_mogi(active.mogi_id)
-            await message.channel.send(
+            replies.append(
                 "\n".join(
                     [
                         f"Mogi #{active.mogi_id} has been saved successfully.",
@@ -965,6 +938,23 @@ class MogiTrackerBot(discord.Client):
                     ]
                 )
             )
+        return replies
+
+    def remove_race_entry(self, active: ActiveMogi, race_number: int) -> str:
+        if not self.db.delete_race_entry(active.mogi_id, race_number):
+            return f"Race {race_number} was not found in your active mogi."
+
+        entries = self.db.list_entries(active.mogi_id)
+        if not entries:
+            return f"Deleted race {race_number}. No races are currently recorded."
+
+        return "\n".join(
+            [
+                f"Deleted race {race_number}.",
+                "Updated race order:",
+                format_mogi_race_history(active.mogi_id, entries),
+            ]
+        )
 
 
 def format_entry_confirmation(entry: RaceEntry, entries: list[RaceEntry]) -> str:
