@@ -28,6 +28,7 @@ from mogi_tracker.database import (
     TrackHistoryPoint,
     TrackStatsRow,
 )
+from mogi_tracker.points import placement_points, total_points
 from mogi_tracker.routes import (
     ROUTE_SEPARATOR,
     ROUTES,
@@ -116,12 +117,12 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="mogi_stats",
         usage="/mogi_stats gamemode:<12|24> [formatting:<table|pt>]",
-        use_case="Shows per-mogi performance, 30 per page. Opens on your latest mogis; use the buttons to page back.",
+        use_case="Shows per-mogi performance and total points, 30 per page. Opens on your latest mogis; use the buttons to page back.",
     ),
     HelpCommandInfo(
         name="race entry",
         usage="<track> <placement>  e.g.  rMC 3",
-        use_case="During active mogi, records a race result immediately. Works in servers the bot is added to and in DMs with the bot; elsewhere use /race.",
+        use_case="During active mogi, records a race result immediately and shows the points earned plus the mogi's running total. Works in servers the bot is added to and in DMs with the bot; elsewhere use /race.",
     ),
     HelpCommandInfo(
         name="route entry",
@@ -927,7 +928,9 @@ class MogiTrackerBot(discord.Client):
             return ["Could not record this race. Please try again."]
 
         entry = add_result.entry
-        replies = [format_entry_confirmation(entry, self.db.list_entries(active.mogi_id))]
+        replies = [
+            format_entry_confirmation(entry, self.db.list_entries(active.mogi_id), active.gamemode)
+        ]
         if entry.race_number == MAX_MOGI_RACES:
             self.db.stop_mogi(active.mogi_id)
             replies.append(
@@ -957,11 +960,14 @@ class MogiTrackerBot(discord.Client):
         )
 
 
-def format_entry_confirmation(entry: RaceEntry, entries: list[RaceEntry]) -> str:
+def format_entry_confirmation(entry: RaceEntry, entries: list[RaceEntry], gamemode: int) -> str:
+    points = placement_points(gamemode, entry.placement)
+    total = total_points(gamemode, [item.placement for item in entries])
     lines = [
         f"Race {entry.race_number}",
         entry.track_name,
         f"Placement : {entry.placement}",
+        f"Points : +{points} (Total: {total})",
         "",
         "Races",
     ]
@@ -1084,17 +1090,19 @@ def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
     avg_width = max(len("Avg"), 5)
     best_width = max(len("Best"), max(len(str(item.best_placement)) for item in stats))
     worst_width = max(len("Worst"), max(len(str(item.worst_placement)) for item in stats))
+    points_width = max(len("Pts"), max(len(str(item.total_points)) for item in stats))
 
     header = (
         f"{'Mogi':>{mogi_width}} | {'Avg':>{avg_width}} | "
-        f"{'Best':>{best_width}} | {'Worst':>{worst_width}}"
+        f"{'Best':>{best_width}} | {'Worst':>{worst_width}} | {'Pts':>{points_width}}"
     )
     lines: list[str] = [header, "-" * len(header)]
 
     for item in stats:
         lines.append(
             f"{item.mogi_id:>{mogi_width}} | {item.average_placement:>{avg_width}.2f} | "
-            f"{item.best_placement:>{best_width}} | {item.worst_placement:>{worst_width}}"
+            f"{item.best_placement:>{best_width}} | {item.worst_placement:>{worst_width}} | "
+            f"{item.total_points:>{points_width}}"
         )
 
     return lines
@@ -1104,11 +1112,12 @@ def format_mogi_stats_lines_plaintext(stats: list[MogiStatsRow]) -> list[str]:
     lines: list[str] = []
     for item in stats:
         lines.append(
-            "#{mogi_id} | Avg: {avg:.2f} | Best: {best} | Worst: {worst}".format(
+            "#{mogi_id} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Pts: {points}".format(
                 mogi_id=item.mogi_id,
                 avg=item.average_placement,
                 best=item.best_placement,
                 worst=item.worst_placement,
+                points=item.total_points,
             )
         )
 

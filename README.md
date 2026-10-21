@@ -13,7 +13,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/help` paginated command guide (ephemeral)
 - Per-user active mogi enforcement
 - Free-text race parser (example: `fo 3`)
-- Confirmation output with accumulated race history
+- Confirmation output with race points, the mogi's running points total, and accumulated race history
 - `/mogi_stop`
 - `/race` and `/delete_race` — slash-command race entry that works anywhere the app can be used
 - `/mogi_delete`
@@ -23,7 +23,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes
 - `/track_history` (track or route + gamemode) — graph of your placements over time
 - Route (connector) races, e.g. `WS -> KTB 3`
-- `/mogi_stats` (with gamemode: 12 or 24) — 30 mogis per page, opens on your latest
+- `/mogi_stats` (with gamemode: 12 or 24) — 30 mogis per page with each mogi's total points, opens on your latest
 
 ## Setup
 
@@ -81,6 +81,16 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 
 - Use `/mogi_stats gamemode:12` or `/mogi_stats gamemode:24` for completed mogi history.
 - If a mogi is stopped before reaching 12 races, it is marked as cancelled and hidden from stats output.
+
+## Points
+
+Each race earns Mario Kart World points for its placement (tables in `mogi_tracker/points.py`). Points are
+calculated from the stored placement and the mogi's gamemode, so every saved mogi has them too.
+
+| Place | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13–15 | 16–18 | 19–21 | 22–23 | 24 |
+|-------|---|---|---|---|---|---|---|---|---|----|----|----|-------|-------|-------|-------|----|
+| 12p   | 15 | 12 | 10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | | | | | |
+| 24p   | 15 | 12 | 10 | 9 | 9 | 8 | 8 | 7 | 7 | 6 | 6 | 6 | 5 | 4 | 3 | 2 | 1 |
 
 ## Running Tests
 

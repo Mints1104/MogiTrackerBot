@@ -26,7 +26,7 @@ from mogi_tracker.database import (
 
 
 def make_mogi_row(mogi_id: int) -> MogiStatsRow:
-    return MogiStatsRow(mogi_id, 12, 5.0, 1, 9, "2026-03-23T10:00:00+00:00", None)
+    return MogiStatsRow(mogi_id, 12, 5.0, 1, 9, "2026-03-23T10:00:00+00:00", None, 96)
 
 
 def make_history(placements: list[int]) -> list[TrackHistoryPoint]:
@@ -102,22 +102,22 @@ def test_current_month_key_matches_utc_year_month_format() -> None:
 
 def test_format_mogi_stats_lines_contract() -> None:
     rows = [
-        MogiStatsRow(12, 12, 3.5, 1, 8, "2026-03-23T10:00:00+00:00", "2026-03-23T10:30:00+00:00"),
+        MogiStatsRow(12, 12, 3.5, 1, 8, "2026-03-23T10:00:00+00:00", "2026-03-23T10:30:00+00:00", 120),
     ]
     lines = format_mogi_stats_lines(rows)
 
-    assert lines[0] == "Mogi |   Avg | Best | Worst"
+    assert lines[0] == "Mogi |   Avg | Best | Worst | Pts"
     assert lines[1] == "-" * len(lines[0])
-    assert lines[2] == "  12 |  3.50 |    1 |     8"
+    assert lines[2] == "  12 |  3.50 |    1 |     8 | 120"
 
 
 def test_format_mogi_stats_lines_plaintext_contract() -> None:
     rows = [
-        MogiStatsRow(12, 12, 3.5, 1, 8, "2026-03-23T10:00:00+00:00", "2026-03-23T10:30:00+00:00"),
+        MogiStatsRow(12, 12, 3.5, 1, 8, "2026-03-23T10:00:00+00:00", "2026-03-23T10:30:00+00:00", 120),
     ]
     lines = format_mogi_stats_lines_plaintext(rows)
 
-    assert lines[0] == "#12 | Avg: 3.50 | Best: 1 | Worst: 8"
+    assert lines[0] == "#12 | Avg: 3.50 | Best: 1 | Worst: 8 | Pts: 120"
 
 
 def test_build_mogi_stats_embeds_splits_into_pages_of_30_oldest_first() -> None:
@@ -138,7 +138,7 @@ def test_build_mogi_stats_embeds_plaintext_mode() -> None:
 
     assert len(embeds) == 1
     assert embeds[0].title == "Mogi Stats (24p)"
-    assert embeds[0].description == "#7 | Avg: 5.00 | Best: 1 | Worst: 9"
+    assert embeds[0].description == "#7 | Avg: 5.00 | Best: 1 | Worst: 9 | Pts: 96"
 
 
 def test_format_track_history_summary_reports_recent_trend() -> None:

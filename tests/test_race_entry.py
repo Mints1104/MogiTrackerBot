@@ -32,6 +32,24 @@ def test_record_race_entry_accepts_routes(bot: MogiTrackerBot) -> None:
     assert "1: 3rd (WS→rKTB)" in replies[0]
 
 
+def test_record_race_entry_shows_points_and_running_total(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot, gamemode=12)
+    bot.record_race_entry(active, "FO", 1)
+
+    [reply] = bot.record_race_entry(active, "BC", 5)
+
+    assert reply.startswith("Race 2\nBowser's Castle\nPlacement : 5\nPoints : +8 (Total: 23)\n")
+    assert reply.endswith("Races\n1: 1st (FO)\n2: 5th (BC)")
+
+
+def test_record_race_entry_uses_24p_points_table(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot, gamemode=24)
+
+    [reply] = bot.record_race_entry(active, "FO", 5)
+
+    assert "Points : +9 (Total: 9)" in reply
+
+
 def test_record_race_entry_rejects_out_of_range_placement(bot: MogiTrackerBot) -> None:
     active = start_mogi(bot, gamemode=12)
 

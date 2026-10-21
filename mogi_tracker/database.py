@@ -7,6 +7,7 @@ from pathlib import Path
 import logging
 import re
 
+from mogi_tracker.points import total_points
 from mogi_tracker.routes import ROUTES, route_abbr
 
 MAX_MOGI_RACES = 12
@@ -145,6 +146,7 @@ class MogiStatsRow:
     worst_placement: int
     created_at: str
     stopped_at: str | None
+    total_points: int = 0
 
 
 class Database:
@@ -893,7 +895,8 @@ class Database:
                     COUNT(race_entries.id) AS races,
                     AVG(race_entries.placement) AS avg_placement,
                     MIN(race_entries.placement) AS best_placement,
-                    MAX(race_entries.placement) AS worst_placement
+                    MAX(race_entries.placement) AS worst_placement,
+                    GROUP_CONCAT(race_entries.placement) AS placements
                 FROM mogis
                 JOIN race_entries ON race_entries.mogi_id = mogis.id
                                 WHERE mogis.user_id = ?
@@ -914,6 +917,9 @@ class Database:
                 worst_placement=int(row["worst_placement"]),
                 created_at=row["created_at"],
                 stopped_at=row["stopped_at"],
+                total_points=total_points(
+                    gamemode, [int(value) for value in row["placements"].split(",")]
+                ),
             )
             for row in rows
         ]

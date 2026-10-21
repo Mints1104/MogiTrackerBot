@@ -187,6 +187,8 @@ def test_mogi_stats_uses_completed_mogis_only(tmp_path: Path) -> None:
     assert round(stats[0].average_placement, 2) == 4.83
     assert stats[0].best_placement == 2
     assert stats[0].worst_placement == 6
+    # 24p points: 2nd = 12, 6th = 8, ten 5ths = 9 each
+    assert stats[0].total_points == 12 + 8 + 10 * 9
 
 
 def test_mogi_stats_are_ordered_oldest_first(tmp_path: Path) -> None:

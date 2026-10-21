@@ -12,6 +12,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/database.py` — schema, startup migrations (`Database.initialize`), `TRACK_SEED`, all queries.
 - `mogi_tracker/routes.py` — the 202 Mario Kart World routes (connectors), keyed by destination, plus
   route parsing (`split_route`).
+- `mogi_tracker/points.py` — Mario Kart World points per placement (12p and 24p tables).
 - `mogi_tracker/charts.py` — matplotlib rendering for `/track_history`.
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`, `LOG_LEVEL`).
 - `tests/` — pytest; DB tests use a fresh SQLite file per test.
@@ -41,6 +42,8 @@ rm -rf .pytest_tmp
   channel messages, so every typed interaction needs a slash-command equivalent (`/race`, `/delete_race`).
   Typed entries and those commands share `record_race_entry` / `remove_race_entry`.
 - Only `COMPLETED` mogis (12 races) count toward stats; `CANCELLED` and `DELETED` are excluded.
+- Points are never stored: they're derived from `placement` and the mogi's `gamemode` via
+  `mogi_tracker/points.py`, so changing a table re-scores every saved mogi.
 - Tracks and routes share the `tracks` table, distinguished by `kind` (`'track'` / `'route'`). Route
   abbreviations look like `WS→rKTB`. Stats queries take a `kind` argument so the two never mix.
 - Schema changes need an idempotent `_migrate_*` step in `Database.initialize`; the production DB is
