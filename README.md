@@ -22,6 +22,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/view_mogi`
 - `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes
 - `/track_history` (track or route + gamemode) — graph of your placements over time
+- `/mogi_history` (with gamemode: 12 or 24) — graph of your points per mogi over time
 - Route (connector) races, e.g. `WS -> KTB 3`
 - `/mogi_stats` (with gamemode: 12 or 24) — 30 mogis per page with each mogi's total points, opens on your latest
 

@@ -94,7 +94,7 @@ def test_commands_are_allowed_in_dms_and_user_installs(bot: MogiTrackerBot) -> N
     bot.register_commands()
 
     names = {command.name for command in bot.tree.get_commands()}
-    assert {"race", "delete_race", "mogi_start"} <= names
+    assert {"race", "delete_race", "mogi_start", "mogi_history"} <= names
     assert bot.tree.allowed_contexts.dm_channel
     assert bot.tree.allowed_contexts.private_channel
     assert bot.tree.allowed_installs.user

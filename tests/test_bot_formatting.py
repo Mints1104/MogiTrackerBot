@@ -8,6 +8,7 @@ from bot import (
     chunk_items,
     current_month_key,
     format_month_label,
+    format_mogi_history_summary,
     format_mogi_reset_confirmation,
     format_mogi_stats_lines_plaintext,
     format_mogi_stats_lines,
@@ -245,3 +246,32 @@ def test_build_help_embeds_contains_multiple_pages() -> None:
     assert len(embeds) >= 2
     assert embeds[0].title == "Mogi Tracker Help"
     assert any(field.name == "mogi_start" for field in embeds[0].fields)
+
+
+def make_scored_mogi(mogi_id: int, points: int, avg: float) -> MogiStatsRow:
+    return MogiStatsRow(
+        mogi_id, 12, avg, 1, 12, f"2026-03-{mogi_id:02d}T10:00:00+00:00", f"2026-03-{mogi_id:02d}T11:00:00+00:00", points
+    )
+
+
+def test_format_mogi_history_summary_reports_points_and_recent_trend() -> None:
+    rows = [make_scored_mogi(mogi_id, 70, 7.0) for mogi_id in range(1, 11)]
+    rows += [make_scored_mogi(mogi_id, 100, 4.0) for mogi_id in range(11, 21)]
+    rows[4] = make_scored_mogi(5, 40, 9.5)
+
+    summary = format_mogi_history_summary(rows)
+
+    assert summary.splitlines() == [
+        "Mogis: 20",
+        "Average: 83.5 pts",
+        "Best: 100 pts (#11) · Worst: 40 pts (#5)",
+        "Last 10 average: 100.0 pts (16.5 better than overall)",
+        "Played: 2026-03-01 → 2026-03-20",
+    ]
+
+
+def test_format_mogi_history_summary_skips_trend_with_few_mogis() -> None:
+    summary = format_mogi_history_summary([make_scored_mogi(3, 90, 5.5)])
+
+    assert "Last" not in summary
+    assert summary.startswith("Mogis: 1\nAverage: 90.0 pts\n")

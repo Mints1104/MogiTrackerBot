@@ -13,7 +13,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/routes.py` — the 202 Mario Kart World routes (connectors), keyed by destination, plus
   route parsing (`split_route`).
 - `mogi_tracker/points.py` — Mario Kart World points per placement (12p and 24p tables).
-- `mogi_tracker/charts.py` — matplotlib rendering for `/track_history`.
+- `mogi_tracker/charts.py` — matplotlib rendering for `/track_history` and `/mogi_history`.
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`, `LOG_LEVEL`).
 - `tests/` — pytest; DB tests use a fresh SQLite file per test.
 

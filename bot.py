@@ -12,7 +12,7 @@ import discord
 from discord import app_commands
 from dotenv import load_dotenv
 
-from mogi_tracker.charts import render_track_history_chart
+from mogi_tracker.charts import render_mogi_history_chart, render_track_history_chart
 from mogi_tracker.config import load_settings
 from mogi_tracker.database import (
     ActiveMogi,
@@ -49,6 +49,7 @@ HELP_PAGE_SIZE: Final[int] = 4
 MOGI_STATS_PAGE_SIZE: Final[int] = 30
 AUTOCOMPLETE_LIMIT: Final[int] = 25
 RECENT_RACES_WINDOW: Final[int] = 10
+RECENT_MOGIS_WINDOW: Final[int] = 10
 # Stored as the mogi's guild_id when it is started from a DM; stats are per user, not per guild.
 DM_GUILD_ID: Final[int] = 0
 TRACK_NAMES: Final[dict[str, str]] = dict(TRACK_SEED)
@@ -118,6 +119,11 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         name="mogi_stats",
         usage="/mogi_stats gamemode:<12|24> [formatting:<table|pt>]",
         use_case="Shows per-mogi performance and total points, 30 per page. Opens on your latest mogis; use the buttons to page back.",
+    ),
+    HelpCommandInfo(
+        name="mogi_history",
+        usage="/mogi_history gamemode:<12|24>",
+        use_case="Graphs your points per mogi over time, with a 5-mogi moving average.",
     ),
     HelpCommandInfo(
         name="race entry",
@@ -880,6 +886,49 @@ class MogiTrackerBot(discord.Client):
             embed.set_image(url="attachment://track_history.png")
             await interaction.followup.send(embed=embed, file=chart)
 
+        @self.tree.command(
+            name="mogi_history",
+            description="Graph your mogi points over time.",
+        )
+        @app_commands.describe(gamemode="Choose 12 or 24 player mogi stats")
+        async def mogi_history(
+            interaction: discord.Interaction,
+            gamemode: int,
+        ) -> None:
+            if gamemode not in (12, 24):
+                await interaction.response.send_message(
+                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
+                )
+                return
+
+            stats = self.db.get_mogi_stats_for_user(
+                interaction.guild_id or DM_GUILD_ID,
+                interaction.user.id,
+                gamemode,
+            )
+            if not stats:
+                await interaction.response.send_message(
+                    f"No completed {gamemode}p mogis found yet. Finish one first, then try /mogi_history.",
+                    ephemeral=True,
+                )
+                return
+
+            await interaction.response.defer()
+            png = await asyncio.to_thread(
+                render_mogi_history_chart,
+                [item.total_points for item in stats],
+                f"Mogi History ({gamemode}p)",
+                gamemode,
+            )
+            chart = discord.File(io.BytesIO(png), filename="mogi_history.png")
+            embed = discord.Embed(
+                title=f"Mogi History ({gamemode}p)",
+                description=format_mogi_history_summary(stats),
+                color=discord.Color.blurple(),
+            )
+            embed.set_image(url="attachment://mogi_history.png")
+            await interaction.followup.send(embed=embed, file=chart)
+
     async def on_ready(self) -> None:
         logging.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "-")
 
@@ -1173,6 +1222,36 @@ def format_track_history_summary(points: list[TrackHistoryPoint]) -> str:
         lines.append(f"Last {RECENT_RACES_WINDOW} average: {recent_avg:.2f} ({trend})")
 
     lines.append(f"Played: {points[0].played_at[:10]} → {points[-1].played_at[:10]}")
+    return "\n".join(lines)
+
+
+def format_mogi_history_summary(stats: list[MogiStatsRow]) -> str:
+    points = [item.total_points for item in stats]
+    overall_points = sum(points) / len(points)
+    best = max(stats, key=lambda item: item.total_points)
+    worst = min(stats, key=lambda item: item.total_points)
+    lines = [
+        f"Mogis: {len(stats)}",
+        f"Average: {overall_points:.1f} pts",
+        f"Best: {best.total_points} pts (#{best.mogi_id}) · Worst: {worst.total_points} pts (#{worst.mogi_id})",
+    ]
+
+    if len(stats) > RECENT_MOGIS_WINDOW:
+        recent = points[-RECENT_MOGIS_WINDOW:]
+        recent_avg = sum(recent) / len(recent)
+        # Unlike placements, more points is better.
+        delta = round(recent_avg - overall_points, 1)
+        if delta > 0:
+            trend = f"{delta:.1f} better than overall"
+        elif delta < 0:
+            trend = f"{-delta:.1f} worse than overall"
+        else:
+            trend = "same as overall"
+        lines.append(f"Last {RECENT_MOGIS_WINDOW} average: {recent_avg:.1f} pts ({trend})")
+
+    first_played = stats[0].created_at[:10]
+    last_played = (stats[-1].stopped_at or stats[-1].created_at)[:10]
+    lines.append(f"Played: {first_played} → {last_played}")
     return "\n".join(lines)
 
 
