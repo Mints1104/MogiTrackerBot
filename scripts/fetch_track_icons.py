@@ -34,6 +34,8 @@ ICON_WIDTH = 128
 SNES_ABBR = re.compile(r"^r(MC|GV|CI|VL|KB)\d$")
 # Pixels at least this bright in every channel count as the SNES icons' white frame.
 FRAME_BRIGHTNESS = 0.75
+# Pixels more transparent than this count as empty padding when trimming.
+PADDING_ALPHA = 0.05
 
 
 def wiki_icon_title(abbr: str, name: str) -> str:
@@ -68,6 +70,14 @@ def clear_outside_frame(rgba: np.ndarray) -> np.ndarray:
     return rgba
 
 
+def trim_padding(rgba: np.ndarray) -> np.ndarray:
+    """Crop the transparent margin so every icon's artwork fills its overlay slot."""
+    rows, cols = np.nonzero(rgba[..., 3] > PADDING_ALPHA)
+    if rows.size == 0:
+        return rgba
+    return rgba[rows.min() : rows.max() + 1, cols.min() : cols.max() + 1]
+
+
 def fetch(url: str) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=30) as response:
@@ -97,13 +107,12 @@ def resolve_icon_urls(titles: list[str]) -> dict[str, str]:
 
 
 def save_icon(abbr: str, data: bytes, path: Path) -> None:
-    if not SNES_ABBR.match(abbr):
-        path.write_bytes(data)
-        return
     rgba = image.imread(io.BytesIO(data), format="png")
     if rgba.shape[2] == 3:
         rgba = np.dstack([rgba, np.ones(rgba.shape[:2], dtype=rgba.dtype)])
-    image.imsave(path, clear_outside_frame(rgba), format="png")
+    if SNES_ABBR.match(abbr):
+        rgba = clear_outside_frame(rgba)
+    image.imsave(path, trim_padding(rgba), format="png")
 
 
 def main() -> int:

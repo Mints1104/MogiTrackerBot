@@ -67,7 +67,9 @@ rm -rf .pytest_tmp
   are Nintendo artwork: `overlay_icons/` is gitignored and must never be committed. When adding a
   track, check `fetch_track_icons.py` finds its icon (the page falls back to the abbreviation). The
   SNES icons are fully opaque on the wiki, so the script clears the colour outside their white frame
-  (`clear_outside_frame`); after changing that processing, re-run it with `--force` on the VM.
+  (`clear_outside_frame`), then trims every icon's transparent padding (`trim_padding`) so the art
+  fills its slot; the page draws wide icons (the SNES tiles) smaller to even out their weight. After
+  changing that processing, re-run it with `--force` on the VM.
 
 ## Deploying
 

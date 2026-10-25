@@ -133,7 +133,9 @@ OVERLAY_PAGE = """<!doctype html>
     display: flex; align-items: center; justify-content: center; gap: calc(2 * var(--u));
   }
   .art img { height: 100%; max-width: 100%; object-fit: contain; min-width: 0; }
-  .art.route img { height: 78%; max-width: 47%; }
+  /* Wide icons (the SNES courses' map tiles) are scaled down to match the 3D icons' visual weight. */
+  .art img.wide { height: 72%; }
+  .art.route img { height: 80%; max-width: 47%; }
   .art .arrow { font-size: calc(22 * var(--u)); color: #c9ccd1; }
   .art .abbr {
     font-size: calc(22 * var(--u)); font-weight: 600; padding: calc(4 * var(--u)) calc(6 * var(--u));
@@ -188,6 +190,10 @@ function trackArt(abbr) {
   const img = document.createElement("img");
   img.src = "/icons/" + encodeURIComponent(abbr) + ".png";
   img.alt = abbr;
+  img.onload = () => {
+    // 3D course icons are at most ~1.35:1 once trimmed; the SNES map tiles are ~1.6:1.
+    if (img.naturalWidth > img.naturalHeight * 1.5) img.classList.add("wide");
+  };
   img.onerror = () => {
     const text = document.createElement("span");
     text.className = "abbr";

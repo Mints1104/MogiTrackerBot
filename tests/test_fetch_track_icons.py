@@ -37,3 +37,16 @@ def test_clear_outside_frame_only_clears_pixels_outside_the_frame() -> None:
     assert (alpha[2:7, 2:7] == 1).all()
     assert np.array_equal(cleaned[..., :3], icon[..., :3])
     assert icon[0, 0, 3] == 1  # input is left untouched
+
+
+def test_trim_padding_crops_to_visible_artwork() -> None:
+    icon = np.zeros((10, 12, 4))
+    icon[3:7, 2:9, :] = 1.0
+    icon[0, 0, 3] = 0.02  # faint enough to count as padding
+
+    trimmed = fetch_track_icons.trim_padding(icon)
+
+    assert trimmed.shape == (4, 7, 4)
+    assert (trimmed[..., 3] == 1).all()
+    empty = np.zeros((4, 4, 4))
+    assert fetch_track_icons.trim_padding(empty) is empty
