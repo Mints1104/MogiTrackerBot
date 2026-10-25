@@ -23,6 +23,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes
 - `/track_history` (track or route + gamemode) — graph of your placements over time
 - `/mogi_history` (with gamemode: 12 or 24) — graph of your points per mogi over time
+- `/overlay` — private link to a live OBS overlay of your current mogi (see [Stream overlay](#stream-overlay))
 - Route (connector) races, e.g. `WS -> KTB 3`
 - `/mogi_stats` (with gamemode: 12 or 24) — 30 mogis per page with each mogi's total points, opens on your latest
 
@@ -92,6 +93,24 @@ calculated from the stored placement and the mogi's gamemode, so every saved mog
 |-------|---|---|---|---|---|---|---|---|---|----|----|----|-------|-------|-------|-------|----|
 | 12p   | 15 | 12 | 10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | | | | | |
 | 24p   | 15 | 12 | 10 | 9 | 9 | 8 | 8 | 7 | 7 | 6 | 6 | 6 | 5 | 4 | 3 | 2 | 1 |
+
+## Stream overlay
+
+The bot serves a live overlay for OBS: a bar showing all 12 races of your current mogi (course icon,
+placement, points; routes as start icon › destination icon) and your running points total. Between
+mogis it keeps showing your last completed mogi.
+
+1. Run `/overlay` in Discord to get your private link (`/overlay reset:true` replaces it).
+2. In OBS, add a **Browser Source** with that URL, width `1920`, height `200`, and place it at the bottom
+   of your scene. The bar scales with the source width.
+3. Optional URL settings: `?idle=hide` hides the bar when no mogi is active; `?points=off` hides the
+   per-race points.
+
+Server setup: the overlay listens on `OVERLAY_PORT` (default 8080; `0` turns it off). Set
+`OVERLAY_PUBLIC_URL` to the address OBS should use (e.g. `http://<server-ip>:8080`) and open that port in
+your firewall. Course icons are fetched from [Super Mario Wiki](https://www.mariowiki.com) onto the
+server with `python scripts/fetch_track_icons.py`; they're Nintendo artwork, so they're gitignored and
+not part of this repo. Without them the overlay shows course abbreviations instead.
 
 ## Running Tests
 

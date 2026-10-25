@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from aiohttp.test_utils import TestClient, TestServer
+
+from bot import MogiTrackerBot
+from mogi_tracker.config import OverlaySettings, load_overlay_settings
+from mogi_tracker.database import MAX_MOGI_RACES, Database
+from mogi_tracker.overlay import build_overlay_state, create_overlay_app, overlay_url
+
+USER = 77
+PNG = b"\x89PNG\r\n\x1a\nfake"
+
+
+def build_db(tmp_path: Path) -> Database:
+    db = Database(str(tmp_path / "overlay.db"))
+    db.initialize()
+    return db
+
+
+def complete_mogi(db: Database, placement: int = 1) -> int:
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(mogi_id, "FO", placement)
+    db.stop_mogi(mogi_id)
+    return mogi_id
+
+
+def test_overlay_token_is_stable_until_rotated(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    token = db.get_overlay_token(USER)
+
+    assert db.get_overlay_token(USER) == token
+    assert db.get_overlay_user(token) == USER
+    rotated = db.get_overlay_token(USER, rotate=True)
+    assert rotated != token
+    assert db.get_overlay_user(token) is None
+    assert db.get_overlay_user(rotated) == USER
+
+
+def test_overlay_state_is_empty_without_mogis(tmp_path: Path) -> None:
+    assert build_overlay_state(build_db(tmp_path), USER) == {"mogi": None}
+
+
+def test_overlay_state_shows_active_mogi_with_routes_and_points(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    complete_mogi(db)
+    active_id, _ = db.create_mogi_or_get_active(0, USER, 24)
+    db.add_race_entry(active_id, "CC", 1)
+    db.add_race_entry(active_id, "WS→rKTB", 5)
+
+    mogi = build_overlay_state(db, USER)["mogi"]
+
+    assert mogi["id"] == active_id
+    assert mogi["active"] is True
+    assert mogi["gamemode"] == 24
+    assert mogi["max_races"] == 12
+    assert mogi["total_points"] == 15 + 9
+    assert mogi["races"] == [
+        {"number": 1, "name": "Crown City", "tracks": ["CC"], "route": False, "placement": 1, "points": 15},
+        {
+            "number": 2,
+            "name": "Whistlestop Summit → Koopa Troopa Beach",
+            "tracks": ["WS", "rKTB"],
+            "route": True,
+            "placement": 5,
+            "points": 9,
+        },
+    ]
+
+
+def test_overlay_state_falls_back_to_latest_completed_mogi(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    complete_mogi(db, placement=3)
+    latest_id = complete_mogi(db, placement=2)
+    cancelled_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(cancelled_id, "FO", 1)
+    db.stop_mogi(cancelled_id)
+
+    mogi = build_overlay_state(db, USER)["mogi"]
+
+    assert mogi["id"] == latest_id
+    assert mogi["active"] is False
+    assert mogi["total_points"] == 12 * 12
+
+
+def run_client(db: Database, icons_dir: Path, scenario) -> None:
+    async def main() -> None:
+        client = TestClient(TestServer(create_overlay_app(db, str(icons_dir))))
+        await client.start_server()
+        try:
+            await scenario(client)
+        finally:
+            await client.close()
+
+    asyncio.run(main())
+
+
+def test_overlay_routes_require_a_valid_token(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    token = db.get_overlay_token(USER)
+
+    async def scenario(client: TestClient) -> None:
+        page = await client.get(f"/overlay/{token}")
+        assert page.status == 200
+        assert "text/html" in page.headers["Content-Type"]
+        assert "state.json" in await page.text()
+
+        state = await client.get(f"/overlay/{token}/state.json")
+        assert state.status == 200
+        assert state.headers["Cache-Control"] == "no-store"
+        assert await state.json() == {"mogi": None}
+
+        assert (await client.get("/overlay/not-a-token")).status == 404
+        assert (await client.get("/overlay/not-a-token/state.json")).status == 404
+
+    run_client(db, tmp_path, scenario)
+
+
+def test_overlay_serves_only_known_track_icons(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    icons = tmp_path / "icons"
+    icons.mkdir()
+    (icons / "FO.png").write_bytes(PNG)
+    (icons / "secret.png").write_bytes(PNG)
+
+    async def scenario(client: TestClient) -> None:
+        icon = await client.get("/icons/FO.png")
+        assert icon.status == 200
+        assert await icon.read() == PNG
+        assert (await client.get("/icons/CC.png")).status == 404
+        assert (await client.get("/icons/secret.png")).status == 404
+        assert (await client.get("/icons/..%2Foverlay.png")).status == 404
+
+    run_client(db, icons, scenario)
+
+
+def test_overlay_settings_from_env(monkeypatch) -> None:
+    monkeypatch.setenv("OVERLAY_PORT", "9000")
+    monkeypatch.setenv("OVERLAY_PUBLIC_URL", "http://203.0.113.5:9000/")
+    settings = load_overlay_settings()
+
+    assert settings == OverlaySettings("0.0.0.0", 9000, "http://203.0.113.5:9000/", "overlay_icons")
+    assert overlay_url(settings, "abc") == "http://203.0.113.5:9000/overlay/abc"
+
+    monkeypatch.setenv("OVERLAY_PORT", "0")
+    assert load_overlay_settings() is None
+
+
+def test_overlay_link_message(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    settings = OverlaySettings("0.0.0.0", 8080, "http://203.0.113.5:8080", "overlay_icons")
+
+    assert MogiTrackerBot(db, None).overlay_link_message(USER, reset=False) == (
+        "The stream overlay isn't turned on for this bot."
+    )
+
+    bot = MogiTrackerBot(db, None, settings)
+    message = bot.overlay_link_message(USER, reset=False)
+    token = db.get_overlay_token(USER)
+    assert f"<http://203.0.113.5:8080/overlay/{token}>" in message
+
+    reset_message = bot.overlay_link_message(USER, reset=True)
+    assert reset_message.startswith("Your new overlay link")
+    assert db.get_overlay_token(USER) != token

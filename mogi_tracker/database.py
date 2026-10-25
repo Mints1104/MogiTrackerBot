@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import logging
 import re
+import secrets
 
 from mogi_tracker.points import total_points
 from mogi_tracker.routes import ROUTES, route_abbr
@@ -209,6 +210,12 @@ class Database:
 
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_mogi_race_unique
                     ON race_entries(mogi_id, race_number);
+
+                CREATE TABLE IF NOT EXISTS overlay_tokens (
+                    user_id TEXT PRIMARY KEY,
+                    token TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             self._migrate_legacy_statuses(conn)
@@ -380,6 +387,61 @@ class Database:
         if row is None:
             return None
         return ActiveMogi(mogi_id=row["id"], gamemode=row["gamemode"])
+
+    def get_overlay_mogi(self, user_id: int) -> MogiRecord | None:
+        """The mogi the stream overlay shows: the active one, else the latest completed one."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id, gamemode, status, created_at, stopped_at, deleted_at
+                FROM mogis
+                WHERE user_id = ?
+                  AND status IN ('ACTIVE', 'COMPLETED')
+                ORDER BY (status = 'ACTIVE') DESC, id DESC
+                LIMIT 1
+                """,
+                (str(user_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        return MogiRecord(
+            mogi_id=row["id"],
+            gamemode=row["gamemode"],
+            status=row["status"],
+            created_at=row["created_at"],
+            stopped_at=row["stopped_at"],
+            deleted_at=row["deleted_at"],
+        )
+
+    def get_overlay_token(self, user_id: int, rotate: bool = False) -> str:
+        """Return the user's secret overlay token, creating (or replacing, if rotate) it."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT token FROM overlay_tokens WHERE user_id = ?",
+                (str(user_id),),
+            ).fetchone()
+            if row is not None and not rotate:
+                return str(row["token"])
+
+            token = secrets.token_urlsafe(18)
+            conn.execute(
+                """
+                INSERT INTO overlay_tokens (user_id, token, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET token = excluded.token, created_at = excluded.created_at
+                """,
+                (str(user_id), token, _utc_now()),
+            )
+            return token
+
+    def get_overlay_user(self, token: str) -> int | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT user_id FROM overlay_tokens WHERE token = ?",
+                (token,),
+            ).fetchone()
+        return None if row is None else int(row["user_id"])
 
     def create_mogi(self, guild_id: int, user_id: int, gamemode: int) -> int:
         with self.connect() as conn:

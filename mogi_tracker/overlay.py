@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+from typing import Any
+
+from aiohttp import web
+
+from mogi_tracker.config import OverlaySettings
+from mogi_tracker.database import MAX_MOGI_RACES, TRACK_SEED, Database
+from mogi_tracker.points import placement_points
+
+ROUTE_ARROW = "→"
+ICON_NAME = re.compile(r"^[A-Za-z0-9]+$")
+KNOWN_TRACKS = frozenset(abbr for abbr, _ in TRACK_SEED)
+
+
+def overlay_url(settings: OverlaySettings, token: str) -> str:
+    return f"{settings.public_url.rstrip('/')}/overlay/{token}"
+
+
+def build_overlay_state(db: Database, user_id: int) -> dict[str, Any]:
+    mogi = db.get_overlay_mogi(user_id)
+    if mogi is None:
+        return {"mogi": None}
+
+    races = []
+    for entry in db.list_entries(mogi.mogi_id):
+        tracks = entry.track_abbr.split(ROUTE_ARROW)
+        races.append(
+            {
+                "number": entry.race_number,
+                "name": entry.track_name,
+                "tracks": tracks,
+                "route": len(tracks) == 2,
+                "placement": entry.placement,
+                "points": placement_points(mogi.gamemode, entry.placement),
+            }
+        )
+
+    return {
+        "mogi": {
+            "id": mogi.mogi_id,
+            "gamemode": mogi.gamemode,
+            "active": mogi.status == "ACTIVE",
+            "races": races,
+            "max_races": MAX_MOGI_RACES,
+            "total_points": sum(race["points"] for race in races),
+        }
+    }
+
+
+def create_overlay_app(db: Database, icons_dir: str) -> web.Application:
+    icons = Path(icons_dir)
+    no_store = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"}
+
+    def user_for(request: web.Request) -> int:
+        user_id = db.get_overlay_user(request.match_info["token"])
+        if user_id is None:
+            raise web.HTTPNotFound()
+        return user_id
+
+    async def page(request: web.Request) -> web.Response:
+        user_for(request)
+        return web.Response(text=OVERLAY_PAGE, content_type="text/html", headers=no_store)
+
+    async def state(request: web.Request) -> web.Response:
+        return web.json_response(build_overlay_state(db, user_for(request)), headers=no_store)
+
+    async def icon(request: web.Request) -> web.StreamResponse:
+        name = request.match_info["name"]
+        # Only serve known track icons, which also rules out path traversal.
+        path = icons / f"{name}.png"
+        if not ICON_NAME.match(name) or name not in KNOWN_TRACKS or not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
+
+    app = web.Application()
+    app.router.add_get("/icons/{name}.png", icon)
+    app.router.add_get("/overlay/{token}", page)
+    app.router.add_get("/overlay/{token}/state.json", state)
+    return app
+
+
+async def start_overlay_server(db: Database, settings: OverlaySettings) -> web.AppRunner | None:
+    runner = web.AppRunner(create_overlay_app(db, settings.icons_dir), access_log=None)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, settings.host, settings.port).start()
+    except OSError:
+        logging.exception("Overlay server could not listen on %s:%s", settings.host, settings.port)
+        await runner.cleanup()
+        return None
+    logging.info("Overlay server listening on %s:%s", settings.host, settings.port)
+    return runner
+
+
+# The OBS browser-source page. Sizes are in vw so the bar scales with the source width
+# (designed for 1920 wide); it sits at the bottom of the source on a transparent background.
+OVERLAY_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Mogi overlay</title>
+<style>
+  :root { --u: calc(100vw / 1920); }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  body {
+    display: flex; flex-direction: column; justify-content: flex-end;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: #f2f3f5;
+  }
+  .bar {
+    display: flex; align-items: stretch; gap: calc(14 * var(--u));
+    margin: 0 calc(16 * var(--u)) calc(16 * var(--u));
+    padding: calc(10 * var(--u)) calc(16 * var(--u));
+    background: rgba(18, 19, 22, 0.82); border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: calc(14 * var(--u));
+    transition: opacity 0.4s ease;
+  }
+  .bar.hidden { opacity: 0; }
+  .side { display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
+  .side.start { padding-right: calc(14 * var(--u)); border-right: 1px solid rgba(255, 255, 255, 0.14); }
+  .side.end { align-items: flex-end; padding-left: calc(18 * var(--u)); border-left: 1px solid rgba(255, 255, 255, 0.14); }
+  .label { font-size: calc(18 * var(--u)); color: #a7abb3; }
+  .mode { font-size: calc(30 * var(--u)); font-weight: 600; }
+  .total { font-size: calc(54 * var(--u)); font-weight: 700; line-height: 1; }
+  .slots { display: flex; flex: 1; gap: calc(10 * var(--u)); min-width: 0; }
+  .slot { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: calc(6 * var(--u)); }
+  .art {
+    position: relative; width: 100%; height: calc(96 * var(--u));
+    display: flex; align-items: center; justify-content: center; gap: calc(2 * var(--u));
+  }
+  .art img { height: 100%; max-width: 100%; object-fit: contain; min-width: 0; }
+  .art.route img { height: 78%; max-width: 47%; }
+  .art .arrow { font-size: calc(22 * var(--u)); color: #c9ccd1; }
+  .art .abbr {
+    font-size: calc(22 * var(--u)); font-weight: 600; padding: calc(4 * var(--u)) calc(6 * var(--u));
+    border-radius: calc(8 * var(--u)); background: rgba(255, 255, 255, 0.08);
+  }
+  .place {
+    position: absolute; right: calc(-2 * var(--u)); bottom: calc(-6 * var(--u));
+    min-width: calc(28 * var(--u)); padding: 0 calc(5 * var(--u));
+    font-size: calc(19 * var(--u)); font-weight: 700; line-height: calc(27 * var(--u));
+    text-align: center; border-radius: calc(8 * var(--u));
+    background: #3a3d44; color: #f2f3f5; box-shadow: 0 0 0 calc(2 * var(--u)) rgba(18, 19, 22, 0.9);
+  }
+  .place.p1 { background: #f0b232; color: #3b2600; }
+  .place.p2 { background: #d4d7dc; color: #23262b; }
+  .place.p3 { background: #c9824b; color: #2e1504; }
+  .pts { font-size: calc(20 * var(--u)); color: #b8bcc4; line-height: 1; }
+  .slot.empty .art {
+    border: 2px dashed rgba(255, 255, 255, 0.16); border-radius: calc(10 * var(--u));
+    box-sizing: border-box; width: 72%; font-size: calc(22 * var(--u)); color: rgba(255, 255, 255, 0.3);
+  }
+  .slot.empty .pts { visibility: hidden; }
+  .no-points .pts { display: none; }
+  .slot.new .art { animation: pop 0.6s ease-out; }
+  @keyframes pop { 0% { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
+</style>
+</head>
+<body>
+<div class="bar hidden" id="bar">
+  <div class="side start"><span class="label">Mogi</span><span class="mode" id="mode"></span></div>
+  <div class="slots" id="slots"></div>
+  <div class="side end"><span class="label">Points</span><span class="total" id="total">0</span><span class="label" id="count"></span></div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const hideIdle = params.get("idle") === "hide";
+if (params.get("points") === "off") document.body.classList.add("no-points");
+
+const stateUrl = location.pathname.replace(/\\/$/, "") + "/state.json";
+const bar = document.getElementById("bar");
+const slots = document.getElementById("slots");
+let lastKey = null;
+let lastRaceCount = 0;
+let lastMogi = null;
+
+function suffix(n) {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return "th";
+  return { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
+}
+
+function trackArt(abbr) {
+  const img = document.createElement("img");
+  img.src = "/icons/" + encodeURIComponent(abbr) + ".png";
+  img.alt = abbr;
+  img.onerror = () => {
+    const text = document.createElement("span");
+    text.className = "abbr";
+    text.textContent = abbr;
+    img.replaceWith(text);
+  };
+  return img;
+}
+
+function raceSlot(race, isNew) {
+  const slot = document.createElement("div");
+  slot.className = "slot" + (isNew ? " new" : "");
+  slot.title = race.name;
+  const art = document.createElement("div");
+  art.className = "art" + (race.route ? " route" : "");
+  art.append(trackArt(race.tracks[0]));
+  if (race.route) {
+    const arrow = document.createElement("span");
+    arrow.className = "arrow";
+    arrow.textContent = "\\u203a";
+    art.append(arrow, trackArt(race.tracks[1]));
+  }
+  const place = document.createElement("span");
+  place.className = "place" + (race.placement <= 3 ? " p" + race.placement : "");
+  place.textContent = race.placement + suffix(race.placement);
+  art.append(place);
+  const pts = document.createElement("span");
+  pts.className = "pts";
+  pts.textContent = "+" + race.points;
+  slot.append(art, pts);
+  return slot;
+}
+
+function emptySlot(number) {
+  const slot = document.createElement("div");
+  slot.className = "slot empty";
+  const art = document.createElement("div");
+  art.className = "art";
+  art.textContent = number;
+  const pts = document.createElement("span");
+  pts.className = "pts";
+  pts.textContent = "+0";
+  slot.append(art, pts);
+  return slot;
+}
+
+function render(state) {
+  const mogi = state.mogi;
+  const visible = mogi && (mogi.active || !hideIdle);
+  bar.classList.toggle("hidden", !visible);
+  if (!mogi) return;
+
+  const key = JSON.stringify(mogi);
+  if (key === lastKey) return;
+  const sameMogi = lastMogi === mogi.id;
+  lastKey = key;
+  lastMogi = mogi.id;
+
+  document.getElementById("mode").textContent = mogi.gamemode + "p";
+  document.getElementById("total").textContent = mogi.total_points;
+  document.getElementById("count").textContent = mogi.races.length + " / " + mogi.max_races;
+
+  slots.replaceChildren();
+  mogi.races.forEach((race, index) => {
+    slots.append(raceSlot(race, sameMogi && index >= lastRaceCount));
+  });
+  for (let n = mogi.races.length + 1; n <= mogi.max_races; n++) slots.append(emptySlot(n));
+  lastRaceCount = mogi.races.length;
+}
+
+async function poll() {
+  try {
+    const response = await fetch(stateUrl, { cache: "no-store" });
+    if (response.ok) render(await response.json());
+  } catch (error) {
+    // Keep showing the last state if the bot is briefly unreachable.
+  }
+  setTimeout(poll, 2000);
+}
+poll();
+</script>
+</body>
+</html>
+"""

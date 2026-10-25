@@ -8,12 +8,13 @@ import logging
 import re
 from typing import Final, Optional, TypeVar
 
+from aiohttp import web
 import discord
 from discord import app_commands
 from dotenv import load_dotenv
 
 from mogi_tracker.charts import render_mogi_history_chart, render_track_history_chart
-from mogi_tracker.config import load_settings
+from mogi_tracker.config import OverlaySettings, load_settings
 from mogi_tracker.database import (
     ActiveMogi,
     Database,
@@ -28,6 +29,7 @@ from mogi_tracker.database import (
     TrackHistoryPoint,
     TrackStatsRow,
 )
+from mogi_tracker.overlay import overlay_url, start_overlay_server
 from mogi_tracker.points import placement_points, total_points
 from mogi_tracker.routes import (
     ROUTE_SEPARATOR,
@@ -124,6 +126,11 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         name="mogi_history",
         usage="/mogi_history gamemode:<12|24>",
         use_case="Graphs your points per mogi over time, with a 5-mogi moving average.",
+    ),
+    HelpCommandInfo(
+        name="overlay",
+        usage="/overlay [reset:<true|false>]",
+        use_case="Gives you a private link to a live OBS overlay of your current mogi: track icons, placements, and running points.",
     ),
     HelpCommandInfo(
         name="race entry",
@@ -412,7 +419,12 @@ class TrackStatsView(discord.ui.View):
 
 
 class MogiTrackerBot(discord.Client):
-    def __init__(self, db: Database, guild_id: int | None) -> None:
+    def __init__(
+        self,
+        db: Database,
+        guild_id: int | None,
+        overlay: OverlaySettings | None = None,
+    ) -> None:
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(intents=intents)
@@ -431,9 +443,13 @@ class MogiTrackerBot(discord.Client):
             self.tree = app_commands.CommandTree(self)
         self.db = db
         self.guild_id = guild_id
+        self.overlay = overlay
+        self.overlay_runner: web.AppRunner | None = None
 
     async def setup_hook(self) -> None:
         self.register_commands()
+        if self.overlay is not None:
+            self.overlay_runner = await start_overlay_server(self.db, self.overlay)
         if self.guild_id is not None:
             guild = discord.Object(id=self.guild_id)
             logging.info("Sync mode: guild-only command sync for guild_id=%s", self.guild_id)
@@ -929,6 +945,37 @@ class MogiTrackerBot(discord.Client):
             embed.set_image(url="attachment://mogi_history.png")
             await interaction.followup.send(embed=embed, file=chart)
 
+        @self.tree.command(
+            name="overlay",
+            description="Get your private link for the live mogi OBS overlay.",
+        )
+        @app_commands.describe(reset="Replace your link with a new one (the old link stops working)")
+        async def overlay(interaction: discord.Interaction, reset: bool = False) -> None:
+            await interaction.response.send_message(
+                self.overlay_link_message(interaction.user.id, reset),
+                ephemeral=True,
+            )
+
+    async def close(self) -> None:
+        if self.overlay_runner is not None:
+            await self.overlay_runner.cleanup()
+        await super().close()
+
+    def overlay_link_message(self, user_id: int, reset: bool) -> str:
+        if self.overlay is None:
+            return "The stream overlay isn't turned on for this bot."
+        link = overlay_url(self.overlay, self.db.get_overlay_token(user_id, rotate=reset))
+        lines = [
+            "Your new overlay link (the old one no longer works):" if reset else "Your overlay link:",
+            f"<{link}>",
+            "",
+            "Keep it private: anyone with the link can see your current mogi.",
+            "In OBS, add a Browser Source with this URL, width 1920 and height 200, and place it at the bottom of your scene.",
+            "Options: add `?idle=hide` to hide the bar between mogis, or `?points=off` to hide per-race points.",
+            "Use `/overlay reset:true` to get a new link if this one leaks.",
+        ]
+        return "\n".join(lines)
+
     async def on_ready(self) -> None:
         logging.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "-")
 
@@ -1357,5 +1404,5 @@ if __name__ == "__main__":
     database = Database(settings.database_path)
     database.initialize()
 
-    bot = MogiTrackerBot(database, settings.command_guild_id)
+    bot = MogiTrackerBot(database, settings.command_guild_id, settings.overlay)
     bot.run(settings.token)

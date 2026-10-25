@@ -14,7 +14,11 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   route parsing (`split_route`).
 - `mogi_tracker/points.py` — Mario Kart World points per placement (12p and 24p tables).
 - `mogi_tracker/charts.py` — matplotlib rendering for `/track_history` and `/mogi_history`.
-- `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`, `LOG_LEVEL`).
+- `mogi_tracker/overlay.py` — the live OBS overlay: an aiohttp web server started in `setup_hook`
+  (`/overlay/<token>` page, `/overlay/<token>/state.json`, `/icons/<abbr>.png`) and the page's HTML/JS.
+- `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`,
+  `LOG_LEVEL`, and `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`).
+- `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
 - `tests/` — pytest; DB tests use a fresh SQLite file per test.
 
 ## Commands
@@ -58,6 +62,10 @@ rm -rf .pytest_tmp
 - Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
   `asyncio.to_thread` and pyplot's global state is not thread-safe.
 - `__pycache__/*.pyc` files are tracked in git for historical reasons; don't stage them.
+- Overlay: each user gets a secret token (`overlay_tokens` table) that is the only access control on
+  their overlay URL, so never log or display it outside the ephemeral `/overlay` reply. Course icons
+  are Nintendo artwork: `overlay_icons/` is gitignored and must never be committed. When adding a
+  track, check `fetch_track_icons.py` finds its icon (the page falls back to the abbreviation).
 
 ## Deploying
 
@@ -69,6 +77,10 @@ Deploys copy changed files over with `scp`, then restart the service:
 2. If `requirements.txt` changed: `./.venv/bin/pip install -r requirements.txt` on the VM.
 3. `sudo systemctl restart mogitracker`, then check `sudo journalctl -u mogitracker -n 30 --no-pager`
    for `Logged in as ...` and no tracebacks.
+
+The overlay listens on `OVERLAY_PORT` (8080). Reaching it from OBS needs that TCP port open in both the
+OCI subnet's security list and the VM's firewalld. After adding a track, re-run
+`./.venv/bin/python scripts/fetch_track_icons.py` on the VM to fetch its icon.
 
 Slash commands sync globally unless `COMMAND_GUILD_ID` is set, so new commands can take up to an hour
 to appear in Discord. Host, user and key path are in `CLAUDE.local.md` (not committed).

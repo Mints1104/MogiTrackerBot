@@ -5,11 +5,20 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class OverlaySettings:
+    host: str
+    port: int
+    public_url: str
+    icons_dir: str
+
+
+@dataclass(frozen=True)
 class Settings:
     token: str
     database_path: str
     command_guild_id: int | None
     log_level: str
+    overlay: OverlaySettings | None = None
 
 
 
@@ -26,4 +35,18 @@ def load_settings() -> Settings:
         database_path=database_path,
         command_guild_id=command_guild_id,
         log_level=log_level,
+        overlay=load_overlay_settings(),
+    )
+
+
+def load_overlay_settings() -> OverlaySettings | None:
+    # OVERLAY_PORT=0 turns the stream overlay web server off.
+    port = int(os.getenv("OVERLAY_PORT", "8080").strip() or "0")
+    if port == 0:
+        return None
+    return OverlaySettings(
+        host=os.getenv("OVERLAY_HOST", "0.0.0.0").strip(),
+        port=port,
+        public_url=os.getenv("OVERLAY_PUBLIC_URL", "").strip() or f"http://localhost:{port}",
+        icons_dir=os.getenv("OVERLAY_ICONS_DIR", "overlay_icons").strip(),
     )
