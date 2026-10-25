@@ -128,9 +128,12 @@ def test_overlay_serves_only_known_track_icons(tmp_path: Path) -> None:
     (icons / "secret.png").write_bytes(PNG)
 
     async def scenario(client: TestClient) -> None:
-        icon = await client.get("/icons/FO.png")
+        icon = await client.get("/icons/FO.png?v=2")
         assert icon.status == 200
         assert await icon.read() == PNG
+        assert icon.headers["Cache-Control"] == "no-cache"
+        revalidated = await client.get("/icons/FO.png", headers={"If-None-Match": icon.headers["ETag"]})
+        assert revalidated.status == 304
         assert (await client.get("/icons/CC.png")).status == 404
         assert (await client.get("/icons/secret.png")).status == 404
         assert (await client.get("/icons/..%2Foverlay.png")).status == 404

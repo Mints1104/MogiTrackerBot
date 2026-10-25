@@ -74,7 +74,9 @@ def create_overlay_app(db: Database, icons_dir: str) -> web.Application:
         path = icons / f"{name}.png"
         if not ICON_NAME.match(name) or name not in KNOWN_TRACKS or not path.is_file():
             raise web.HTTPNotFound()
-        return web.FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
+        # no-cache: browsers keep the icon but revalidate it (a cheap 304), so a re-fetched icon
+        # shows up straight away instead of a stale copy lingering in OBS.
+        return web.FileResponse(path, headers={"Cache-Control": "no-cache"})
 
     app = web.Application()
     app.router.add_get("/icons/{name}.png", icon)
@@ -188,7 +190,8 @@ function suffix(n) {
 
 function trackArt(abbr) {
   const img = document.createElement("img");
-  img.src = "/icons/" + encodeURIComponent(abbr) + ".png";
+  // ?v= sidesteps copies browsers cached when icons were served with a one-day max-age.
+  img.src = "/icons/" + encodeURIComponent(abbr) + ".png?v=2";
   img.alt = abbr;
   img.onload = () => {
     // 3D course icons are at most ~1.35:1 once trimmed; the SNES map tiles are ~1.6:1.
