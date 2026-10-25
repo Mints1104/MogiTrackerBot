@@ -65,7 +65,9 @@ rm -rf .pytest_tmp
 - Overlay: each user gets a secret token (`overlay_tokens` table) that is the only access control on
   their overlay URL, so never log or display it outside the ephemeral `/overlay` reply. Course icons
   are Nintendo artwork: `overlay_icons/` is gitignored and must never be committed. When adding a
-  track, check `fetch_track_icons.py` finds its icon (the page falls back to the abbreviation).
+  track, check `fetch_track_icons.py` finds its icon (the page falls back to the abbreviation). The
+  SNES icons are fully opaque on the wiki, so the script clears the colour outside their white frame
+  (`clear_outside_frame`); after changing that processing, re-run it with `--force` on the VM.
 
 ## Deploying
 

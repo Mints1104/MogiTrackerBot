@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import numpy as np
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "fetch_track_icons.py"
+spec = importlib.util.spec_from_file_location("fetch_track_icons", SCRIPT)
+fetch_track_icons = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fetch_track_icons)
+
+
+def test_wiki_icon_titles() -> None:
+    title = fetch_track_icons.wiki_icon_title
+
+    assert title("FO", "Faraway Oasis") == "File:MKWorld Icon Faraway Oasis.png"
+    assert title("BC", "Bowser's Castle") == "File:MKWorld Icon Bowsers Castle.png"
+    assert title("GBR", "Great ? Block Ruins") == "File:MKWorld Icon Great Question Block Ruins.png"
+    assert title("rMC1", "Mario Circuit 1") == "File:MKWorld SNES Mario Circuit 1 Icon.png"
+    # The N64-era Mario Circuit is a normal course, not one of the SNES ones.
+    assert title("rMC", "Mario Circuit") == "File:MKWorld Icon Mario Circuit.png"
+
+
+def test_clear_outside_frame_only_clears_pixels_outside_the_frame() -> None:
+    # 9x9 opaque teal icon with a white frame ring at index 2..6 and a dark map inside it.
+    icon = np.zeros((9, 9, 4))
+    icon[..., :3] = (0.1, 0.4, 0.4)
+    icon[..., 3] = 1.0
+    icon[2:7, 2:7, :3] = 1.0
+    icon[3:6, 3:6, :3] = (0.2, 0.2, 0.2)
+
+    cleaned = fetch_track_icons.clear_outside_frame(icon)
+
+    alpha = cleaned[..., 3]
+    assert alpha[0, 0] == 0 and alpha[8, 8] == 0 and alpha[0, 4] == 0
+    assert (alpha[2:7, 2:7] == 1).all()
+    assert np.array_equal(cleaned[..., :3], icon[..., :3])
+    assert icon[0, 0, 3] == 1  # input is left untouched

@@ -109,8 +109,9 @@ mogis it keeps showing your last completed mogi.
 Server setup: the overlay listens on `OVERLAY_PORT` (default 8080; `0` turns it off). Set
 `OVERLAY_PUBLIC_URL` to the address OBS should use (e.g. `http://<server-ip>:8080`) and open that port in
 your firewall. Course icons are fetched from [Super Mario Wiki](https://www.mariowiki.com) onto the
-server with `python scripts/fetch_track_icons.py`; they're Nintendo artwork, so they're gitignored and
-not part of this repo. Without them the overlay shows course abbreviations instead.
+server with `python scripts/fetch_track_icons.py` (add `--force` to re-download existing ones); they're
+Nintendo artwork, so they're gitignored and not part of this repo. Without them the overlay shows course
+abbreviations instead.
 
 ## Running Tests
 
