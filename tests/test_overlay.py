@@ -165,6 +165,7 @@ def test_overlay_link_message(tmp_path: Path) -> None:
     message = bot.overlay_link_message(USER, reset=False)
     token = db.get_overlay_token(USER)
     assert f"<http://203.0.113.5:8080/overlay/{token}>" in message
+    assert "`?opacity=70`" in message
 
     reset_message = bot.overlay_link_message(USER, reset=True)
     assert reset_message.startswith("Your new overlay link")

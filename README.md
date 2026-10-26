@@ -104,7 +104,8 @@ mogis it keeps showing your last completed mogi.
 2. In OBS, add a **Browser Source** with that URL, width `1920`, height `200`, and place it at the bottom
    of your scene. The bar scales with the source width.
 3. Optional URL settings: `?idle=hide` hides the bar when no mogi is active; `?points=off` hides the
-   per-race points.
+   per-race points; `?opacity=70` sets how solid the bar's background is (0–100, default 82). Combine
+   them with `&`, e.g. `?idle=hide&opacity=70`.
 
 Server setup: the overlay listens on `OVERLAY_PORT` (default 8080; `0` turns it off). Set
 `OVERLAY_PUBLIC_URL` to the address OBS should use (e.g. `http://<server-ip>:8080`) and open that port in

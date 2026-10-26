@@ -117,7 +117,7 @@ OVERLAY_PAGE = """<!doctype html>
     display: flex; align-items: stretch; gap: calc(14 * var(--u));
     margin: 0 calc(16 * var(--u)) calc(16 * var(--u));
     padding: calc(10 * var(--u)) calc(16 * var(--u));
-    background: rgba(18, 19, 22, 0.82); border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(18, 19, 22, var(--bg-alpha, 0.82)); border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: calc(14 * var(--u));
     transition: opacity 0.4s ease;
   }
@@ -174,6 +174,11 @@ OVERLAY_PAGE = """<!doctype html>
 const params = new URLSearchParams(location.search);
 const hideIdle = params.get("idle") === "hide";
 if (params.get("points") === "off") document.body.classList.add("no-points");
+// ?opacity=0-100 sets how solid the bar's background is (default 82).
+const opacity = Number.parseFloat(params.get("opacity"));
+if (Number.isFinite(opacity)) {
+  document.documentElement.style.setProperty("--bg-alpha", Math.min(Math.max(opacity, 0), 100) / 100);
+}
 
 const stateUrl = location.pathname.replace(/\\/$/, "") + "/state.json";
 const bar = document.getElementById("bar");
