@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -107,3 +109,49 @@ def test_guild_sync_mode_leaves_contexts_unset(tmp_path: Path) -> None:
 
     assert not guild_bot.tree.allowed_contexts.dm_channel
     assert not guild_bot.tree.allowed_installs.user
+
+
+def test_record_race_entry_ignores_unknown_text_only_when_asked(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+
+    assert bot.record_race_entry(active, "gg", 2, ignore_unknown=True) == []
+    # Unknown text is ignored even when the number isn't a valid placement.
+    assert bot.record_race_entry(active, "lol", 30, ignore_unknown=True) == []
+    assert bot.record_race_entry(active, "went home -> later", 3, ignore_unknown=True) == []
+    assert bot.db.list_entries(active.mogi_id) == []
+
+    [reply] = bot.record_race_entry(active, "gg", 2)
+    assert reply.startswith("Unknown track 'gg'")
+
+
+def test_record_race_entry_reports_route_typos_while_ignoring_unknown(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+
+    [reply] = bot.record_race_entry(active, "WS -> KTBB", 3, ignore_unknown=True)
+    assert reply.startswith("Unknown track 'KTBB'")
+
+    [reply] = bot.record_race_entry(active, "WSS -> KTB", 3, ignore_unknown=True)
+    assert reply.startswith("Unknown track 'WSS'")
+
+
+def test_on_message_stays_quiet_for_chat_and_replies_to_entries(bot: MogiTrackerBot) -> None:
+    start_mogi(bot)
+
+    def message(content: str) -> MagicMock:
+        msg = MagicMock()
+        msg.author.bot = False
+        msg.author.id = 42
+        msg.guild = None
+        msg.content = content
+        msg.reply = AsyncMock()
+        msg.channel.send = AsyncMock()
+        return msg
+
+    chat = message("i got 5")
+    asyncio.run(bot.on_message(chat))
+    chat.reply.assert_not_awaited()
+
+    entry = message("FO 3")
+    asyncio.run(bot.on_message(entry))
+    entry.reply.assert_awaited_once()
+    assert "Faraway Oasis" in entry.reply.await_args.args[0]

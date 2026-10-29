@@ -58,7 +58,10 @@ rm -rf .pytest_tmp
   asserts the wiki's published figures (202 routes, per-destination counts, the 10 one-way routes); update
   both together if a game update adds routes. The SNES courses (rMC1-3, rGV1-3, rCI1-2, rVL1, rKB1) have none.
 - When adding or changing a command or entry format, update `HELP_COMMANDS` in `bot.py` and the README.
-- Stats views render into embeds (description limit 4096 chars); `/mogi_stats` pages 30 mogis at a time.
+- Stats views render into embeds (description limit 4096 chars); `/mogi_stats` pages 30 mogis at a time and
+  `/track_stats` 50 rows (`TRACK_STATS_PAGE_SIZE`; all 202 routes would not fit one embed). Button views
+  subclass `AuthorOnlyView` (author check, error reply, buttons disabled on timeout); set
+  `view.last_interaction = interaction` after sending so the timeout can edit the message.
 - Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
   `asyncio.to_thread` and pyplot's global state is not thread-safe.
 - `__pycache__/*.pyc` files are tracked in git for historical reasons; don't stage them.

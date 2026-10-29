@@ -49,11 +49,15 @@ DELETE_RACE_PATTERN: Final[re.Pattern[str]] = re.compile(
 )
 HELP_PAGE_SIZE: Final[int] = 4
 MOGI_STATS_PAGE_SIZE: Final[int] = 30
+# Rows per /track_stats page. The longest route rows run ~60 chars, so 50 stay well under the
+# 4096-char embed description limit (there are 202 routes).
+TRACK_STATS_PAGE_SIZE: Final[int] = 50
 AUTOCOMPLETE_LIMIT: Final[int] = 25
 RECENT_RACES_WINDOW: Final[int] = 10
 RECENT_MOGIS_WINDOW: Final[int] = 10
 # Stored as the mogi's guild_id when it is started from a DM; stats are per user, not per guild.
 DM_GUILD_ID: Final[int] = 0
+ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
 TRACK_NAMES: Final[dict[str, str]] = dict(TRACK_SEED)
 
 T = TypeVar("T")
@@ -110,7 +114,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="track_stats",
         usage="/track_stats gamemode:<12|24> [formatting:<table|pt>]",
-        use_case="Shows placement by track, month by month. Buttons page between months, switch to All Time, or flip between Tracks and Routes.",
+        use_case="Shows placement by track, month by month. Buttons page between months, switch to All Time, or flip between Tracks and Routes. Lists over 50 rows get page buttons.",
     ),
     HelpCommandInfo(
         name="track_history",
@@ -135,7 +139,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="race entry",
         usage="<track> <placement>  e.g.  rMC 3",
-        use_case="During active mogi, records a race result immediately and shows the points earned plus the mogi's running total. Works in servers the bot is added to and in DMs with the bot; elsewhere use /race.",
+        use_case="During active mogi, records a race result immediately and shows the points earned plus the mogi's running total. Works in servers the bot is added to and in DMs with the bot; elsewhere use /race. Messages that name no known track are ignored.",
     ),
     HelpCommandInfo(
         name="route entry",
@@ -150,16 +154,57 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
 ]
 
 
-class EmbedPaginationView(discord.ui.View):
+class AuthorOnlyView(discord.ui.View):
+    """Buttons only the command's author can use, greyed out once the view times out."""
+
+    def __init__(self, author_id: int) -> None:
+        super().__init__(timeout=300)
+        self.author_id = author_id
+        # The latest interaction on this message. Its token lets on_timeout edit the message even
+        # where the bot can't see the channel (user installs) or the reply is ephemeral.
+        self.last_interaction: discord.Interaction | None = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "Only the user who ran this command can use these buttons.",
+                ephemeral=True,
+            )
+            return False
+        self.last_interaction = interaction
+        return True
+
+    async def on_timeout(self) -> None:
+        for item in self.children:
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
+        if self.last_interaction is None:
+            return
+        try:
+            await self.last_interaction.edit_original_response(view=self)
+        except discord.HTTPException:
+            # The message was deleted, or the interaction token expired.
+            pass
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction,
+        error: Exception,
+        item: discord.ui.Item,
+    ) -> None:
+        logging.error("Button %s failed in %s", item, type(self).__name__, exc_info=error)
+        await send_error_notice(interaction)
+
+
+class EmbedPaginationView(AuthorOnlyView):
     def __init__(
         self,
         pages: list[discord.Embed],
         author_id: int,
         start_index: int = 0,
     ) -> None:
-        super().__init__(timeout=300)
+        super().__init__(author_id)
         self.pages = pages
-        self.author_id = author_id
         self.page_index = start_index
         self._update_buttons()
 
@@ -174,23 +219,12 @@ class EmbedPaginationView(discord.ui.View):
         self.last_button.disabled = at_end
         self.page_button.label = f"{self.page_index + 1}/{total}"
 
-    async def _ensure_author(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
-                "Only the user who ran this command can use these buttons.",
-                ephemeral=True,
-            )
-            return False
-        return True
-
     @discord.ui.button(label="<<", style=discord.ButtonStyle.blurple)
     async def first_button(
         self,
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        if not await self._ensure_author(interaction):
-            return
         self.page_index = 0
         self._update_buttons()
         await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
@@ -201,8 +235,6 @@ class EmbedPaginationView(discord.ui.View):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        if not await self._ensure_author(interaction):
-            return
         self.page_index = max(0, self.page_index - 1)
         self._update_buttons()
         await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
@@ -213,8 +245,6 @@ class EmbedPaginationView(discord.ui.View):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        if not await self._ensure_author(interaction):
-            return
         await interaction.response.defer()
 
     @discord.ui.button(label=">", style=discord.ButtonStyle.secondary)
@@ -223,8 +253,6 @@ class EmbedPaginationView(discord.ui.View):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        if not await self._ensure_author(interaction):
-            return
         self.page_index = min(len(self.pages) - 1, self.page_index + 1)
         self._update_buttons()
         await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
@@ -235,11 +263,19 @@ class EmbedPaginationView(discord.ui.View):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        if not await self._ensure_author(interaction):
-            return
         self.page_index = len(self.pages) - 1
         self._update_buttons()
         await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+
+
+async def send_error_notice(interaction: discord.Interaction) -> None:
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(ERROR_NOTICE, ephemeral=True)
+        else:
+            await interaction.response.send_message(ERROR_NOTICE, ephemeral=True)
+    except discord.HTTPException:
+        logging.exception("Could not tell the user their interaction failed")
 
 
 def ordinal(n: int) -> str:
@@ -268,13 +304,21 @@ class CourseError(ValueError):
     pass
 
 
+class UnknownCourseError(CourseError):
+    """Nothing in the text names a known track, so a typed message is probably just chat."""
+
+
+def unknown_track_message(raw: str) -> str:
+    return (
+        f"Unknown track '{raw}'. Use an abbreviation (e.g. rWS), a full name "
+        "(e.g. Wario Stadium), or a route (e.g. WS -> rKTB)."
+    )
+
+
 def resolve_single_track(db: Database, raw: str) -> tuple[str, str]:
     resolved = db.resolve_track(raw)
     if resolved is None:
-        raise CourseError(
-            f"Unknown track '{raw}'. Use an abbreviation (e.g. rWS), a full name "
-            "(e.g. Wario Stadium), or a route (e.g. WS -> rKTB)."
-        )
+        raise UnknownCourseError(unknown_track_message(raw))
     return resolved
 
 
@@ -283,8 +327,18 @@ def resolve_course(db: Database, raw: str) -> tuple[str, str]:
     if route is None:
         return resolve_single_track(db, raw)
 
-    origin, origin_name = resolve_single_track(db, route[0])
-    destination, destination_name = resolve_single_track(db, route[1])
+    origin_match = db.resolve_track(route[0])
+    destination_match = db.resolve_track(route[1])
+    if origin_match is None and destination_match is None:
+        raise UnknownCourseError(unknown_track_message(route[0]))
+    # One side is a real track, so this was meant as a route: report the typo.
+    if origin_match is None:
+        raise CourseError(unknown_track_message(route[0]))
+    if destination_match is None:
+        raise CourseError(unknown_track_message(route[1]))
+
+    origin, origin_name = origin_match
+    destination, destination_name = destination_match
     if not is_valid_route(origin, destination):
         options = destinations_from(origin)
         if not options:
@@ -296,7 +350,7 @@ def resolve_course(db: Database, raw: str) -> tuple[str, str]:
     return route_abbr(origin, destination), f"{origin_name} → {destination_name}"
 
 
-class TrackStatsView(discord.ui.View):
+class TrackStatsView(AuthorOnlyView):
     def __init__(
         self,
         db: Database,
@@ -308,9 +362,8 @@ class TrackStatsView(discord.ui.View):
         months: list[str],
         initial_month: str,
     ) -> None:
-        super().__init__(timeout=300)
+        super().__init__(author_id)
         self.db = db
-        self.author_id = author_id
         self.guild_id = guild_id
         self.user_id = user_id
         self.gamemode = gamemode
@@ -319,16 +372,23 @@ class TrackStatsView(discord.ui.View):
         self.month_index = resolve_default_month_index(months, initial_month)
         self.showing_all_time = False
         self.kind = TRACK_KIND
-        self._update_buttons()
+        self.pages: list[list[TrackStatsRow]] = [[]]
+        self.page_index = 0
+        self.refresh()
 
-    async def _ensure_author(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
-                "Only the user who ran this command can use these buttons.",
-                ephemeral=True,
+    def refresh(self) -> None:
+        """Reload the stats for the shown period and kind, starting again from the first page."""
+        if self.showing_all_time:
+            stats = self.db.get_track_stats_for_user(
+                self.guild_id, self.user_id, self.gamemode, self.kind
             )
-            return False
-        return True
+        else:
+            stats = self.db.get_track_stats_for_user_by_month(
+                self.guild_id, self.user_id, self.gamemode, self.months[self.month_index], self.kind
+            )
+        self.pages = chunk_items(stats, TRACK_STATS_PAGE_SIZE) or [[]]
+        self.page_index = 0
+        self._update_buttons()
 
     def _update_buttons(self) -> None:
         self.prev_button.disabled = self.showing_all_time or self.month_index <= 0
@@ -340,19 +400,18 @@ class TrackStatsView(discord.ui.View):
         )
         self.kind_button.label = "Tracks" if self.kind == ROUTE_KIND else "Routes"
 
-    def build_embed(self) -> discord.Embed:
-        if self.showing_all_time:
-            stats = self.db.get_track_stats_for_user(
-                self.guild_id, self.user_id, self.gamemode, self.kind
-            )
-            period_label = "All Time"
-        else:
-            month = self.months[self.month_index]
-            stats = self.db.get_track_stats_for_user_by_month(
-                self.guild_id, self.user_id, self.gamemode, month, self.kind
-            )
-            period_label = format_month_label(month)
+        # The page buttons only show up when the list is too long for one embed.
+        paged = len(self.pages) > 1
+        for button in (self.page_prev_button, self.page_next_button):
+            if paged and button not in self.children:
+                self.add_item(button)
+            elif not paged and button in self.children:
+                self.remove_item(button)
+        self.page_prev_button.disabled = self.page_index <= 0
+        self.page_next_button.disabled = self.page_index >= len(self.pages) - 1
 
+    def build_embed(self) -> discord.Embed:
+        stats = self.pages[self.page_index]
         label = "Route" if self.kind == ROUTE_KIND else "Track"
         if not stats:
             body = f"No {label.lower()} races recorded for this period."
@@ -361,12 +420,19 @@ class TrackStatsView(discord.ui.View):
         else:
             body = "```text\n" + "\n".join(format_track_stats_lines(stats, label)) + "\n```"
 
+        if self.showing_all_time:
+            footer = "All Time"
+        else:
+            footer = format_month_label(self.months[self.month_index])
+        if len(self.pages) > 1:
+            footer += f" · Page {self.page_index + 1}/{len(self.pages)}"
+
         embed = discord.Embed(
             title=f"{label} Stats ({self.gamemode}p)",
             description=body,
             color=discord.Color.blurple(),
         )
-        embed.set_footer(text=period_label)
+        embed.set_footer(text=footer)
         return embed
 
     @discord.ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary)
@@ -375,10 +441,8 @@ class TrackStatsView(discord.ui.View):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        if not await self._ensure_author(interaction):
-            return
         self.month_index = max(0, self.month_index - 1)
-        self._update_buttons()
+        self.refresh()
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="All Time", style=discord.ButtonStyle.blurple)
@@ -387,10 +451,8 @@ class TrackStatsView(discord.ui.View):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        if not await self._ensure_author(interaction):
-            return
         self.showing_all_time = not self.showing_all_time
-        self._update_buttons()
+        self.refresh()
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
@@ -399,10 +461,8 @@ class TrackStatsView(discord.ui.View):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        if not await self._ensure_author(interaction):
-            return
         self.month_index = min(len(self.months) - 1, self.month_index + 1)
-        self._update_buttons()
+        self.refresh()
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="Routes", style=discord.ButtonStyle.secondary)
@@ -411,9 +471,27 @@ class TrackStatsView(discord.ui.View):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        if not await self._ensure_author(interaction):
-            return
         self.kind = TRACK_KIND if self.kind == ROUTE_KIND else ROUTE_KIND
+        self.refresh()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="◀ Page", style=discord.ButtonStyle.secondary, row=1)
+    async def page_prev_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        self.page_index = max(0, self.page_index - 1)
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="Page ▶", style=discord.ButtonStyle.secondary, row=1)
+    async def page_next_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        self.page_index = min(len(self.pages) - 1, self.page_index + 1)
         self._update_buttons()
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
@@ -441,6 +519,7 @@ class MogiTrackerBot(discord.Client):
         else:
             # Discord rejects contexts/install types on guild-scoped commands.
             self.tree = app_commands.CommandTree(self)
+        self.tree.error(self.on_app_command_error)
         self.db = db
         self.guild_id = guild_id
         self.overlay = overlay
@@ -450,6 +529,9 @@ class MogiTrackerBot(discord.Client):
         self.register_commands()
         if self.overlay is not None:
             self.overlay_runner = await start_overlay_server(self.db, self.overlay)
+            if self.overlay_runner is None:
+                # The server couldn't listen (already logged), so /overlay links wouldn't load.
+                self.overlay = None
         if self.guild_id is not None:
             guild = discord.Object(id=self.guild_id)
             logging.info("Sync mode: guild-only command sync for guild_id=%s", self.guild_id)
@@ -469,6 +551,7 @@ class MogiTrackerBot(discord.Client):
                 view=view,
                 ephemeral=True,
             )
+            view.last_interaction = interaction
 
         @self.tree.command(name="mogi_start", description="Start tracking a new mogi.")
         @app_commands.describe(
@@ -803,6 +886,7 @@ class MogiTrackerBot(discord.Client):
                 initial_month=current_month_key(),
             )
             await interaction.response.send_message(embed=view.build_embed(), view=view)
+            view.last_interaction = interaction
 
         @self.tree.command(name="mogi_stats", description="Show your performance summary for each completed mogi.")
         @app_commands.describe(
@@ -846,6 +930,7 @@ class MogiTrackerBot(discord.Client):
                 start_index=len(pages) - 1,
             )
             await interaction.response.send_message(embed=pages[-1], view=view)
+            view.last_interaction = interaction
 
         @self.tree.command(
             name="track_history",
@@ -956,6 +1041,15 @@ class MogiTrackerBot(discord.Client):
                 ephemeral=True,
             )
 
+    async def on_app_command_error(
+        self,
+        interaction: discord.Interaction,
+        error: app_commands.AppCommandError,
+    ) -> None:
+        name = interaction.command.qualified_name if interaction.command is not None else "?"
+        logging.error("/%s failed", name, exc_info=error)
+        await send_error_notice(interaction)
+
     async def close(self) -> None:
         if self.overlay_runner is not None:
             await self.overlay_runner.cleanup()
@@ -1000,21 +1094,35 @@ class MogiTrackerBot(discord.Client):
             return
 
         raw_course, placement_text = match.groups()
-        replies = self.record_race_entry(active, raw_course, int(placement_text))
+        replies = self.record_race_entry(
+            active, raw_course, int(placement_text), ignore_unknown=True
+        )
+        if not replies:
+            return
         await message.reply(replies[0])
         for extra in replies[1:]:
             await message.channel.send(extra)
 
-    def record_race_entry(self, active: ActiveMogi, raw_course: str, placement: int) -> list[str]:
+    def record_race_entry(
+        self,
+        active: ActiveMogi,
+        raw_course: str,
+        placement: int,
+        ignore_unknown: bool = False,
+    ) -> list[str]:
+        """Record a race and return the replies. With ignore_unknown (typed messages), text that
+        names no known track returns no replies, so chat like "gg 2" isn't answered."""
+        try:
+            track_abbr, _ = resolve_course(self.db, raw_course)
+        except UnknownCourseError as error:
+            return [] if ignore_unknown else [str(error)]
+        except CourseError as error:
+            return [str(error)]
+
         if placement < 1 or placement > active.gamemode:
             return [
                 f"Invalid placement {placement}. For this mogi, use a value from 1 to {active.gamemode}."
             ]
-
-        try:
-            track_abbr, _ = resolve_course(self.db, raw_course)
-        except CourseError as error:
-            return [str(error)]
 
         add_result = self.db.add_race_entry(active.mogi_id, track_abbr, placement)
         if add_result.entry is None:

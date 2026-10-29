@@ -20,7 +20,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/mogi_reset` (irreversible: deletes all of your mogis and race history)
 - `/mogi_edit_race`
 - `/view_mogi`
-- `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes
+- `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes; lists longer than 50 rows get Page buttons
 - `/track_history` (track or route + gamemode) — graph of your placements over time
 - `/mogi_history` (with gamemode: 12 or 24) — graph of your points per mogi over time
 - `/overlay` — private link to a live OBS overlay of your current mogi (see [Stream overlay](#stream-overlay))
@@ -66,6 +66,8 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - Only the 202 real Mario Kart World routes are accepted; anything else is rejected with the list of valid
   destinations from that start track. The SNES courses have no routes.
 - Placement must be within the active mogi gamemode range.
+- Messages that don't name a known track (chat like `gg 2`) are ignored rather than answered with an error.
+  A route with one recognised side (`WS -> KTBB 3`) still gets an error, since it was clearly meant as an entry.
 - Every race entry is saved immediately when you send it.
 - While active, you can remove a wrong entry by sending `delete race <number>`.
 - A mogi has a hard limit of 12 races.
