@@ -19,6 +19,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`,
   `LOG_LEVEL`, and `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`).
 - `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
+- `scripts/backup_db.py` — consistent SQLite backup (backup API) with pruning; run daily by cron on the VM.
 - `tests/` — pytest; DB tests use a fresh SQLite file per test.
 
 ## Commands
@@ -46,6 +47,8 @@ rm -rf .pytest_tmp
   channel messages, so every typed interaction needs a slash-command equivalent (`/race`, `/delete_race`).
   Typed entries and those commands share `record_race_entry` / `remove_race_entry`.
 - Only `COMPLETED` mogis (12 races) count toward stats; `CANCELLED` and `DELETED` are excluded.
+- Timestamps are stored as UTC ISO strings. `/track_stats` months use the user's `/timezone`
+  (`user_settings` table, UTC when unset), so month queries take a `tz` and compare with `julianday()`.
 - Points are never stored: they're derived from `placement` and the mogi's `gamemode` via
   `mogi_tracker/points.py`, so changing a table re-scores every saved mogi.
 - Tracks and routes share the `tracks` table, distinguished by `kind` (`'track'` / `'route'`). Route

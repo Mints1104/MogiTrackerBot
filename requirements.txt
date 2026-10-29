@@ -1,4 +1,9 @@
 discord.py==2.5.2
+# Imported directly by the overlay server; also a discord.py dependency. Pinned to the version
+# production runs (Python 3.9); newer releases may drop 3.9.
+aiohttp==3.13.3
 python-dotenv==1.0.1
 matplotlib==3.9.4
+# Timezone data for /timezone where the OS has none (Windows); Linux uses /usr/share/zoneinfo.
+tzdata==2025.2
 pytest==8.3.5

@@ -23,6 +23,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes; lists longer than 50 rows get Page buttons
 - `/track_history` (track or route + gamemode) — graph of your placements over time
 - `/mogi_history` (with gamemode: 12 or 24) — graph of your points per mogi over time
+- `/timezone` — set the timezone `/track_stats` uses to group mogis by month (UTC until you set one)
 - `/overlay` — private link to a live OBS overlay of your current mogi (see [Stream overlay](#stream-overlay))
 - Route (connector) races, e.g. `WS -> KTB 3`
 - `/mogi_stats` (with gamemode: 12 or 24) — 30 mogis per page with each mogi's total points, opens on your latest
@@ -85,6 +86,7 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 
 - Use `/mogi_stats gamemode:12` or `/mogi_stats gamemode:24` for completed mogi history.
 - If a mogi is stopped before reaching 12 races, it is marked as cancelled and hidden from stats output.
+- `/track_stats` groups mogis by the month they started in your `/timezone` (UTC by default).
 
 ## Points
 

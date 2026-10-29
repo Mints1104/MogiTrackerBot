@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from mogi_tracker.database import Database, MAX_MOGI_RACES
 
@@ -403,3 +404,50 @@ def test_reset_user_data_deletes_only_that_users_mogis_and_races(tmp_path: Path)
     remaining_entries = db.list_entries(other_user_id)
     assert len(remaining_entries) == 1
     assert remaining_entries[0].track_abbr == "PS"
+
+
+def completed_mogi_at(db: Database, user_id: int, created_at: str, track: str = "FO") -> int:
+    mogi_id, _ = db.create_mogi_or_get_active(1, user_id, 12)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(mogi_id, track, 1)
+    with db.connect() as conn:
+        conn.execute("UPDATE mogis SET created_at = ? WHERE id = ?", (created_at, mogi_id))
+    db.stop_mogi(mogi_id)
+    return mogi_id
+
+
+def test_track_stats_months_follow_the_users_timezone(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    london = ZoneInfo("Europe/London")
+    # 23:30 UTC on 30 September is 00:30 on 1 October in London (BST, UTC+1).
+    completed_mogi_at(db, 55, "2026-09-30T23:30:00.250000+00:00", track="FO")
+    # Exactly midnight London time on 1 September (23:00 UTC on 31 August) starts September.
+    completed_mogi_at(db, 55, "2026-08-31T23:00:00+00:00", track="BC")
+
+    assert db.get_track_stats_months_for_user(1, 55, 12) == ["2026-08", "2026-09"]
+    assert db.get_track_stats_months_for_user(1, 55, 12, tz=london) == ["2026-09", "2026-10"]
+
+    october = db.get_track_stats_for_user_by_month(1, 55, 12, "2026-10", tz=london)
+    assert [item.track_abbr for item in october] == ["FO"]
+    september = db.get_track_stats_for_user_by_month(1, 55, 12, "2026-09", tz=london)
+    assert [item.track_abbr for item in september] == ["BC"]
+    assert db.get_track_stats_for_user_by_month(1, 55, 12, "2026-10") == []
+
+
+def test_track_stats_december_runs_into_the_new_year(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    completed_mogi_at(db, 55, "2026-12-31T23:59:59+00:00")
+
+    assert db.get_track_stats_months_for_user(1, 55, 12) == ["2026-12"]
+    assert len(db.get_track_stats_for_user_by_month(1, 55, 12, "2026-12")) == 1
+    assert db.get_track_stats_for_user_by_month(1, 55, 12, "2027-01") == []
+
+
+def test_user_timezone_defaults_to_none_and_can_change(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    assert db.get_user_timezone(55) is None
+
+    db.set_user_timezone(55, "Europe/London")
+    db.set_user_timezone(55, "Asia/Tokyo")
+    assert db.get_user_timezone(55) == "Asia/Tokyo"
+    assert db.get_user_timezone(56) is None

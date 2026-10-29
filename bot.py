@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
+from functools import lru_cache
 import io
 import logging
 import re
 from typing import Final, Optional, TypeVar
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from aiohttp import web
 import discord
@@ -135,6 +137,11 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         name="overlay",
         usage="/overlay [reset:<true|false>]",
         use_case="Gives you a private link to a live OBS overlay of your current mogi: track icons, placements, and running points.",
+    ),
+    HelpCommandInfo(
+        name="timezone",
+        usage="/timezone [zone:<name>]",
+        use_case="Sets the timezone /track_stats uses to group mogis by month, e.g. Europe/London. Without a zone, shows your current one (UTC by default).",
     ),
     HelpCommandInfo(
         name="race entry",
@@ -286,8 +293,34 @@ def ordinal(n: int) -> str:
     return f"{n}{suffix}"
 
 
-def current_month_key() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m")
+def current_month_key(tz: tzinfo = timezone.utc) -> str:
+    return datetime.now(tz).strftime("%Y-%m")
+
+
+@lru_cache(maxsize=1)
+def timezone_names() -> tuple[str, ...]:
+    return tuple(sorted(available_timezones()))
+
+
+def find_timezone(name: str) -> str | None:
+    """The canonical IANA name matching name (ignoring case, spaces for underscores), if any."""
+    wanted = name.strip().replace(" ", "_").lower()
+    return next((zone for zone in timezone_names() if zone.lower() == wanted), None)
+
+
+def match_timezones(query: str, limit: int = AUTOCOMPLETE_LIMIT) -> list[str]:
+    needle = query.strip().replace(" ", "_").lower()
+    matches = [zone for zone in timezone_names() if needle in zone.lower()]
+    # Prefer zones whose city (the last part) starts with the query, e.g. "lon" -> Europe/London.
+    matches.sort(key=lambda zone: not zone.lower().rsplit("/", 1)[-1].startswith(needle))
+    return matches[:limit]
+
+
+async def timezone_autocomplete(
+    interaction: discord.Interaction,
+    current: str,
+) -> list[app_commands.Choice[str]]:
+    return [app_commands.Choice(name=zone, value=zone) for zone in match_timezones(current)]
 
 
 def format_month_label(month: str) -> str:
@@ -361,8 +394,10 @@ class TrackStatsView(AuthorOnlyView):
         output_mode: str,
         months: list[str],
         initial_month: str,
+        tz: tzinfo = timezone.utc,
     ) -> None:
         super().__init__(author_id)
+        self.tz = tz
         self.db = db
         self.guild_id = guild_id
         self.user_id = user_id
@@ -384,7 +419,12 @@ class TrackStatsView(AuthorOnlyView):
             )
         else:
             stats = self.db.get_track_stats_for_user_by_month(
-                self.guild_id, self.user_id, self.gamemode, self.months[self.month_index], self.kind
+                self.guild_id,
+                self.user_id,
+                self.gamemode,
+                self.months[self.month_index],
+                self.kind,
+                tz=self.tz,
             )
         self.pages = chunk_items(stats, TRACK_STATS_PAGE_SIZE) or [[]]
         self.page_index = 0
@@ -585,7 +625,8 @@ class MogiTrackerBot(discord.Client):
                 "\n".join(
                     [
                         f"Started mogi #{mogi_id} ({gamemode} players).",
-                        "Send entries e.g. FO 3 or Faraway Oasis 3",
+                        "Send entries e.g. FO 3 or Faraway Oasis 3.",
+                        "If the bot doesn't reply (e.g. it's only installed on your account), use /race instead.",
                         "Each race will be tracked and the mogi will be auto-submitted after the 12th race is entered",
                     ]
                 )
@@ -690,7 +731,7 @@ class MogiTrackerBot(discord.Client):
             )
             if mogi is None:
                 await interaction.response.send_message(
-                    f"I could not find mogi #{mogi_id} for your account in this server.",
+                    f"I could not find mogi #{mogi_id} for your account.",
                     ephemeral=True,
                 )
                 return
@@ -778,7 +819,7 @@ class MogiTrackerBot(discord.Client):
             )
             if mogi is None or mogi.status == "DELETED":
                 await interaction.response.send_message(
-                    f"I could not find mogi #{mogi_id} for your account in this server.",
+                    f"I could not find mogi #{mogi_id} for your account.",
                     ephemeral=True,
                 )
                 return
@@ -825,7 +866,7 @@ class MogiTrackerBot(discord.Client):
             )
             if mogi is None or mogi.status == "DELETED":
                 await interaction.response.send_message(
-                    f"I could not find mogi #{mogi_id} for your account in this server.",
+                    f"I could not find mogi #{mogi_id} for your account.",
                     ephemeral=True,
                 )
                 return
@@ -862,10 +903,12 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
+            tz = self.user_timezone(interaction.user.id)
             months = self.db.get_track_stats_months_for_user(
                 interaction.guild_id or DM_GUILD_ID,
                 interaction.user.id,
                 gamemode,
+                tz=tz,
             )
             if not months:
                 await interaction.response.send_message(
@@ -883,7 +926,8 @@ class MogiTrackerBot(discord.Client):
                 gamemode=gamemode,
                 output_mode=output_mode,
                 months=months,
-                initial_month=current_month_key(),
+                initial_month=current_month_key(tz),
+                tz=tz,
             )
             await interaction.response.send_message(embed=view.build_embed(), view=view)
             view.last_interaction = interaction
@@ -1031,6 +1075,21 @@ class MogiTrackerBot(discord.Client):
             await interaction.followup.send(embed=embed, file=chart)
 
         @self.tree.command(
+            name="timezone",
+            description="Set the timezone your stats use to group mogis by month.",
+        )
+        @app_commands.describe(zone="Your timezone, e.g. Europe/London (leave out to see your current one)")
+        @app_commands.autocomplete(zone=timezone_autocomplete)
+        async def timezone_command(
+            interaction: discord.Interaction,
+            zone: Optional[str] = None,
+        ) -> None:
+            await interaction.response.send_message(
+                self.timezone_message(interaction.user.id, zone),
+                ephemeral=True,
+            )
+
+        @self.tree.command(
             name="overlay",
             description="Get your private link for the live mogi OBS overlay.",
         )
@@ -1040,6 +1099,34 @@ class MogiTrackerBot(discord.Client):
                 self.overlay_link_message(interaction.user.id, reset),
                 ephemeral=True,
             )
+
+    def user_timezone(self, user_id: int) -> tzinfo:
+        name = self.db.get_user_timezone(user_id)
+        if name is None:
+            return timezone.utc
+        try:
+            return ZoneInfo(name)
+        except ZoneInfoNotFoundError:
+            logging.warning("Stored timezone %r is no longer known; using UTC", name)
+            return timezone.utc
+
+    def timezone_message(self, user_id: int, zone: str | None) -> str:
+        if zone is None or not zone.strip():
+            current = self.db.get_user_timezone(user_id) or "UTC"
+            return (
+                f"Your stats use {current}. "
+                "Set yours with `/timezone zone:<name>`, e.g. Europe/London or America/New_York."
+            )
+
+        name = find_timezone(zone)
+        if name is None:
+            return (
+                f"Unknown timezone '{zone}'. Pick one from the list, e.g. Europe/London, "
+                "America/New_York or Asia/Tokyo."
+            )
+
+        self.db.set_user_timezone(user_id, name)
+        return f"Your timezone is now {name}. /track_stats groups your mogis by month in this timezone."
 
     async def on_app_command_error(
         self,
@@ -1196,7 +1283,7 @@ def format_start_debug_message(
             f"user_id: {user_id}",
             f"gamemode: {gamemode}",
             f"created_mogi_id: {mogi_id}",
-            "active_mogi_rule: one ACTIVE mogi per (guild_id, user_id)",
+            "active_mogi_rule: one ACTIVE mogi per user_id",
         ]
     )
 

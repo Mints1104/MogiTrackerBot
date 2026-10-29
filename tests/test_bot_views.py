@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
+from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
@@ -10,6 +12,8 @@ from discord import app_commands
 import bot as bot_module
 from bot import (
     ERROR_NOTICE,
+    find_timezone,
+    match_timezones,
     TRACK_STATS_PAGE_SIZE,
     EmbedPaginationView,
     MogiTrackerBot,
@@ -187,3 +191,60 @@ def test_overlay_links_are_withheld_when_the_server_cannot_listen(
     assert bot.overlay_link_message(USER, reset=False) == (
         "The stream overlay isn't turned on for this bot."
     )
+
+
+def test_find_timezone_accepts_loose_spellings() -> None:
+    assert find_timezone("europe/london") == "Europe/London"
+    assert find_timezone(" America/New York ") == "America/New_York"
+    assert find_timezone("Mars/Olympus_Mons") is None
+
+
+def test_match_timezones_ranks_city_prefix_first() -> None:
+    # Europe/London is the only zone whose city starts with "lond".
+    assert match_timezones("lond")[0] == "Europe/London"
+    assert match_timezones("tokyo") == ["Asia/Tokyo"]
+    assert match_timezones("new york") == ["America/New_York"]
+    assert len(match_timezones("")) == 25
+
+
+def test_timezone_command_sets_and_reports_the_zone(tmp_path: Path) -> None:
+    bot = MogiTrackerBot(build_db(tmp_path), None)
+
+    assert bot.timezone_message(USER, None).startswith("Your stats use UTC.")
+    assert bot.timezone_message(USER, "Nowhere/Land").startswith("Unknown timezone 'Nowhere/Land'")
+    assert bot.timezone_message(USER, "europe/london").startswith("Your timezone is now Europe/London.")
+    assert bot.timezone_message(USER, None).startswith("Your stats use Europe/London.")
+    assert str(bot.user_timezone(USER)) == "Europe/London"
+    assert bot.user_timezone(USER + 1) is timezone.utc
+
+
+def test_track_stats_view_groups_months_in_the_users_timezone(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(mogi_id, "FO", 1)
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE mogis SET created_at = ? WHERE id = ?",
+            ("2026-09-30T23:30:00+00:00", mogi_id),
+        )
+    db.stop_mogi(mogi_id)
+    london = ZoneInfo("Europe/London")
+
+    async def check() -> None:
+        view = TrackStatsView(
+            db=db,
+            author_id=USER,
+            guild_id=0,
+            user_id=USER,
+            gamemode=12,
+            output_mode="table",
+            months=db.get_track_stats_months_for_user(0, USER, 12, tz=london),
+            initial_month="2026-10",
+            tz=london,
+        )
+        embed = view.build_embed()
+        assert embed.footer.text == "October 2026"
+        assert "FO" in embed.description
+
+    asyncio.run(check())

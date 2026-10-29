@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 import logging
 import re
@@ -215,6 +215,11 @@ class Database:
                     user_id TEXT PRIMARY KEY,
                     token TEXT NOT NULL UNIQUE,
                     created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS user_settings (
+                    user_id TEXT PRIMARY KEY,
+                    timezone TEXT
                 );
                 """
             )
@@ -442,6 +447,26 @@ class Database:
                 (token,),
             ).fetchone()
         return None if row is None else int(row["user_id"])
+
+    def get_user_timezone(self, user_id: int) -> str | None:
+        """The IANA timezone name the user picked with /timezone, or None for UTC."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT timezone FROM user_settings WHERE user_id = ?",
+                (str(user_id),),
+            ).fetchone()
+        return None if row is None else row["timezone"]
+
+    def set_user_timezone(self, user_id: int, timezone_name: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO user_settings (user_id, timezone)
+                VALUES (?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET timezone = excluded.timezone
+                """,
+                (str(user_id), timezone_name),
+            )
 
     def create_mogi(self, guild_id: int, user_id: int, gamemode: int) -> int:
         with self.connect() as conn:
@@ -845,21 +870,22 @@ class Database:
         guild_id: int,
         user_id: int,
         gamemode: int,
+        tz: tzinfo = timezone.utc,
     ) -> list[str]:
+        """The YYYY-MM months, in the user's timezone, that have completed mogis."""
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT DISTINCT substr(created_at, 1, 7) AS month
+                SELECT created_at
                 FROM mogis
                 WHERE user_id = ?
                   AND status = 'COMPLETED'
                   AND gamemode = ?
-                ORDER BY month ASC
                 """,
                 (str(user_id), gamemode),
             ).fetchall()
 
-        return [row["month"] for row in rows]
+        return sorted({_local_month(row["created_at"], tz) for row in rows})
 
     def get_track_stats_for_user_by_month(
         self,
@@ -868,7 +894,9 @@ class Database:
         gamemode: int,
         month: str,
         kind: str = TRACK_KIND,
+        tz: tzinfo = timezone.utc,
     ) -> list[TrackStatsRow]:
+        month_start, month_end = _month_bounds_utc(month, tz)
         with self.connect() as conn:
             rows = conn.execute(
                 """
@@ -885,12 +913,13 @@ class Database:
                 WHERE mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
                   AND mogis.gamemode = ?
-                  AND substr(mogis.created_at, 1, 7) = ?
+                  AND julianday(mogis.created_at) >= julianday(?)
+                  AND julianday(mogis.created_at) < julianday(?)
                   AND tracks.kind = ?
                 GROUP BY race_entries.track_abbr, tracks.full_name
                 ORDER BY avg_placement ASC, races DESC, race_entries.track_abbr ASC
                 """,
-                (str(user_id), gamemode, month, kind),
+                (str(user_id), gamemode, month_start, month_end, kind),
             ).fetchall()
 
         return [
@@ -989,6 +1018,21 @@ class Database:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _local_month(utc_timestamp: str, tz: tzinfo) -> str:
+    return datetime.fromisoformat(utc_timestamp).astimezone(tz).strftime("%Y-%m")
+
+
+def _month_bounds_utc(month: str, tz: tzinfo) -> tuple[str, str]:
+    """The UTC instants where a YYYY-MM month starts and ends in the given timezone."""
+    year, month_number = (int(part) for part in month.split("-"))
+    start = datetime(year, month_number, 1, tzinfo=tz)
+    end = datetime(year + month_number // 12, month_number % 12 + 1, 1, tzinfo=tz)
+    return (
+        start.astimezone(timezone.utc).isoformat(),
+        end.astimezone(timezone.utc).isoformat(),
+    )
 
 
 def _normalize_key(value: str) -> str:

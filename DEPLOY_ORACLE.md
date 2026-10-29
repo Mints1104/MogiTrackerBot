@@ -1,25 +1,30 @@
 # Oracle Always Free Deployment
 
-This guide is tailored for this repository and script:
-- deploy/oracle_setup.sh
+This guide covers the production setup: an Oracle Cloud Always Free VM running **Oracle Linux 9**
+(default user `opc`, `dnf`, Python 3.9), with the bot as the `mogitracker` systemd service. The setup
+script `deploy/oracle_setup.sh` also works on Ubuntu (`apt`) if you pick that image instead.
 
 ## 1. Create VM
 
-1. Create an Oracle Cloud Always Free compute instance.
-2. Use Ubuntu 22.04.
-3. Add your SSH key.
-4. Connect via SSH:
+1. Create an Oracle Cloud Always Free compute instance with the Oracle Linux 9 image.
+2. Add your SSH key.
+3. Connect via SSH:
 
 ```bash
-ssh ubuntu@YOUR_VM_PUBLIC_IP
+ssh -i ~/.ssh/YOUR_KEY opc@YOUR_VM_PUBLIC_IP
 ```
 
-## 2. Clone your repo
+## 2. Get the code onto the VM
+
+Either clone the repo:
 
 ```bash
+sudo dnf install -y git
 git clone YOUR_REPO_URL mogi-bot
 cd mogi-bot
 ```
+
+or copy it over from your machine with `scp -r` into `~/mogi-bot`.
 
 ## 3. One-command setup
 
@@ -41,42 +46,80 @@ Optional custom DB path:
 DISCORD_TOKEN=YOUR_TOKEN DATABASE_PATH=data/mogi.db bash deploy/oracle_setup.sh
 ```
 
-## 4. Verify service
+The script installs Python, creates `.venv`, installs `requirements.txt`, creates `.env` from
+`.env.example`, opens the overlay port in firewalld (if firewalld is running), and installs and starts
+the systemd service.
+
+## 4. Stream overlay
+
+The overlay web server listens on `OVERLAY_PORT` (8080 by default). For OBS to reach it:
+
+1. Set `OVERLAY_PUBLIC_URL=http://YOUR_VM_PUBLIC_IP:8080` in `.env`.
+2. Add an ingress rule for TCP 8080 to the VM subnet's security list in the OCI console
+   (Networking → Virtual cloud networks → your VCN → Security Lists).
+3. The VM's own firewall (firewalld) also needs the port open. The setup script does this; by hand:
+
+   ```bash
+   sudo firewall-cmd --permanent --add-port=8080/tcp
+   sudo firewall-cmd --reload
+   ```
+
+4. Fetch the course icons: `./.venv/bin/python scripts/fetch_track_icons.py`.
+
+## 5. Verify service
 
 ```bash
-sudo systemctl status mogitracker
-journalctl -u mogitracker -f
+sudo systemctl status mogitracker --no-pager -l
+sudo journalctl -u mogitracker -n 80 --no-pager
 ```
 
-## 5. Update flow
+Look for `Logged in as ...` and no tracebacks.
 
-When you push new code:
+## 6. Update flow
+
+Copy the changed files from your machine, keeping their paths:
+
+```bash
+scp -i ~/.ssh/YOUR_KEY bot.py opc@YOUR_VM_PUBLIC_IP:~/mogi-bot/bot.py
+scp -i ~/.ssh/YOUR_KEY mogi_tracker/*.py opc@YOUR_VM_PUBLIC_IP:~/mogi-bot/mogi_tracker/
+```
+
+(or `git pull` in `~/mogi-bot` if the VM has a clone). Then on the VM:
 
 ```bash
 cd ~/mogi-bot
-git pull
+# only if requirements.txt changed:
 ./.venv/bin/pip install -r requirements.txt
 sudo systemctl restart mogitracker
 ```
 
-## 6. Back up SQLite database (recommended)
+## 7. Back up SQLite database (recommended)
 
-Create backup directory:
+`scripts/backup_db.py` uses SQLite's backup API, so it takes a consistent copy even while the bot is
+writing (a plain `cp` of the live file can save a corrupt one). It checks the copy's integrity and keeps
+the newest 14 daily backups in `~/backups`.
+
+Daily backup cron job at 03:00:
 
 ```bash
 mkdir -p ~/backups
+(crontab -l 2>/dev/null; echo "0 3 * * * cd ~/mogi-bot && ./.venv/bin/python scripts/backup_db.py ~/backups --keep 14 >> ~/backups/backup.log 2>&1") | crontab -
 ```
 
-Simple daily backup cron job:
+If you set up the old `cp` backup job, remove that line first with `crontab -e`.
+
+These backups live on the same VM, so they don't survive losing it. Now and then, copy one to your own
+machine:
 
 ```bash
-(crontab -l 2>/dev/null; echo "0 3 * * * cp ~/mogi-bot/data/mogi.db ~/backups/mogi-$(date +\%F).db") | crontab -
+scp -i ~/.ssh/YOUR_KEY "opc@YOUR_VM_PUBLIC_IP:~/backups/mogi-*.db" ./backups/
 ```
 
 ## Notes
 
 - The script creates .env from .env.example if missing.
 - If DISCORD_TOKEN is not passed, the script will finish but service cannot fully run until you set it in .env.
+- Production runs Python 3.9 (Oracle Linux 9's `python3`); keep dependencies on versions that support it.
 - Service name defaults to mogitracker.
 - You can override defaults with env vars:
   - APP_DIR
