@@ -185,6 +185,8 @@ def test_overlay_links_are_withheld_when_the_server_cannot_listen(
     bot = MogiTrackerBot(build_db(tmp_path), None, settings)
     monkeypatch.setattr(bot_module, "start_overlay_server", AsyncMock(return_value=None))
     monkeypatch.setattr(bot.tree, "sync", AsyncMock())
+    # The status loop waits for a login this test never does.
+    monkeypatch.setattr(bot.status_loop, "start", MagicMock())
 
     asyncio.run(bot.setup_hook())
 

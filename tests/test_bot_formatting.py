@@ -11,6 +11,7 @@ from bot import (
     chunk_items,
     current_month_key,
     discord_date,
+    format_status,
     format_month_label,
     format_mogi_history_summary,
     format_mogi_reset_confirmation,
@@ -330,3 +331,9 @@ def test_discord_date_falls_back_to_the_stored_date() -> None:
         f"<t:{int(datetime(2026, 3, 11, 10, tzinfo=timezone.utc).timestamp())}:d>"
     )
     assert discord_date("not a timestamp") == "not a time"
+
+
+def test_format_status_counts_with_separators_and_singulars() -> None:
+    assert format_status(1234, 12, 40) == "Tracking 1,234 mogis · 12 servers · 40 users"
+    assert format_status(1, 1, 1) == "Tracking 1 mogi · 1 server · 1 user"
+    assert format_status(0, 0, 0) == "Tracking 0 mogis · 0 servers · 0 users"

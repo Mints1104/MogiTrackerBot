@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 from aiohttp import web
 import discord
 from discord import app_commands
+from discord.ext import tasks
 from dotenv import load_dotenv
 
 from mogi_tracker.charts import render_mogi_history_chart, render_track_history_chart
@@ -74,6 +75,9 @@ PROFILE_MIN_TRACK_RACES: Final[int] = 3
 # Stored as the mogi's guild_id when it is started from a DM; stats are per user, not per guild.
 DM_GUILD_ID: Final[int] = 0
 ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
+# How often the custom status counts are recounted. The presence is only resent when the text
+# changes, so this stays well inside Discord's gateway rate limits.
+STATUS_REFRESH_MINUTES: Final[int] = 1
 TRACK_NAMES: Final[dict[str, str]] = dict(TRACK_SEED)
 
 T = TypeVar("T")
@@ -588,9 +592,11 @@ class MogiTrackerBot(discord.Client):
         self.guild_id = guild_id
         self.overlay = overlay
         self.overlay_runner: web.AppRunner | None = None
+        self.status_text: str | None = None
 
     async def setup_hook(self) -> None:
         self.register_commands()
+        self.status_loop.start()
         if self.overlay is not None:
             self.overlay_runner = await start_overlay_server(self.db, self.overlay)
             if self.overlay_runner is None:
@@ -1155,7 +1161,32 @@ class MogiTrackerBot(discord.Client):
         logging.error("/%s failed", name, exc_info=error)
         await send_error_notice(interaction)
 
+    async def refresh_status(self) -> None:
+        mogis, users = self.db.get_status_counts()
+        text = format_status(mogis, len(self.guilds), users)
+        if text == self.status_text:
+            return
+        activity = discord.CustomActivity(name=text)
+        # Also kept on the client: change_presence alone is lost when the bot opens a new
+        # gateway session, while this is sent with every new login.
+        self.activity = activity
+        await self.change_presence(activity=activity)
+        self.status_text = text
+
+    @tasks.loop(minutes=STATUS_REFRESH_MINUTES)
+    async def status_loop(self) -> None:
+        try:
+            await self.refresh_status()
+        except Exception:
+            # Keep the loop alive; the next tick tries again.
+            logging.exception("Could not update the bot's status")
+
+    @status_loop.before_loop
+    async def before_status_loop(self) -> None:
+        await self.wait_until_ready()
+
     async def close(self) -> None:
+        self.status_loop.cancel()
         if self.overlay_runner is not None:
             await self.overlay_runner.cleanup()
         await super().close()
@@ -1713,6 +1744,15 @@ def build_help_embeds() -> list[discord.Embed]:
         embeds.append(embed)
 
     return embeds
+
+
+def format_status(mogis: int, servers: int, users: int) -> str:
+    """The bot's custom status, e.g. "Tracking 1,234 mogis · 12 servers · 40 users"."""
+
+    def count(value: int, noun: str) -> str:
+        return f"{value:,} {noun}" if value == 1 else f"{value:,} {noun}s"
+
+    return f"Tracking {count(mogis, 'mogi')} · {count(servers, 'server')} · {count(users, 'user')}"
 
 
 def chunk_items(items: list[T], page_size: int) -> list[list[T]]:

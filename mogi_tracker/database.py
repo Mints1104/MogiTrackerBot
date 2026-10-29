@@ -980,6 +980,20 @@ class Database:
             for row in rows
         ]
 
+    def get_status_counts(self) -> tuple[int, int]:
+        """Completed mogis across all users, and how many users have tracked a mogi."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(CASE WHEN status = 'COMPLETED' THEN 1 END) AS mogis,
+                    COUNT(DISTINCT user_id) AS users
+                FROM mogis
+                """
+            ).fetchone()
+
+        return int(row["mogis"]), int(row["users"])
+
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()

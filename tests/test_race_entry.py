@@ -241,3 +241,23 @@ def test_slash_commands_let_discord_validate_inputs(bot: MogiTrackerBot) -> None
     for command in ("delete_race", "edit_race", "mogi_edit_race"):
         race_number = option(command, "race_number")
         assert (race_number.min_value, race_number.max_value) == (1, MAX_MOGI_RACES)
+
+
+def test_refresh_status_only_resends_a_changed_status(bot: MogiTrackerBot, monkeypatch) -> None:
+    change_presence = AsyncMock()
+    monkeypatch.setattr(bot, "change_presence", change_presence)
+
+    asyncio.run(bot.refresh_status())
+    asyncio.run(bot.refresh_status())
+    change_presence.assert_awaited_once()
+    assert change_presence.await_args.kwargs["activity"].name == "Tracking 0 mogis · 0 servers · 0 users"
+
+    active = start_mogi(bot)
+    for _ in range(MAX_MOGI_RACES):
+        bot.record_race_entry(active, "FO", 1)
+    asyncio.run(bot.refresh_status())
+
+    assert change_presence.await_count == 2
+    assert change_presence.await_args.kwargs["activity"].name == "Tracking 1 mogi · 0 servers · 1 user"
+    # Kept on the client so a new gateway session starts with it.
+    assert bot.activity.name == "Tracking 1 mogi · 0 servers · 1 user"

@@ -451,3 +451,20 @@ def test_user_timezone_defaults_to_none_and_can_change(tmp_path: Path) -> None:
     db.set_user_timezone(55, "Asia/Tokyo")
     assert db.get_user_timezone(55) == "Asia/Tokyo"
     assert db.get_user_timezone(56) is None
+
+
+def test_status_counts_completed_mogis_and_every_user(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    assert db.get_status_counts() == (0, 0)
+
+    for user_id in (1, 2):
+        mogi_id, _ = db.create_mogi_or_get_active(0, user_id, 12)
+        for _ in range(MAX_MOGI_RACES):
+            db.add_race_entry(mogi_id, "FO", 1)
+        db.stop_mogi(mogi_id)
+    # Cancelled and active mogis don't count, but their users do.
+    cancelled, _ = db.create_mogi_or_get_active(0, 1, 12)
+    db.stop_mogi(cancelled)
+    db.create_mogi_or_get_active(0, 3, 24)
+
+    assert db.get_status_counts() == (2, 3)

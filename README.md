@@ -28,6 +28,8 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/timezone` — set the timezone `/track_stats` uses to group mogis by month (UTC until you set one)
 - `/overlay` — private link to a live OBS overlay of your current mogi (see [Stream overlay](#stream-overlay))
 - Route (connector) races, e.g. `WS -> KTB 3`
+- Custom status showing live totals, e.g. `Tracking 1,234 mogis · 12 servers · 40 users` (completed mogis,
+  servers the bot is in, and users who have tracked a mogi; recounted every minute)
 - `/mogi_stats` (with gamemode: 12 or 24) — 30 mogis per page with each mogi's total points, opens on your latest
 
 ## Setup

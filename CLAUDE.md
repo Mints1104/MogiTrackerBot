@@ -70,6 +70,8 @@ rm -rf .pytest_tmp
   `/track_stats` 50 rows (`TRACK_STATS_PAGE_SIZE`; all 202 routes would not fit one embed). Button views
   subclass `AuthorOnlyView` (author check, error reply, buttons disabled on timeout); set
   `view.last_interaction = interaction` after sending so the timeout can edit the message.
+- The custom status (`refresh_status`, run by `status_loop` every minute) is only resent when its text
+  changes. It also sets `self.activity`, because `change_presence` alone is lost on a new gateway session.
 - Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
   `asyncio.to_thread` and pyplot's global state is not thread-safe.
 - `__pycache__/*.pyc` files are tracked in git for historical reasons; don't stage them.
