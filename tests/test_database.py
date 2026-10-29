@@ -150,12 +150,12 @@ def test_track_stats_months_and_by_month_scope_to_completed_mogis(tmp_path: Path
     months = db.get_track_stats_months_for_user(1, 55, 24)
     assert months == ["2026-03", "2026-04"]
 
-    march_stats = db.get_track_stats_for_user_by_month(1, 55, 24, "2026-03")
+    march_stats = db.get_track_stats_for_user(1, 55, 24, month="2026-03")
     march_rmc = next(item for item in march_stats if item.track_abbr == "rMC")
     assert march_rmc.races == 2
     assert round(march_rmc.average_placement, 2) == 3.00
 
-    april_stats = db.get_track_stats_for_user_by_month(1, 55, 24, "2026-04")
+    april_stats = db.get_track_stats_for_user(1, 55, 24, month="2026-04")
     april_rmc = next(item for item in april_stats if item.track_abbr == "rMC")
     assert april_rmc.races == 2
     assert round(april_rmc.average_placement, 2) == 9.00
@@ -427,11 +427,11 @@ def test_track_stats_months_follow_the_users_timezone(tmp_path: Path) -> None:
     assert db.get_track_stats_months_for_user(1, 55, 12) == ["2026-08", "2026-09"]
     assert db.get_track_stats_months_for_user(1, 55, 12, tz=london) == ["2026-09", "2026-10"]
 
-    october = db.get_track_stats_for_user_by_month(1, 55, 12, "2026-10", tz=london)
+    october = db.get_track_stats_for_user(1, 55, 12, month="2026-10", tz=london)
     assert [item.track_abbr for item in october] == ["FO"]
-    september = db.get_track_stats_for_user_by_month(1, 55, 12, "2026-09", tz=london)
+    september = db.get_track_stats_for_user(1, 55, 12, month="2026-09", tz=london)
     assert [item.track_abbr for item in september] == ["BC"]
-    assert db.get_track_stats_for_user_by_month(1, 55, 12, "2026-10") == []
+    assert db.get_track_stats_for_user(1, 55, 12, month="2026-10") == []
 
 
 def test_track_stats_december_runs_into_the_new_year(tmp_path: Path) -> None:
@@ -439,8 +439,8 @@ def test_track_stats_december_runs_into_the_new_year(tmp_path: Path) -> None:
     completed_mogi_at(db, 55, "2026-12-31T23:59:59+00:00")
 
     assert db.get_track_stats_months_for_user(1, 55, 12) == ["2026-12"]
-    assert len(db.get_track_stats_for_user_by_month(1, 55, 12, "2026-12")) == 1
-    assert db.get_track_stats_for_user_by_month(1, 55, 12, "2027-01") == []
+    assert len(db.get_track_stats_for_user(1, 55, 12, month="2026-12")) == 1
+    assert db.get_track_stats_for_user(1, 55, 12, month="2027-01") == []
 
 
 def test_user_timezone_defaults_to_none_and_can_change(tmp_path: Path) -> None:

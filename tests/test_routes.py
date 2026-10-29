@@ -156,7 +156,7 @@ def test_track_stats_keep_routes_and_tracks_separate(tmp_path: Path) -> None:
     track_stats = db.get_track_stats_for_user(1, 90, 12)
     route_stats = db.get_track_stats_for_user(1, 90, 12, ROUTE_KIND)
     month = db.get_track_stats_months_for_user(1, 90, 12)[0]
-    monthly_routes = db.get_track_stats_for_user_by_month(1, 90, 12, month, ROUTE_KIND)
+    monthly_routes = db.get_track_stats_for_user(1, 90, 12, ROUTE_KIND, month=month)
 
     assert [(row.track_abbr, row.races) for row in track_stats] == [("rKTB", 10)]
     assert [(row.track_abbr, row.races, row.average_placement) for row in route_stats] == [

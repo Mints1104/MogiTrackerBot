@@ -7,7 +7,7 @@ from functools import lru_cache
 import io
 import logging
 import re
-from typing import Final, Optional, TypeVar
+from typing import Final, Literal, Optional, TypeVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from aiohttp import web
@@ -49,6 +49,17 @@ DELETE_RACE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^delete\s+race\s+(\d{1,2})$",
     flags=re.IGNORECASE,
 )
+# "edit 5 3", "edit race 5 3", or with a new course: "edit 5 FO 3".
+EDIT_RACE_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"^edit\s+(?:race\s+)?(\d{1,2})\s+(?:(.+?)\s+)?(\d{1,2})$",
+    flags=re.IGNORECASE,
+)
+# Slash-command parameter types, so Discord shows a 12/24 picker and rejects out-of-range numbers
+# before the command runs. Placement can't go above 24; commands still check it against the
+# mogi's own gamemode.
+Gamemode = Literal[12, 24]
+Placement = app_commands.Range[int, 1, 24]
+RaceNumber = app_commands.Range[int, 1, MAX_MOGI_RACES]
 HELP_PAGE_SIZE: Final[int] = 4
 MOGI_STATS_PAGE_SIZE: Final[int] = 30
 # Rows per /track_stats page. The longest route rows run ~60 chars, so 50 stay well under the
@@ -57,6 +68,9 @@ TRACK_STATS_PAGE_SIZE: Final[int] = 50
 AUTOCOMPLETE_LIMIT: Final[int] = 25
 RECENT_RACES_WINDOW: Final[int] = 10
 RECENT_MOGIS_WINDOW: Final[int] = 10
+PROFILE_RECENT_MOGIS: Final[int] = 5
+PROFILE_TRACKS_SHOWN: Final[int] = 5
+PROFILE_MIN_TRACK_RACES: Final[int] = 3
 # Stored as the mogi's guild_id when it is started from a DM; stats are per user, not per guild.
 DM_GUILD_ID: Final[int] = 0
 ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
@@ -92,6 +106,11 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         name="delete_race",
         usage="/delete_race race_number:<n>",
         use_case="Removes a race from your active mogi and renumbers the races after it.",
+    ),
+    HelpCommandInfo(
+        name="edit_race",
+        usage="/edit_race race_number:<n> placement:<p> [track:<track|route>]",
+        use_case="Fixes a race in your active mogi: changes its placement, and its track if you give one.",
     ),
     HelpCommandInfo(
         name="mogi_delete",
@@ -134,6 +153,11 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         use_case="Graphs your points per mogi over time, with a 5-mogi moving average.",
     ),
     HelpCommandInfo(
+        name="profile",
+        usage="/profile gamemode:<12|24>",
+        use_case="Sums up your completed mogis: average points and placement, best mogi, recent results, and your best and worst tracks (3+ races).",
+    ),
+    HelpCommandInfo(
         name="overlay",
         usage="/overlay [reset:<true|false>]",
         use_case="Gives you a private link to a live OBS overlay of your current mogi: track icons, placements, and running points.",
@@ -157,6 +181,11 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         name="delete race",
         usage="delete race <number>  e.g.  delete race 5",
         use_case="During active mogi, removes that race and renumbers later races.",
+    ),
+    HelpCommandInfo(
+        name="edit race",
+        usage="edit <race> <placement>  e.g.  edit 5 3  or  edit 5 FO 3",
+        use_case="During active mogi, changes that race's placement, and its track if you name one. 'edit race 5 3' also works.",
     ),
 ]
 
@@ -413,19 +442,14 @@ class TrackStatsView(AuthorOnlyView):
 
     def refresh(self) -> None:
         """Reload the stats for the shown period and kind, starting again from the first page."""
-        if self.showing_all_time:
-            stats = self.db.get_track_stats_for_user(
-                self.guild_id, self.user_id, self.gamemode, self.kind
-            )
-        else:
-            stats = self.db.get_track_stats_for_user_by_month(
-                self.guild_id,
-                self.user_id,
-                self.gamemode,
-                self.months[self.month_index],
-                self.kind,
-                tz=self.tz,
-            )
+        stats = self.db.get_track_stats_for_user(
+            self.guild_id,
+            self.user_id,
+            self.gamemode,
+            self.kind,
+            month=None if self.showing_all_time else self.months[self.month_index],
+            tz=self.tz,
+        )
         self.pages = chunk_items(stats, TRACK_STATS_PAGE_SIZE) or [[]]
         self.page_index = 0
         self._update_buttons()
@@ -600,15 +624,9 @@ class MogiTrackerBot(discord.Client):
         )
         async def mogi_start(
             interaction: discord.Interaction,
-            gamemode: int,
+            gamemode: Gamemode,
             debug: bool = False,
         ) -> None:
-            if gamemode not in (12, 24):
-                await interaction.response.send_message(
-                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
-                )
-                return
-
             mogi_id, created = self.db.create_mogi_or_get_active(
                 guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
@@ -692,7 +710,7 @@ class MogiTrackerBot(discord.Client):
         async def race(
             interaction: discord.Interaction,
             track: str,
-            placement: int,
+            placement: Placement,
         ) -> None:
             active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
             if active is None:
@@ -711,7 +729,7 @@ class MogiTrackerBot(discord.Client):
             description="Delete a race from your active mogi and renumber the races after it.",
         )
         @app_commands.describe(race_number="The race number to delete")
-        async def delete_race(interaction: discord.Interaction, race_number: int) -> None:
+        async def delete_race(interaction: discord.Interaction, race_number: RaceNumber) -> None:
             active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
             if active is None:
                 await interaction.response.send_message(
@@ -720,6 +738,35 @@ class MogiTrackerBot(discord.Client):
                 return
 
             await interaction.response.send_message(self.remove_race_entry(active, race_number))
+
+        @self.tree.command(
+            name="edit_race",
+            description="Change the placement (and optionally the track) of a race in your active mogi.",
+        )
+        @app_commands.describe(
+            race_number="The race number to change",
+            placement="The corrected finishing position",
+            track="Optional corrected track or route, e.g. rMC or WS -> rKTB",
+        )
+        @app_commands.autocomplete(track=course_autocomplete)
+        async def edit_race(
+            interaction: discord.Interaction,
+            race_number: RaceNumber,
+            placement: Placement,
+            track: Optional[str] = None,
+        ) -> None:
+            active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
+            if active is None:
+                await interaction.response.send_message(
+                    "You have no active mogi. To fix a finished one, use /mogi_edit_race.",
+                    ephemeral=True,
+                )
+                return
+
+            edited, reply = self.edit_race_entry(
+                active.mogi_id, active.gamemode, race_number, placement, track
+            )
+            await interaction.response.send_message(reply, ephemeral=not edited)
 
         @self.tree.command(name="mogi_delete", description="Delete one of your mogis by ID.")
         @app_commands.describe(mogi_id="The mogi ID shown in /mogi_stats")
@@ -801,17 +848,10 @@ class MogiTrackerBot(discord.Client):
         async def mogi_edit_race(
             interaction: discord.Interaction,
             mogi_id: int,
-            race_number: int,
-            placement: int,
+            race_number: RaceNumber,
+            placement: Placement,
             track: Optional[str] = None,
         ) -> None:
-            if race_number < 1:
-                await interaction.response.send_message(
-                    "Race number must be 1 or higher.",
-                    ephemeral=True,
-                )
-                return
-
             mogi = self.db.get_mogi_for_user(
                 guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
@@ -824,37 +864,10 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            if placement < 1 or placement > mogi.gamemode:
-                await interaction.response.send_message(
-                    f"Placement must be between 1 and {mogi.gamemode} for mogi #{mogi_id}.",
-                    ephemeral=True,
-                )
-                return
-
-            new_track_abbr: str | None = None
-            if track is not None and track.strip():
-                try:
-                    new_track_abbr, _ = resolve_course(self.db, track)
-                except CourseError as error:
-                    await interaction.response.send_message(str(error), ephemeral=True)
-                    return
-
-            edited = self.db.update_race_entry(
-                mogi_id=mogi_id,
-                race_number=race_number,
-                placement=placement,
-                track_abbr=new_track_abbr,
+            edited, reply = self.edit_race_entry(
+                mogi_id, mogi.gamemode, race_number, placement, track
             )
-            if edited is None:
-                await interaction.response.send_message(
-                    f"Race {race_number} was not found in mogi #{mogi_id}.",
-                    ephemeral=True,
-                )
-                return
-
-            await interaction.response.send_message(
-                format_race_edit_confirmation(mogi_id, edited)
-            )
+            await interaction.response.send_message(reply, ephemeral=not edited)
 
         @self.tree.command(name="view_mogi", description="Show race history for one mogi ID.")
         @app_commands.describe(mogi_id="The mogi ID to view")
@@ -894,15 +907,9 @@ class MogiTrackerBot(discord.Client):
         )
         async def track_stats(
             interaction: discord.Interaction,
-            gamemode: int,
+            gamemode: Gamemode,
             formatting: Optional[app_commands.Choice[str]] = None,
         ) -> None:
-            if gamemode not in (12, 24):
-                await interaction.response.send_message(
-                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
-                )
-                return
-
             tz = self.user_timezone(interaction.user.id)
             months = self.db.get_track_stats_months_for_user(
                 interaction.guild_id or DM_GUILD_ID,
@@ -945,15 +952,9 @@ class MogiTrackerBot(discord.Client):
         )
         async def mogi_stats(
             interaction: discord.Interaction,
-            gamemode: int,
+            gamemode: Gamemode,
             formatting: Optional[app_commands.Choice[str]] = None,
         ) -> None:
-            if gamemode not in (12, 24):
-                await interaction.response.send_message(
-                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
-                )
-                return
-
             stats = self.db.get_mogi_stats_for_user(
                 interaction.guild_id or DM_GUILD_ID,
                 interaction.user.id,
@@ -988,14 +989,8 @@ class MogiTrackerBot(discord.Client):
         async def track_history(
             interaction: discord.Interaction,
             track: str,
-            gamemode: int,
+            gamemode: Gamemode,
         ) -> None:
-            if gamemode not in (12, 24):
-                await interaction.response.send_message(
-                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
-                )
-                return
-
             try:
                 track_abbr, track_name = resolve_course(self.db, track)
             except CourseError as error:
@@ -1038,14 +1033,8 @@ class MogiTrackerBot(discord.Client):
         @app_commands.describe(gamemode="Choose 12 or 24 player mogi stats")
         async def mogi_history(
             interaction: discord.Interaction,
-            gamemode: int,
+            gamemode: Gamemode,
         ) -> None:
-            if gamemode not in (12, 24):
-                await interaction.response.send_message(
-                    "Invalid gamemode. Use 12 or 24.", ephemeral=True
-                )
-                return
-
             stats = self.db.get_mogi_stats_for_user(
                 interaction.guild_id or DM_GUILD_ID,
                 interaction.user.id,
@@ -1073,6 +1062,35 @@ class MogiTrackerBot(discord.Client):
             )
             embed.set_image(url="attachment://mogi_history.png")
             await interaction.followup.send(embed=embed, file=chart)
+
+        @self.tree.command(
+            name="profile",
+            description="Your mogi summary: points, best mogi, recent form, best and worst tracks.",
+        )
+        @app_commands.describe(gamemode="Choose 12 or 24 player mogi stats")
+        async def profile(
+            interaction: discord.Interaction,
+            gamemode: Gamemode,
+        ) -> None:
+            guild_id = interaction.guild_id or DM_GUILD_ID
+            mogis = self.db.get_mogi_stats_for_user(guild_id, interaction.user.id, gamemode)
+            if not mogis:
+                await interaction.response.send_message(
+                    f"No completed {gamemode}p mogis found yet. Finish one first, then try /profile.",
+                    ephemeral=True,
+                )
+                return
+
+            tracks = self.db.get_track_stats_for_user(guild_id, interaction.user.id, gamemode)
+            await interaction.response.send_message(
+                embed=build_profile_embed(
+                    interaction.user.display_name,
+                    gamemode,
+                    mogis,
+                    tracks,
+                    interaction.user.display_avatar.url,
+                )
+            )
 
         @self.tree.command(
             name="timezone",
@@ -1176,6 +1194,16 @@ class MogiTrackerBot(discord.Client):
             await message.reply(self.remove_race_entry(active, int(delete_match.group(1))))
             return
 
+        # Checked before ENTRY_PATTERN, which "edit 5 3" would also match.
+        edit_match = EDIT_RACE_PATTERN.match(content)
+        if edit_match is not None:
+            race_text, raw_course, placement_text = edit_match.groups()
+            _, reply = self.edit_race_entry(
+                active.mogi_id, active.gamemode, int(race_text), int(placement_text), raw_course
+            )
+            await message.reply(reply)
+            return
+
         match = ENTRY_PATTERN.match(content)
         if match is None:
             return
@@ -1234,6 +1262,36 @@ class MogiTrackerBot(discord.Client):
                 )
             )
         return replies
+
+    def edit_race_entry(
+        self,
+        mogi_id: int,
+        gamemode: int,
+        race_number: int,
+        placement: int,
+        raw_course: str | None = None,
+    ) -> tuple[bool, str]:
+        """Change a race's placement (and course, if given). Returns whether it was saved, and the
+        reply: the confirmation, or what was wrong."""
+        if placement < 1 or placement > gamemode:
+            return False, f"Placement must be between 1 and {gamemode} for mogi #{mogi_id}."
+
+        new_track_abbr: str | None = None
+        if raw_course is not None and raw_course.strip():
+            try:
+                new_track_abbr, _ = resolve_course(self.db, raw_course)
+            except CourseError as error:
+                return False, str(error)
+
+        edited = self.db.update_race_entry(
+            mogi_id=mogi_id,
+            race_number=race_number,
+            placement=placement,
+            track_abbr=new_track_abbr,
+        )
+        if edited is None:
+            return False, f"Race {race_number} was not found in mogi #{mogi_id}."
+        return True, format_race_edit_confirmation(mogi_id, edited)
 
     def remove_race_entry(self, active: ActiveMogi, race_number: int) -> str:
         if not self.db.delete_race_entry(active.mogi_id, race_number):
@@ -1479,23 +1537,101 @@ def format_mogi_history_summary(stats: list[MogiStatsRow]) -> str:
         f"Best: {best.total_points} pts (#{best.mogi_id}) · Worst: {worst.total_points} pts (#{worst.mogi_id})",
     ]
 
-    if len(stats) > RECENT_MOGIS_WINDOW:
-        recent = points[-RECENT_MOGIS_WINDOW:]
-        recent_avg = sum(recent) / len(recent)
-        # Unlike placements, more points is better.
-        delta = round(recent_avg - overall_points, 1)
-        if delta > 0:
-            trend = f"{delta:.1f} better than overall"
-        elif delta < 0:
-            trend = f"{-delta:.1f} worse than overall"
-        else:
-            trend = "same as overall"
-        lines.append(f"Last {RECENT_MOGIS_WINDOW} average: {recent_avg:.1f} pts ({trend})")
+    recent_line = format_recent_points_trend(points)
+    if recent_line is not None:
+        lines.append(recent_line)
 
     first_played = stats[0].created_at[:10]
     last_played = (stats[-1].stopped_at or stats[-1].created_at)[:10]
     lines.append(f"Played: {first_played} → {last_played}")
     return "\n".join(lines)
+
+
+def format_recent_points_trend(points: list[int]) -> str | None:
+    """How the last RECENT_MOGIS_WINDOW mogis compare with the overall average, once there are
+    more mogis than that."""
+    if len(points) <= RECENT_MOGIS_WINDOW:
+        return None
+    overall = sum(points) / len(points)
+    recent = points[-RECENT_MOGIS_WINDOW:]
+    recent_avg = sum(recent) / len(recent)
+    # Unlike placements, more points is better.
+    delta = round(recent_avg - overall, 1)
+    if delta > 0:
+        trend = f"{delta:.1f} better than overall"
+    elif delta < 0:
+        trend = f"{-delta:.1f} worse than overall"
+    else:
+        trend = "same as overall"
+    return f"Last {RECENT_MOGIS_WINDOW} average: {recent_avg:.1f} pts ({trend})"
+
+
+def discord_date(timestamp: str) -> str:
+    """A stored UTC timestamp as a Discord date tag, which each viewer sees in their own timezone."""
+    try:
+        return f"<t:{int(datetime.fromisoformat(timestamp).timestamp())}:d>"
+    except ValueError:
+        return timestamp[:10]
+
+
+def build_profile_embed(
+    name: str,
+    gamemode: int,
+    mogis: list[MogiStatsRow],
+    tracks: list[TrackStatsRow],
+    avatar_url: str | None = None,
+) -> discord.Embed:
+    """The /profile summary. `mogis` is oldest first; `tracks` is best average placement first."""
+    points = [item.total_points for item in mogis]
+    races = sum(item.races for item in mogis)
+    average_placement = sum(item.average_placement * item.races for item in mogis) / races
+    best = max(mogis, key=lambda item: item.total_points)
+    recent = points[-PROFILE_RECENT_MOGIS:]
+    lines = [
+        f"Mogis: {len(mogis)} · Races: {races}",
+        f"Average: {sum(points) / len(points):.1f} pts · {average_placement:.2f} placement",
+        f"Best mogi: {best.total_points} pts (#{best.mogi_id}, {discord_date(best.created_at)})",
+        f"Last {len(recent)}: " + " · ".join(str(value) for value in recent) + " pts (oldest → newest)",
+    ]
+    recent_line = format_recent_points_trend(points)
+    if recent_line is not None:
+        lines.append(recent_line)
+
+    embed = discord.Embed(
+        title=f"{name}'s Profile ({gamemode}p)",
+        description="\n".join(lines),
+        color=discord.Color.blurple(),
+    )
+    if avatar_url is not None:
+        embed.set_thumbnail(url=avatar_url)
+
+    # A track raced once or twice says little, so only tracks with a few races are ranked.
+    ranked = [item for item in tracks if item.races >= PROFILE_MIN_TRACK_RACES]
+    if not ranked:
+        embed.add_field(
+            name="Tracks",
+            value=f"Race a track {PROFILE_MIN_TRACK_RACES} times to see it ranked here.",
+            inline=False,
+        )
+        return embed
+
+    best_tracks = ranked[:PROFILE_TRACKS_SHOWN]
+    # Worst first, and never repeating a track already listed as best.
+    worst_tracks = ranked[PROFILE_TRACKS_SHOWN:][-PROFILE_TRACKS_SHOWN:][::-1]
+    embed.add_field(name="Best tracks", value=format_profile_tracks(best_tracks), inline=True)
+    if worst_tracks:
+        embed.add_field(name="Worst tracks", value=format_profile_tracks(worst_tracks), inline=True)
+    embed.set_footer(
+        text=f"Tracks need {PROFILE_MIN_TRACK_RACES}+ races to be ranked. Routes aren't included."
+    )
+    return embed
+
+
+def format_profile_tracks(tracks: list[TrackStatsRow]) -> str:
+    return "\n".join(
+        f"**{item.track_abbr}** {item.average_placement:.2f} avg · {item.races} races"
+        for item in tracks
+    )
 
 
 def _matches_track(needle: str, abbr: str) -> bool:

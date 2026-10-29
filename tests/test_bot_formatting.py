@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from bot import (
     ENTRY_PATTERN,
     HELP_COMMANDS,
     build_help_embeds,
+    build_profile_embed,
     build_mogi_stats_embeds,
     chunk_items,
     current_month_key,
+    discord_date,
     format_month_label,
     format_mogi_history_summary,
     format_mogi_reset_confirmation,
@@ -275,3 +279,54 @@ def test_format_mogi_history_summary_skips_trend_with_few_mogis() -> None:
 
     assert "Last" not in summary
     assert summary.startswith("Mogis: 1\nAverage: 90.0 pts\n")
+
+
+def make_track_row(abbr: str, races: int, avg: float) -> TrackStatsRow:
+    return TrackStatsRow(abbr, f"{abbr} name", races, avg, 1, 12)
+
+
+def test_build_profile_embed_summarises_mogis_and_ranks_tracks() -> None:
+    rows = [make_scored_mogi(mogi_id, 70, 7.0) for mogi_id in range(1, 11)]
+    rows += [make_scored_mogi(11, 100, 4.0), make_scored_mogi(12, 90, 5.0)]
+    # Sorted best average first, as the track-stats query returns them. X1 has too few races.
+    tracks = [make_track_row("X1", 1, 1.0)] + [
+        make_track_row(abbr, 3, avg) for abbr, avg in zip("ABCDEFGH", range(2, 10))
+    ]
+
+    embed = build_profile_embed("Mints", 12, rows, tracks, "https://cdn.example/avatar.png")
+
+    best_unix = int(datetime(2026, 3, 11, 10, tzinfo=timezone.utc).timestamp())
+    assert embed.title == "Mints's Profile (12p)"
+    assert embed.description.splitlines() == [
+        "Mogis: 12 · Races: 144",
+        "Average: 74.2 pts · 6.58 placement",
+        f"Best mogi: 100 pts (#11, <t:{best_unix}:d>)",
+        "Last 5: 70 · 70 · 70 · 100 · 90 pts (oldest → newest)",
+        "Last 10 average: 75.0 pts (0.8 better than overall)",
+    ]
+    assert embed.thumbnail.url == "https://cdn.example/avatar.png"
+    best, worst = embed.fields
+    assert [line.split()[0] for line in best.value.splitlines()] == [
+        "**A**", "**B**", "**C**", "**D**", "**E**"
+    ]
+    assert best.value.splitlines()[0] == "**A** 2.00 avg · 3 races"
+    # Only the tracks not already shown as best, worst first.
+    assert [line.split()[0] for line in worst.value.splitlines()] == ["**H**", "**G**", "**F**"]
+    assert embed.footer.text == "Tracks need 3+ races to be ranked. Routes aren't included."
+
+
+def test_build_profile_embed_with_few_mogis_and_no_ranked_tracks() -> None:
+    embed = build_profile_embed("Mints", 24, [make_scored_mogi(3, 90, 5.5)], [make_track_row("FO", 2, 1.5)])
+
+    assert embed.description.splitlines()[-1] == "Last 1: 90 pts (oldest → newest)"
+    [field] = embed.fields
+    assert field.name == "Tracks"
+    assert field.value == "Race a track 3 times to see it ranked here."
+    assert embed.thumbnail.url is None
+
+
+def test_discord_date_falls_back_to_the_stored_date() -> None:
+    assert discord_date("2026-03-11T10:00:00+00:00") == (
+        f"<t:{int(datetime(2026, 3, 11, 10, tzinfo=timezone.utc).timestamp())}:d>"
+    )
+    assert discord_date("not a timestamp") == "not a time"

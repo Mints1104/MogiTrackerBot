@@ -155,3 +155,89 @@ def test_on_message_stays_quiet_for_chat_and_replies_to_entries(bot: MogiTracker
     asyncio.run(bot.on_message(entry))
     entry.reply.assert_awaited_once()
     assert "Faraway Oasis" in entry.reply.await_args.args[0]
+
+
+def chat_message(content: str, author_id: int = 42) -> MagicMock:
+    msg = MagicMock()
+    msg.author.bot = False
+    msg.author.id = author_id
+    msg.guild = None
+    msg.content = content
+    msg.reply = AsyncMock()
+    msg.channel.send = AsyncMock()
+    return msg
+
+
+def test_edit_race_entry_changes_placement_and_optionally_course(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+    bot.record_race_entry(active, "FO", 2)
+    bot.record_race_entry(active, "BC", 4)
+
+    edited, reply = bot.edit_race_entry(active.mogi_id, active.gamemode, 2, 7)
+    assert edited
+    assert reply.startswith(f"Updated mogi #{active.mogi_id} race 2.\nBowser's Castle\nPlacement : 7")
+
+    edited, _ = bot.edit_race_entry(active.mogi_id, active.gamemode, 1, 3, "WS to KTB")
+    assert edited
+    assert [(item.track_abbr, item.placement) for item in bot.db.list_entries(active.mogi_id)] == [
+        ("WS→rKTB", 3),
+        ("BC", 7),
+    ]
+
+
+def test_edit_race_entry_reports_what_was_wrong(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot, gamemode=12)
+    bot.record_race_entry(active, "FO", 2)
+
+    assert bot.edit_race_entry(active.mogi_id, 12, 1, 13) == (
+        False,
+        f"Placement must be between 1 and 12 for mogi #{active.mogi_id}.",
+    )
+    edited, reply = bot.edit_race_entry(active.mogi_id, 12, 1, 3, "gg")
+    assert not edited and reply.startswith("Unknown track 'gg'")
+    assert bot.edit_race_entry(active.mogi_id, 12, 5, 3) == (
+        False,
+        f"Race 5 was not found in mogi #{active.mogi_id}.",
+    )
+    assert [item.placement for item in bot.db.list_entries(active.mogi_id)] == [2]
+
+
+def test_on_message_handles_typed_edits(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+    bot.record_race_entry(active, "FO", 2)
+    bot.record_race_entry(active, "BC", 4)
+
+    for content in ("edit 1 6", "EDIT race 2 FO 1"):
+        msg = chat_message(content)
+        asyncio.run(bot.on_message(msg))
+        msg.reply.assert_awaited_once()
+        assert msg.reply.await_args.args[0].startswith(f"Updated mogi #{active.mogi_id}")
+
+    # Edits never add a race (ENTRY_PATTERN alone would read "edit 1 6" as a course named "edit 1").
+    assert [(item.track_abbr, item.placement) for item in bot.db.list_entries(active.mogi_id)] == [
+        ("FO", 6),
+        ("FO", 1),
+    ]
+
+    missing = chat_message("edit 9 3")
+    asyncio.run(bot.on_message(missing))
+    assert missing.reply.await_args.args[0] == f"Race 9 was not found in mogi #{active.mogi_id}."
+
+
+def test_slash_commands_let_discord_validate_inputs(bot: MogiTrackerBot) -> None:
+    bot.register_commands()
+
+    def option(command: str, name: str):
+        found = bot.tree.get_command(command)
+        assert found is not None, command
+        return next(param for param in found.parameters if param.name == name)
+
+    for command in ("mogi_start", "track_stats", "mogi_stats", "track_history", "mogi_history", "profile"):
+        assert [choice.value for choice in option(command, "gamemode").choices] == [12, 24]
+
+    for command in ("race", "edit_race", "mogi_edit_race"):
+        placement = option(command, "placement")
+        assert (placement.min_value, placement.max_value) == (1, 24)
+    for command in ("delete_race", "edit_race", "mogi_edit_race"):
+        race_number = option(command, "race_number")
+        assert (race_number.min_value, race_number.max_value) == (1, MAX_MOGI_RACES)

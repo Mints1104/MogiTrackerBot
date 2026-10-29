@@ -829,10 +829,22 @@ class Database:
         user_id: int,
         gamemode: int,
         kind: str = TRACK_KIND,
+        month: str | None = None,
+        tz: tzinfo = timezone.utc,
     ) -> list[TrackStatsRow]:
+        """Per-course stats over all completed mogis, or only those started in `month` (YYYY-MM,
+        in `tz`)."""
+        month_filter = ""
+        params: list[object] = [str(user_id), gamemode, kind]
+        if month is not None:
+            month_filter = """
+                  AND julianday(mogis.created_at) >= julianday(?)
+                  AND julianday(mogis.created_at) < julianday(?)"""
+            params.extend(_month_bounds_utc(month, tz))
+
         with self.connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                     race_entries.track_abbr AS track_abbr,
                     tracks.full_name AS track_name,
@@ -846,11 +858,11 @@ class Database:
                 WHERE mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
                   AND mogis.gamemode = ?
-                  AND tracks.kind = ?
+                  AND tracks.kind = ?{month_filter}
                 GROUP BY race_entries.track_abbr, tracks.full_name
                 ORDER BY avg_placement ASC, races DESC, race_entries.track_abbr ASC
                 """,
-                (str(user_id), gamemode, kind),
+                params,
             ).fetchall()
 
         return [
@@ -886,53 +898,6 @@ class Database:
             ).fetchall()
 
         return sorted({_local_month(row["created_at"], tz) for row in rows})
-
-    def get_track_stats_for_user_by_month(
-        self,
-        guild_id: int,
-        user_id: int,
-        gamemode: int,
-        month: str,
-        kind: str = TRACK_KIND,
-        tz: tzinfo = timezone.utc,
-    ) -> list[TrackStatsRow]:
-        month_start, month_end = _month_bounds_utc(month, tz)
-        with self.connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT
-                    race_entries.track_abbr AS track_abbr,
-                    tracks.full_name AS track_name,
-                    COUNT(*) AS races,
-                    AVG(race_entries.placement) AS avg_placement,
-                    MIN(race_entries.placement) AS best_placement,
-                    MAX(race_entries.placement) AS worst_placement
-                FROM race_entries
-                JOIN tracks ON tracks.abbr = race_entries.track_abbr
-                JOIN mogis ON mogis.id = race_entries.mogi_id
-                WHERE mogis.user_id = ?
-                  AND mogis.status = 'COMPLETED'
-                  AND mogis.gamemode = ?
-                  AND julianday(mogis.created_at) >= julianday(?)
-                  AND julianday(mogis.created_at) < julianday(?)
-                  AND tracks.kind = ?
-                GROUP BY race_entries.track_abbr, tracks.full_name
-                ORDER BY avg_placement ASC, races DESC, race_entries.track_abbr ASC
-                """,
-                (str(user_id), gamemode, month_start, month_end, kind),
-            ).fetchall()
-
-        return [
-            TrackStatsRow(
-                track_abbr=row["track_abbr"],
-                track_name=row["track_name"],
-                races=int(row["races"]),
-                average_placement=float(row["avg_placement"]),
-                best_placement=int(row["best_placement"]),
-                worst_placement=int(row["worst_placement"]),
-            )
-            for row in rows
-        ]
 
     def get_track_history_for_user(
         self,

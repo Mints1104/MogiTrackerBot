@@ -8,14 +8,14 @@ Chunk 0 and Chunk 1 MVP are implemented:
 
 - Project scaffold
 - SQLite schema and track seed
-- `/mogi_start` with gamemode validation (12/24)
+- `/mogi_start` with a 12/24 gamemode picker (Discord also caps placement and race-number inputs)
 - Optional `/mogi_start debug:true` diagnostics (ephemeral follow-up)
 - `/help` paginated command guide (ephemeral)
 - Per-user active mogi enforcement
 - Free-text race parser (example: `fo 3`)
 - Confirmation output with race points, the mogi's running points total, and accumulated race history
 - `/mogi_stop`
-- `/race` and `/delete_race` — slash-command race entry that works anywhere the app can be used
+- `/race`, `/edit_race` and `/delete_race` — slash-command race entry that works anywhere the app can be used
 - `/mogi_delete`
 - `/mogi_reset` (irreversible: deletes all of your mogis and race history)
 - `/mogi_edit_race`
@@ -23,6 +23,8 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes; lists longer than 50 rows get Page buttons
 - `/track_history` (track or route + gamemode) — graph of your placements over time
 - `/mogi_history` (with gamemode: 12 or 24) — graph of your points per mogi over time
+- `/profile` (with gamemode: 12 or 24) — summary of your completed mogis: average points and placement,
+  best mogi, last 5 results, and your best and worst 5 tracks (tracks with 3+ races)
 - `/timezone` — set the timezone `/track_stats` uses to group mogis by month (UTC until you set one)
 - `/overlay` — private link to a live OBS overlay of your current mogi (see [Stream overlay](#stream-overlay))
 - Route (connector) races, e.g. `WS -> KTB 3`
@@ -53,7 +55,8 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - **Servers the bot is added to**: all slash commands, plus typed race entries (below).
 - **DMs with the bot**: same as above — slash commands and typed entries both work.
 - **Anywhere else, via "Add App" (user install)**: slash commands and buttons only. Discord doesn't send
-  the bot channel messages there, so record races with `/race` and `/delete_race` instead of typing.
+  the bot channel messages there, so record races with `/race`, `/edit_race` and `/delete_race` instead
+  of typing.
 
 ## Message format while active mogi is running
 
@@ -71,6 +74,8 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
   A route with one recognised side (`WS -> KTBB 3`) still gets an error, since it was clearly meant as an entry.
 - Every race entry is saved immediately when you send it.
 - While active, you can remove a wrong entry by sending `delete race <number>`.
+- To fix one instead, send `edit <race> <placement>` (e.g. `edit 5 3`), or name a course to change the track
+  too: `edit 5 FO 3`. `edit race 5 3` also works. To fix a finished mogi, use `/mogi_edit_race`.
 - A mogi has a hard limit of 12 races.
 - After race 12 is recorded, the bot automatically closes and saves the mogi.
 

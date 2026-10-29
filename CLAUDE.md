@@ -44,8 +44,13 @@ rm -rf .pytest_tmp
   `interaction.guild_id or DM_GUILD_ID` (0).
 - The bot works in guilds, DMs, and as a user-installed app (commands allow those contexts in global
   sync mode only; Discord rejects contexts on guild-scoped commands). User-installed apps never receive
-  channel messages, so every typed interaction needs a slash-command equivalent (`/race`, `/delete_race`).
-  Typed entries and those commands share `record_race_entry` / `remove_race_entry`.
+  channel messages, so every typed interaction needs a slash-command equivalent (`/race`, `/edit_race`,
+  `/delete_race`). Typed entries and those commands share `record_race_entry` / `edit_race_entry` /
+  `remove_race_entry`. Typed patterns are checked in `on_message` before `ENTRY_PATTERN`, which also
+  matches text like `edit 5 3`.
+- Let Discord validate slash-command inputs: `gamemode` is typed `Gamemode` (`Literal[12, 24]`, a picker),
+  placements `Placement` and race numbers `RaceNumber` (`app_commands.Range`). Placement still has to be
+  checked against the mogi's own gamemode, since a 12p mogi caps it at 12.
 - Only `COMPLETED` mogis (12 races) count toward stats; `CANCELLED` and `DELETED` are excluded.
 - Timestamps are stored as UTC ISO strings. `/track_stats` months use the user's `/timezone`
   (`user_settings` table, UTC when unset), so month queries take a `tz` and compare with `julianday()`.
