@@ -131,7 +131,7 @@ OVERLAY_PAGE = """<!doctype html>
   .slots { display: flex; flex: 1; gap: calc(10 * var(--u)); min-width: 0; }
   .slot { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: calc(6 * var(--u)); }
   .art {
-    position: relative; width: 100%; height: calc(96 * var(--u));
+    position: relative; width: 100%; height: calc(84 * var(--u));
     display: flex; align-items: center; justify-content: center; gap: calc(2 * var(--u));
   }
   .art img { height: 100%; max-width: 100%; object-fit: contain; min-width: 0; }
@@ -143,22 +143,32 @@ OVERLAY_PAGE = """<!doctype html>
     font-size: calc(22 * var(--u)); font-weight: 600; padding: calc(4 * var(--u)) calc(6 * var(--u));
     border-radius: calc(8 * var(--u)); background: rgba(255, 255, 255, 0.08);
   }
-  .place {
-    position: absolute; right: calc(-2 * var(--u)); bottom: calc(-6 * var(--u));
-    min-width: calc(28 * var(--u)); padding: 0 calc(5 * var(--u));
-    font-size: calc(19 * var(--u)); font-weight: 700; line-height: calc(27 * var(--u));
-    text-align: center; border-radius: calc(8 * var(--u));
-    background: #3a3d44; color: #f2f3f5; box-shadow: 0 0 0 calc(2 * var(--u)) rgba(18, 19, 22, 0.9);
+  /* Placement and points sit in their own row under the icon, large enough to read when the
+     stream is watched on a phone. Each fits a ~125-unit slot even at "10th +3" or "1st +15". */
+  .result {
+    display: flex; align-items: center; justify-content: center; gap: calc(6 * var(--u));
+    height: calc(44 * var(--u)); white-space: nowrap;
   }
+  .place {
+    min-width: calc(42 * var(--u)); padding: 0 calc(7 * var(--u)); box-sizing: border-box;
+    font-size: calc(34 * var(--u)); font-weight: 800; line-height: calc(42 * var(--u));
+    text-align: center; border-radius: calc(9 * var(--u));
+    background: #4a4e57; color: #ffffff;
+  }
+  .place small { font-size: 0.6em; font-weight: 700; margin-left: calc(1 * var(--u)); }
   .place.p1 { background: #f0b232; color: #3b2600; }
   .place.p2 { background: #d4d7dc; color: #23262b; }
   .place.p3 { background: #c9824b; color: #2e1504; }
-  .pts { font-size: calc(20 * var(--u)); color: #b8bcc4; line-height: 1; }
+  /* One step down a 1.25 type scale from the placement (34 / 1.25), so it reads as secondary. */
+  .pts {
+    font-size: calc(27 * var(--u)); font-weight: 700; color: #ffffff; line-height: 1;
+    text-shadow: 0 calc(1 * var(--u)) calc(3 * var(--u)) rgba(0, 0, 0, 0.8);
+  }
   .slot.empty .art {
     border: 2px dashed rgba(255, 255, 255, 0.16); border-radius: calc(10 * var(--u));
     box-sizing: border-box; width: 72%; font-size: calc(22 * var(--u)); color: rgba(255, 255, 255, 0.3);
   }
-  .slot.empty .pts { visibility: hidden; }
+  .slot.empty .result { visibility: hidden; }
   .no-points .pts { display: none; }
   .slot.new .art { animation: pop 0.6s ease-out; }
   @keyframes pop { 0% { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
@@ -224,15 +234,23 @@ function raceSlot(race, isNew) {
     arrow.textContent = "\\u203a";
     art.append(arrow, trackArt(race.tracks[1]));
   }
+  slot.append(art, resultRow(race.placement, race.points));
+  return slot;
+}
+
+function resultRow(placement, points) {
+  const result = document.createElement("div");
+  result.className = "result";
   const place = document.createElement("span");
-  place.className = "place" + (race.placement <= 3 ? " p" + race.placement : "");
-  place.textContent = race.placement + suffix(race.placement);
-  art.append(place);
+  place.className = "place" + (placement <= 3 ? " p" + placement : "");
+  const ending = document.createElement("small");
+  ending.textContent = suffix(placement);
+  place.append(String(placement), ending);
   const pts = document.createElement("span");
   pts.className = "pts";
-  pts.textContent = "+" + race.points;
-  slot.append(art, pts);
-  return slot;
+  pts.textContent = "+" + points;
+  result.append(place, pts);
+  return result;
 }
 
 function emptySlot(number) {
@@ -241,10 +259,8 @@ function emptySlot(number) {
   const art = document.createElement("div");
   art.className = "art";
   art.textContent = number;
-  const pts = document.createElement("span");
-  pts.className = "pts";
-  pts.textContent = "+0";
-  slot.append(art, pts);
+  // Hidden, but keeps empty slots the same height as filled ones.
+  slot.append(art, resultRow(12, 0));
   return slot;
 }
 
