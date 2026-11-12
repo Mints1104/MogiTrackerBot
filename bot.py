@@ -208,7 +208,7 @@ class AuthorOnlyView(discord.ui.View):
         if interaction.user.id != self.author_id:
             await interaction.response.send_message(
                 "Only the user who ran this command can use these buttons.",
-                ephemeral=True,
+                ephemeral=True, # indicates whether the message can only be seen by the one who used the command.
             )
             return False
         self.last_interaction = interaction
@@ -651,7 +651,9 @@ class MogiTrackerBot(discord.Client):
                         f"Started mogi #{mogi_id} ({gamemode} players).",
                         "Send entries e.g. FO 3 or Faraway Oasis 3.",
                         "If the bot doesn't reply (e.g. it's only installed on your account), use /race instead.",
-                        "Each race will be tracked and the mogi will be auto-submitted after the 12th race is entered",
+                        "Each race will be tracked and the mogi will be auto-submitted after the 12th race is entered.",
+                        "Made a mistake? Send `edit race 5 3` to change race 5's placement to 3, "
+                        "or `delete race 5` to remove race 5 (or use /edit_race and /delete_race).",
                     ]
                 )
             )
