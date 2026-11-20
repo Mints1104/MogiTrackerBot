@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +9,8 @@ from aiohttp import web
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.database import MAX_MOGI_RACES, TRACK_SEED, Database
 from mogi_tracker.points import placement_points
+from mogi_tracker.routes import ROUTE_ARROW
 
-ROUTE_ARROW = "→"
-ICON_NAME = re.compile(r"^[A-Za-z0-9]+$")
 KNOWN_TRACKS = frozenset(abbr for abbr, _ in TRACK_SEED)
 
 
@@ -71,8 +69,10 @@ def create_overlay_app(db: Database, icons_dir: str) -> web.Application:
     async def icon(request: web.Request) -> web.StreamResponse:
         name = request.match_info["name"]
         # Only serve known track icons, which also rules out path traversal.
+        if name not in KNOWN_TRACKS:
+            raise web.HTTPNotFound()
         path = icons / f"{name}.png"
-        if not ICON_NAME.match(name) or name not in KNOWN_TRACKS or not path.is_file():
+        if not path.is_file():
             raise web.HTTPNotFound()
         # no-cache: browsers keep the icon but revalidate it (a cheap 304), so a re-fetched icon
         # shows up straight away instead of a stale copy lingering in OBS.

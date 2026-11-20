@@ -46,8 +46,11 @@ ROUTES: list[tuple[str, str]] = sorted(
 ROUTE_SEPARATOR = re.compile(r"\s*(?:->|=>|→|>)\s*|\s+to\s+", flags=re.IGNORECASE)
 
 
+ROUTE_ARROW = "→"
+
+
 def route_abbr(origin: str, destination: str) -> str:
-    return f"{origin}→{destination}"
+    return f"{origin}{ROUTE_ARROW}{destination}"
 
 
 def is_valid_route(origin: str, destination: str) -> bool:

@@ -63,9 +63,29 @@ TRACK_SEED = [
     ("rKB1", "Koopa Beach 1"),
 ]
 
+TRACK_NAMES: dict[str, str] = dict(TRACK_SEED)
+
 TRACK_ALIASES: dict[str, str] = {
     "KTB": "rKTB",
 }
+
+# Indexes from earlier versions that no query needs any more: idx_race_entries_mogi duplicated
+# the unique (mogi_id, race_number) index, and idx_mogis_user_status led with guild_id.
+OBSOLETE_INDEXES = ("idx_race_entries_mogi", "idx_mogis_user_status")
+
+_RACE_ENTRY_SELECT = """
+    SELECT race_entries.race_number, race_entries.track_abbr, race_entries.placement,
+           tracks.full_name AS track_name
+    FROM race_entries
+    JOIN tracks ON tracks.abbr = race_entries.track_abbr
+    WHERE race_entries.mogi_id = ?
+"""
+
+_MOGI_RECORD_SELECT = "SELECT id, gamemode, status, created_at, stopped_at FROM mogis"
+
+
+def route_full_name(origin: str, destination: str) -> str:
+    return f"{TRACK_NAMES[origin]} → {TRACK_NAMES[destination]}"
 
 
 @dataclass(frozen=True)
@@ -89,21 +109,10 @@ class MogiRecord:
     status: str
     created_at: str
     stopped_at: str | None
-    deleted_at: str | None
-
-
-@dataclass(frozen=True)
-class RaceEditResult:
-    race_number: int
-    track_abbr: str
-    track_name: str
-    placement: int
 
 
 @dataclass(frozen=True)
 class StopMogiResult:
-    mogi_id: int
-    gamemode: int
     race_count: int
     status: str
 
@@ -199,14 +208,8 @@ class Database:
                     FOREIGN KEY (track_abbr) REFERENCES tracks(abbr)
                 );
 
-                CREATE INDEX IF NOT EXISTS idx_mogis_user_status
-                    ON mogis(guild_id, user_id, status);
-
                 CREATE INDEX IF NOT EXISTS idx_mogis_user_status_global
                     ON mogis(user_id, status);
-
-                CREATE INDEX IF NOT EXISTS idx_race_entries_mogi
-                    ON race_entries(mogi_id, race_number);
 
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_mogi_race_unique
                     ON race_entries(mogi_id, race_number);
@@ -226,7 +229,12 @@ class Database:
             self._migrate_legacy_statuses(conn)
             self._migrate_global_user_scope(conn)
             self._migrate_track_kind(conn)
+            self._drop_obsolete_indexes(conn)
             self._seed_tracks(conn)
+
+    def _drop_obsolete_indexes(self, conn: sqlite3.Connection) -> None:
+        for name in OBSOLETE_INDEXES:
+            conn.execute(f"DROP INDEX IF EXISTS {name}")
 
     def _migrate_track_kind(self, conn: sqlite3.Connection) -> None:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)")}
@@ -251,7 +259,14 @@ class Database:
             (_utc_now(),),
         )
 
-        conn.execute("DROP INDEX IF EXISTS idx_one_active_mogi_per_user")
+        # Older versions had this index per guild; replace it only if it isn't on user_id alone,
+        # so it isn't rebuilt on every startup.
+        columns = [
+            row["name"]
+            for row in conn.execute("PRAGMA index_info(idx_one_active_mogi_per_user)")
+        ]
+        if columns and columns != ["user_id"]:
+            conn.execute("DROP INDEX idx_one_active_mogi_per_user")
         conn.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_mogi_per_user
@@ -280,13 +295,8 @@ class Database:
     def _seed_tracks(self, conn: sqlite3.Connection) -> None:
         self._warn_on_problematic_seeds()
 
-        track_names = dict(TRACK_SEED)
         route_rows = [
-            (
-                route_abbr(origin, destination),
-                f"{track_names[origin]} → {track_names[destination]}",
-                ROUTE_KIND,
-            )
+            (route_abbr(origin, destination), route_full_name(origin, destination), ROUTE_KIND)
             for origin, destination in ROUTES
         ]
         conn.executemany(
@@ -382,12 +392,12 @@ class Database:
                 """
                 SELECT id, gamemode
                 FROM mogis
-                                WHERE user_id = ?
+                WHERE user_id = ?
                   AND status = 'ACTIVE'
                 ORDER BY id DESC
                 LIMIT 1
                 """,
-                                (str(user_id),),
+                (str(user_id),),
             ).fetchone()
         if row is None:
             return None
@@ -397,9 +407,8 @@ class Database:
         """The mogi the stream overlay shows: the active one, else the latest completed one."""
         with self.connect() as conn:
             row = conn.execute(
-                """
-                SELECT id, gamemode, status, created_at, stopped_at, deleted_at
-                FROM mogis
+                f"""
+                {_MOGI_RECORD_SELECT}
                 WHERE user_id = ?
                   AND status IN ('ACTIVE', 'COMPLETED')
                 ORDER BY (status = 'ACTIVE') DESC, id DESC
@@ -407,16 +416,7 @@ class Database:
                 """,
                 (str(user_id),),
             ).fetchone()
-        if row is None:
-            return None
-        return MogiRecord(
-            mogi_id=row["id"],
-            gamemode=row["gamemode"],
-            status=row["status"],
-            created_at=row["created_at"],
-            stopped_at=row["stopped_at"],
-            deleted_at=row["deleted_at"],
-        )
+        return _mogi_record(row)
 
     def get_overlay_token(self, user_id: int, rotate: bool = False) -> str:
         """Return the user's secret overlay token, creating (or replacing, if rotate) it."""
@@ -468,17 +468,6 @@ class Database:
                 (str(user_id), timezone_name),
             )
 
-    def create_mogi(self, guild_id: int, user_id: int, gamemode: int) -> int:
-        with self.connect() as conn:
-            cursor = conn.execute(
-                """
-                INSERT INTO mogis (guild_id, user_id, gamemode, status, created_at)
-                VALUES (?, ?, ?, 'ACTIVE', ?)
-                """,
-                (str(guild_id), str(user_id), gamemode, _utc_now()),
-            )
-            return int(cursor.lastrowid)
-
     def create_mogi_or_get_active(
         self,
         guild_id: int,
@@ -491,12 +480,12 @@ class Database:
                 """
                 SELECT id
                 FROM mogis
-                                WHERE user_id = ?
+                WHERE user_id = ?
                   AND status = 'ACTIVE'
                 ORDER BY id DESC
                 LIMIT 1
                 """,
-                                (str(user_id),),
+                (str(user_id),),
             ).fetchone()
 
             if active is not None:
@@ -514,12 +503,7 @@ class Database:
     def stop_mogi(self, mogi_id: int) -> StopMogiResult | None:
         with self.connect() as conn:
             row = conn.execute(
-                """
-                SELECT gamemode
-                FROM mogis
-                WHERE id = ? AND status = 'ACTIVE'
-                LIMIT 1
-                """,
+                "SELECT 1 FROM mogis WHERE id = ? AND status = 'ACTIVE' LIMIT 1",
                 (mogi_id,),
             ).fetchone()
             if row is None:
@@ -529,7 +513,6 @@ class Database:
                 "SELECT COUNT(*) AS total FROM race_entries WHERE mogi_id = ?",
                 (mogi_id,),
             ).fetchone()["total"]
-            gamemode = int(row["gamemode"])
             next_status = "COMPLETED" if int(race_count) >= MAX_MOGI_RACES else "CANCELLED"
 
             conn.execute(
@@ -541,12 +524,7 @@ class Database:
                 (next_status, _utc_now(), mogi_id),
             )
 
-        return StopMogiResult(
-            mogi_id=mogi_id,
-            gamemode=gamemode,
-            race_count=int(race_count),
-            status=next_status,
-        )
+        return StopMogiResult(race_count=int(race_count), status=next_status)
 
     def resolve_track(self, raw_abbr: str) -> tuple[str, str] | None:
         token = raw_abbr.strip()
@@ -624,25 +602,11 @@ class Database:
     def list_entries(self, mogi_id: int) -> list[RaceEntry]:
         with self.connect() as conn:
             rows = conn.execute(
-                """
-                SELECT race_number, track_abbr, placement, tracks.full_name AS track_name
-                FROM race_entries
-                JOIN tracks ON tracks.abbr = race_entries.track_abbr
-                WHERE mogi_id = ?
-                ORDER BY race_number ASC
-                """,
+                _RACE_ENTRY_SELECT + "ORDER BY race_entries.race_number ASC",
                 (mogi_id,),
             ).fetchall()
 
-        return [
-            RaceEntry(
-                race_number=row["race_number"],
-                track_abbr=row["track_abbr"],
-                track_name=row["track_name"],
-                placement=row["placement"],
-            )
-            for row in rows
-        ]
+        return [_race_entry(row) for row in rows]
 
     def get_mogi_for_user(
         self,
@@ -652,27 +616,15 @@ class Database:
     ) -> MogiRecord | None:
         with self.connect() as conn:
             row = conn.execute(
-                """
-                SELECT id, gamemode, status, created_at, stopped_at, deleted_at
-                FROM mogis
+                f"""
+                {_MOGI_RECORD_SELECT}
                 WHERE id = ?
                   AND user_id = ?
                 LIMIT 1
                 """,
-                                (mogi_id, str(user_id)),
+                (mogi_id, str(user_id)),
             ).fetchone()
-
-        if row is None:
-            return None
-
-        return MogiRecord(
-            mogi_id=row["id"],
-            gamemode=row["gamemode"],
-            status=row["status"],
-            created_at=row["created_at"],
-            stopped_at=row["stopped_at"],
-            deleted_at=row["deleted_at"],
-        )
+        return _mogi_record(row)
 
     def soft_delete_mogi_for_user(self, guild_id: int, user_id: int, mogi_id: int) -> bool:
         with self.connect() as conn:
@@ -684,7 +636,7 @@ class Database:
                   AND user_id = ?
                   AND status != 'DELETED'
                 """,
-                                (_utc_now(), mogi_id, str(user_id)),
+                (_utc_now(), mogi_id, str(user_id)),
             )
             return result.rowcount > 0
 
@@ -706,31 +658,6 @@ class Database:
         return ResetUserDataResult(
             mogis_deleted=int(mogis_deleted),
             races_deleted=int(races_deleted),
-        )
-
-    def get_race_entry_for_mogi(self, mogi_id: int, race_number: int) -> RaceEntry | None:
-        with self.connect() as conn:
-            row = conn.execute(
-                """
-                SELECT race_entries.race_number, race_entries.track_abbr, race_entries.placement,
-                       tracks.full_name AS track_name
-                FROM race_entries
-                JOIN tracks ON tracks.abbr = race_entries.track_abbr
-                WHERE race_entries.mogi_id = ?
-                  AND race_entries.race_number = ?
-                LIMIT 1
-                """,
-                (mogi_id, race_number),
-            ).fetchone()
-
-        if row is None:
-            return None
-
-        return RaceEntry(
-            race_number=row["race_number"],
-            track_abbr=row["track_abbr"],
-            track_name=row["track_name"],
-            placement=row["placement"],
         )
 
     def delete_race_entry(self, mogi_id: int, race_number: int) -> bool:
@@ -774,7 +701,7 @@ class Database:
         race_number: int,
         placement: int,
         track_abbr: str | None = None,
-    ) -> RaceEditResult | None:
+    ) -> RaceEntry | None:
         with self.connect() as conn:
             current = conn.execute(
                 """
@@ -801,27 +728,11 @@ class Database:
             )
 
             row = conn.execute(
-                """
-                SELECT race_entries.race_number, race_entries.track_abbr, race_entries.placement,
-                       tracks.full_name AS track_name
-                FROM race_entries
-                JOIN tracks ON tracks.abbr = race_entries.track_abbr
-                WHERE race_entries.mogi_id = ?
-                  AND race_entries.race_number = ?
-                LIMIT 1
-                """,
+                _RACE_ENTRY_SELECT + "AND race_entries.race_number = ?",
                 (mogi_id, race_number),
             ).fetchone()
 
-        if row is None:
-            return None
-
-        return RaceEditResult(
-            race_number=row["race_number"],
-            track_abbr=row["track_abbr"],
-            track_name=row["track_name"],
-            placement=row["placement"],
-        )
+        return None if row is None else _race_entry(row)
 
     def get_track_stats_for_user(
         self,
@@ -955,13 +866,13 @@ class Database:
                     GROUP_CONCAT(race_entries.placement) AS placements
                 FROM mogis
                 JOIN race_entries ON race_entries.mogi_id = mogis.id
-                                WHERE mogis.user_id = ?
+                WHERE mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
-                                    AND mogis.gamemode = ?
+                  AND mogis.gamemode = ?
                 GROUP BY mogis.id, mogis.created_at, mogis.stopped_at
                 ORDER BY mogis.id ASC
                 """,
-                                                                (str(user_id), gamemode),
+                (str(user_id), gamemode),
             ).fetchall()
 
         return [
@@ -993,6 +904,27 @@ class Database:
             ).fetchone()
 
         return int(row["mogis"]), int(row["users"])
+
+
+def _race_entry(row: sqlite3.Row) -> RaceEntry:
+    return RaceEntry(
+        race_number=row["race_number"],
+        track_abbr=row["track_abbr"],
+        track_name=row["track_name"],
+        placement=row["placement"],
+    )
+
+
+def _mogi_record(row: sqlite3.Row | None) -> MogiRecord | None:
+    if row is None:
+        return None
+    return MogiRecord(
+        mogi_id=row["id"],
+        gamemode=row["gamemode"],
+        status=row["status"],
+        created_at=row["created_at"],
+        stopped_at=row["stopped_at"],
+    )
 
 
 def _utc_now() -> str:

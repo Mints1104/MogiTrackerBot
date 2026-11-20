@@ -24,13 +24,14 @@ from mogi_tracker.database import (
     MAX_MOGI_RACES,
     ROUTE_KIND,
     TRACK_KIND,
+    TRACK_NAMES,
     TRACK_SEED,
     MogiStatsRow,
-    RaceEditResult,
     RaceEntry,
     ResetUserDataResult,
     TrackHistoryPoint,
     TrackStatsRow,
+    route_full_name,
 )
 from mogi_tracker.overlay import overlay_url, start_overlay_server
 from mogi_tracker.points import placement_points, total_points
@@ -78,7 +79,6 @@ ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again.
 # How often the custom status counts are recounted. The presence is only resent when the text
 # changes, so this stays well inside Discord's gateway rate limits.
 STATUS_REFRESH_MINUTES: Final[int] = 1
-TRACK_NAMES: Final[dict[str, str]] = dict(TRACK_SEED)
 
 T = TypeVar("T")
 
@@ -403,8 +403,7 @@ def resolve_course(db: Database, raw: str) -> tuple[str, str]:
     if destination_match is None:
         raise CourseError(unknown_track_message(route[1]))
 
-    origin, origin_name = origin_match
-    destination, destination_name = destination_match
+    origin, destination = origin_match[0], destination_match[0]
     if not is_valid_route(origin, destination):
         options = destinations_from(origin)
         if not options:
@@ -413,7 +412,7 @@ def resolve_course(db: Database, raw: str) -> tuple[str, str]:
             f"{origin} → {destination} isn't a route in Mario Kart World. "
             f"From {origin} you can go to: {', '.join(options)}."
         )
-    return route_abbr(origin, destination), f"{origin_name} → {destination_name}"
+    return route_abbr(origin, destination), route_full_name(origin, destination)
 
 
 class TrackStatsView(AuthorOnlyView):
@@ -1216,19 +1215,24 @@ class MogiTrackerBot(discord.Client):
         if message.author.bot:
             return
 
+        # Match the text first so ordinary chat never reaches the database.
+        content = message.content.strip()
+        delete_match = DELETE_RACE_PATTERN.match(content)
+        edit_match = EDIT_RACE_PATTERN.match(content)
+        match = ENTRY_PATTERN.match(content)
+        if delete_match is None and edit_match is None and match is None:
+            return
+
         guild_id = message.guild.id if message.guild is not None else DM_GUILD_ID
         active = self.db.get_active_mogi(guild_id, message.author.id)
         if active is None:
             return
 
-        content = message.content.strip()
-        delete_match = DELETE_RACE_PATTERN.match(content)
         if delete_match is not None:
             await message.reply(self.remove_race_entry(active, int(delete_match.group(1))))
             return
 
         # Checked before ENTRY_PATTERN, which "edit 5 3" would also match.
-        edit_match = EDIT_RACE_PATTERN.match(content)
         if edit_match is not None:
             race_text, raw_course, placement_text = edit_match.groups()
             _, reply = self.edit_race_entry(
@@ -1237,7 +1241,6 @@ class MogiTrackerBot(discord.Client):
             await message.reply(reply)
             return
 
-        match = ENTRY_PATTERN.match(content)
         if match is None:
             return
 
@@ -1387,7 +1390,7 @@ def format_mogi_race_history(mogi_id: int, entries: list[RaceEntry]) -> str:
     return "\n".join(lines)
 
 
-def format_race_edit_confirmation(mogi_id: int, result: RaceEditResult) -> str:
+def format_race_edit_confirmation(mogi_id: int, result: RaceEntry) -> str:
     return "\n".join(
         [
             f"Updated mogi #{mogi_id} race {result.race_number}.",
@@ -1407,13 +1410,6 @@ def format_mogi_reset_confirmation(result: ResetUserDataResult) -> str:
             f"Deleted {result.mogis_deleted} {mogi_word} and {result.races_deleted} {race_word}.",
         ]
     )
-
-
-def format_track_stats(stats: list[TrackStatsRow]) -> str:
-    lines = ["Track Stats"]
-    lines.extend(format_track_stats_lines(stats))
-
-    return "\n".join(lines)
 
 
 def format_track_stats_lines(stats: list[TrackStatsRow], label: str = "Track") -> list[str]:
@@ -1456,13 +1452,6 @@ def format_track_stats_lines_plaintext(stats: list[TrackStatsRow]) -> list[str]:
         )
 
     return lines
-
-
-def format_mogi_stats(stats: list[MogiStatsRow]) -> str:
-    lines = ["Mogi Stats (Completed Mogis)"]
-    lines.extend(format_mogi_stats_lines(stats))
-
-    return "\n".join(lines)
 
 
 def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
@@ -1686,13 +1675,13 @@ def match_course_choices(query: str, limit: int = AUTOCOMPLETE_LIMIT) -> list[tu
         ]
         routes.sort(key=lambda route: not _starts_with_track(start, route[0]))
         return [
-            (route_abbr(origin, destination), route_name(origin, destination))
+            (route_abbr(origin, destination), route_full_name(origin, destination))
             for origin, destination in routes[:limit]
         ]
 
     needle = query.strip().lower()
     courses = list(TRACK_SEED) + [
-        (route_abbr(origin, destination), route_name(origin, destination))
+        (route_abbr(origin, destination), route_full_name(origin, destination))
         for origin, destination in ROUTES
     ]
     matches = [
@@ -1706,10 +1695,6 @@ def match_course_choices(query: str, limit: int = AUTOCOMPLETE_LIMIT) -> list[tu
         )
     )
     return matches[:limit]
-
-
-def route_name(origin: str, destination: str) -> str:
-    return f"{TRACK_NAMES[origin]} → {TRACK_NAMES[destination]}"
 
 
 async def course_autocomplete(

@@ -468,3 +468,33 @@ def test_status_counts_completed_mogis_and_every_user(tmp_path: Path) -> None:
     db.create_mogi_or_get_active(0, 3, 24)
 
     assert db.get_status_counts() == (2, 3)
+
+
+def test_initialize_drops_obsolete_indexes_and_rescopes_active_index(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    # Recreate the indexes an older database would still have.
+    with db.connect() as conn:
+        conn.execute("DROP INDEX idx_one_active_mogi_per_user")
+        conn.execute(
+            "CREATE UNIQUE INDEX idx_one_active_mogi_per_user ON mogis(guild_id, user_id) "
+            "WHERE status = 'ACTIVE'"
+        )
+        conn.execute("CREATE INDEX idx_mogis_user_status ON mogis(guild_id, user_id, status)")
+        conn.execute("CREATE INDEX idx_race_entries_mogi ON race_entries(mogi_id, race_number)")
+
+    db.initialize()
+
+    with db.connect() as conn:
+        indexes = {row["name"] for row in conn.execute("PRAGMA index_list(mogis)")}
+        indexes |= {row["name"] for row in conn.execute("PRAGMA index_list(race_entries)")}
+        active_columns = [
+            row["name"] for row in conn.execute("PRAGMA index_info(idx_one_active_mogi_per_user)")
+        ]
+    assert "idx_mogis_user_status" not in indexes
+    assert "idx_race_entries_mogi" not in indexes
+    assert active_columns == ["user_id"]
+
+    # Still one active mogi per user, across guilds.
+    first_id, _ = db.create_mogi_or_get_active(1, 5, 12)
+    second_id, created = db.create_mogi_or_get_active(2, 5, 12)
+    assert (second_id, created) == (first_id, False)
