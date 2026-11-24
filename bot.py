@@ -1233,7 +1233,7 @@ class MogiTrackerBot(discord.Client):
             "Keep it private: anyone with the link can see your current mogi.",
             "",
             "**Setup:** in OBS, add a Browser Source with this URL and place it at the bottom of your scene. "
-            "Size it to your OBS canvas (Settings → Video → Base Resolution):",
+            "Size it to your OBS canvas (Settings → Video → Base Resolution), width × height:",
             "• 1080p: 1920 × 200",
             "• 1440p: 2560 × 267",
             "• 4K: 3840 × 400",
