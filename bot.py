@@ -1231,9 +1231,16 @@ class MogiTrackerBot(discord.Client):
             f"<{link}>",
             "",
             "Keep it private: anyone with the link can see your current mogi.",
-            "In OBS, add a Browser Source with this URL, width 1920 and height 200, and place it at the bottom of your scene.",
-            "Options: add `?idle=hide` to hide the bar between mogis, `?points=off` to hide per-race points, "
+            "",
+            "**Setup:** in OBS, add a Browser Source with this URL and place it at the bottom of your scene. "
+            "Size it to your OBS canvas (Settings → Video → Base Resolution):",
+            "• 1080p: 1920 × 200",
+            "• 1440p: 2560 × 267",
+            "• 4K: 3840 × 400",
+            "",
+            "**Options:** add `?idle=hide` to hide the bar between mogis, `?points=off` to hide per-race points, "
             "or `?opacity=70` to make the background more see-through (0-100, default 82). Join several with `&`.",
+            "",
             "Use `/overlay reset:true` to get a new link if this one leaks.",
         ]
         return "\n".join(lines)

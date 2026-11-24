@@ -116,8 +116,17 @@ placement, points; routes as start icon › destination icon) and your running p
 mogis it keeps showing your last completed mogi.
 
 1. Run `/overlay` in Discord to get your private link (`/overlay reset:true` replaces it).
-2. In OBS, add a **Browser Source** with that URL, width `1920`, height `200`, and place it at the bottom
-   of your scene. The bar scales with the source width.
+2. In OBS, add a **Browser Source** with that URL and place it at the bottom of your scene. Size it to
+   your OBS canvas (Settings → Video → Base Resolution), not your monitor:
+
+   | OBS canvas | Width × Height |
+   |------------|----------------|
+   | 1080p      | 1920 × 200     |
+   | 1440p      | 2560 × 267     |
+   | 4K         | 3840 × 400     |
+
+   The bar scales with the source width, so any other size works with height = width × 200 / 1920.
+   Stretching a 1920 × 200 source in OBS also works, but the text renders softer on larger canvases.
 3. Optional URL settings: `?idle=hide` hides the bar when no mogi is active; `?points=off` hides the
    per-race points; `?opacity=70` sets how solid the bar's background is (0–100, default 82). Combine
    them with `&`, e.g. `?idle=hide&opacity=70`.
