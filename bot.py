@@ -35,6 +35,7 @@ from mogi_tracker.database import (
 )
 from mogi_tracker.overlay import overlay_url, start_overlay_server
 from mogi_tracker.points import placement_points, total_points
+from mogi_tracker.suggestions import suggest_tracks
 from mogi_tracker.routes import (
     ROUTE_SEPARATOR,
     ROUTES,
@@ -373,18 +374,47 @@ class CourseError(ValueError):
 class UnknownCourseError(CourseError):
     """Nothing in the text names a known track, so a typed message is probably just chat."""
 
+    def __init__(self, raw: str) -> None:
+        self.raw = raw.strip()
+        super().__init__(unknown_track_message(self.raw))
+
+
+def format_track_option(abbr: str) -> str:
+    return f"**{abbr}** ({TRACK_NAMES[abbr]})"
+
 
 def unknown_track_message(raw: str) -> str:
+    raw = raw.strip()
+    suggestions = suggest_tracks(raw)
+    if suggestions:
+        options = [format_track_option(abbr) for abbr in suggestions]
+        if len(options) > 1:
+            options = [", ".join(options[:-1]) + " or " + options[-1]]
+        return f"Unknown track '{raw}'. Did you mean {options[0]}?"
     return (
         f"Unknown track '{raw}'. Use an abbreviation (e.g. rWS), a full name "
         "(e.g. Wario Stadium), or a route (e.g. WS -> rKTB)."
     )
 
 
+def typed_unknown_track_reply(error: UnknownCourseError, raw_course: str, placement: int) -> str | None:
+    """Reply to a typed entry that names no track, or None to stay quiet: only a close match is
+    worth answering, since the text is usually just chat."""
+    suggestions = suggest_tracks(error.raw, strong_only=True)
+    if not suggestions:
+        return None
+    abbr = suggestions[0]
+    reply = f"Unknown track '{error.raw}'. Did you mean {format_track_option(abbr)}?"
+    # Only a single track can be resent as-is; for a route, the other side is unknown too.
+    if split_route(raw_course) is None:
+        reply += f" Send `{abbr} {placement}`."
+    return reply
+
+
 def resolve_single_track(db: Database, raw: str) -> tuple[str, str]:
     resolved = db.resolve_track(raw)
     if resolved is None:
-        raise UnknownCourseError(unknown_track_message(raw))
+        raise UnknownCourseError(raw)
     return resolved
 
 
@@ -396,7 +426,7 @@ def resolve_course(db: Database, raw: str) -> tuple[str, str]:
     origin_match = db.resolve_track(route[0])
     destination_match = db.resolve_track(route[1])
     if origin_match is None and destination_match is None:
-        raise UnknownCourseError(unknown_track_message(route[0]))
+        raise UnknownCourseError(route[0])
     # One side is a real track, so this was meant as a route: report the typo.
     if origin_match is None:
         raise CourseError(unknown_track_message(route[0]))
@@ -1266,7 +1296,10 @@ class MogiTrackerBot(discord.Client):
         try:
             track_abbr, _ = resolve_course(self.db, raw_course)
         except UnknownCourseError as error:
-            return [] if ignore_unknown else [str(error)]
+            if not ignore_unknown:
+                return [str(error)]
+            reply = typed_unknown_track_reply(error, raw_course, placement)
+            return [reply] if reply is not None else []
         except CourseError as error:
             return [str(error)]
 

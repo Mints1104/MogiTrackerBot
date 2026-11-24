@@ -74,6 +74,10 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - Placement must be within the active mogi gamemode range.
 - Messages that don't name a known track (chat like `gg 2`) are ignored rather than answered with an error.
   A route with one recognised side (`WS -> KTBB 3`) still gets an error, since it was clearly meant as an entry.
+- A near miss gets a "Did you mean" reply instead: `sgb 12` (missing the `r` of `rSGB`) or
+  `shy guy bazar 12` is answered with ``Did you mean rSGB (Shy Guy Bazaar)? Send `rSGB 12`.`` Typed messages
+  only get this for a close match, so chat stays unanswered; `/race` and the edit commands list up to three
+  looser matches.
 - Every race entry is saved immediately when you send it.
 - While active, you can remove a wrong entry by sending `delete race <number>`.
 - To fix one instead, send `edit <race> <placement>` (e.g. `edit 5 3`), or name a course to change the track

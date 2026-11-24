@@ -13,6 +13,8 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/routes.py` — the 202 Mario Kart World routes (connectors), keyed by destination, plus
   route parsing (`split_route`).
 - `mogi_tracker/points.py` — Mario Kart World points per placement (12p and 24p tables).
+- `mogi_tracker/suggestions.py` — "Did you mean" track suggestions (`suggest_tracks`: missing `r` prefix,
+  then `difflib` fuzzy matching over `TRACK_SEED` abbreviations and names).
 - `mogi_tracker/charts.py` — matplotlib rendering for `/track_history` and `/mogi_history`.
 - `mogi_tracker/overlay.py` — the live OBS overlay: an aiohttp web server started in `setup_hook`
   (`/overlay/<token>` page, `/overlay/<token>/state.json`, `/icons/<abbr>.png`) and the page's HTML/JS.
@@ -48,6 +50,9 @@ rm -rf .pytest_tmp
   `/delete_race`). Typed entries and those commands share `record_race_entry` / `edit_race_entry` /
   `remove_race_entry`. Typed patterns are checked in `on_message` before `ENTRY_PATTERN`, which also
   matches text like `edit 5 3`.
+- Typed entries that name no track stay silent (it's usually chat) unless `suggest_tracks(..., strong_only=True)`
+  finds a close match (`STRONG_MATCH`); slash commands always reply, with looser suggestions (`WEAK_MATCH`).
+  If you loosen the cutoffs, keep `tests/test_suggestions.py`'s chat phrases unanswered.
 - Let Discord validate slash-command inputs: `gamemode` is typed `Gamemode` (`Literal[12, 24]`, a picker),
   placements `Placement` and race numbers `RaceNumber` (`app_commands.Range`). Placement still has to be
   checked against the mogi's own gamemode, since a 12p mogi caps it at 12.

@@ -124,11 +124,43 @@ def test_record_race_entry_ignores_unknown_text_only_when_asked(bot: MogiTracker
     assert reply.startswith("Unknown track 'gg'")
 
 
+def test_record_race_entry_suggests_close_tracks(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+
+    # Typed: one strong match, with the message to send instead.
+    assert bot.record_race_entry(active, "sgb ", 12, ignore_unknown=True) == [
+        "Unknown track 'sgb'. Did you mean **rSGB** (Shy Guy Bazaar)? Send `rSGB 12`."
+    ]
+    # Slash commands: up to three looser matches.
+    assert bot.record_race_entry(active, "wario stadum", 5) == [
+        "Unknown track 'wario stadum'. Did you mean **rWS** (Wario Stadium), "
+        "**rWSh** (Wario Shipyard) or **PS** (Peach Stadium)?"
+    ]
+    # A route with both sides unknown can't be resent with the one fix, so no "Send" hint.
+    assert bot.record_race_entry(active, "sgb -> nowhere", 3, ignore_unknown=True) == [
+        "Unknown track 'sgb'. Did you mean **rSGB** (Shy Guy Bazaar)?"
+    ]
+    assert bot.db.list_entries(active.mogi_id) == []
+
+
+def test_on_message_suggests_a_track_for_a_near_miss(bot: MogiTrackerBot) -> None:
+    start_mogi(bot)
+
+    msg = chat_message("sgb 12")
+    asyncio.run(bot.on_message(msg))
+    msg.reply.assert_awaited_once()
+    assert "Did you mean **rSGB** (Shy Guy Bazaar)?" in msg.reply.await_args.args[0]
+
+    chat = chat_message("gg 2")
+    asyncio.run(bot.on_message(chat))
+    chat.reply.assert_not_awaited()
+
+
 def test_record_race_entry_reports_route_typos_while_ignoring_unknown(bot: MogiTrackerBot) -> None:
     active = start_mogi(bot)
 
     [reply] = bot.record_race_entry(active, "WS -> KTBB", 3, ignore_unknown=True)
-    assert reply.startswith("Unknown track 'KTBB'")
+    assert reply == "Unknown track 'KTBB'. Did you mean **rKTB** (Koopa Troopa Beach)?"
 
     [reply] = bot.record_race_entry(active, "WSS -> KTB", 3, ignore_unknown=True)
     assert reply.startswith("Unknown track 'WSS'")
