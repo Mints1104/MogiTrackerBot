@@ -16,6 +16,8 @@ WEAK_MATCH: Final[float] = 0.6
 # name like "Great ? Block Ruins".
 SHORT_INPUT_LENGTH: Final[int] = 4
 MAX_SUGGESTIONS: Final[int] = 3
+# Shortest text (and abbreviation) checked for a one-letter abbreviation typo.
+MIN_ABBR_TYPO_LENGTH: Final[int] = 3
 
 
 def _key(value: str) -> str:
@@ -37,6 +39,30 @@ def _build_keys() -> tuple[dict[str, str], dict[str, str]]:
 _ABBR_KEYS, _NAME_KEYS = _build_keys()
 
 
+def _within_one_edit(a: str, b: str) -> bool:
+    """Whether a and b differ by at most one substituted, inserted, deleted or swapped letter."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diffs = [i for i in range(len(a)) if a[i] != b[i]]
+        if len(diffs) == 1:
+            return True
+        # Two neighbouring letters swapped: sgb / sbg.
+        return (
+            len(diffs) == 2
+            and diffs[1] == diffs[0] + 1
+            and a[diffs[0]] == b[diffs[1]]
+            and a[diffs[1]] == b[diffs[0]]
+        )
+    shorter, longer = (a, b) if len(a) < len(b) else (b, a)
+    for i in range(len(longer)):
+        if longer[:i] + longer[i + 1 :] == shorter:
+            return True
+    return False
+
+
 def suggest_tracks(raw: str, strong_only: bool = False) -> list[str]:
     """Track abbreviations the text probably meant, best first (at most MAX_SUGGESTIONS)."""
     key = _key(raw)
@@ -48,6 +74,31 @@ def suggest_tracks(raw: str, strong_only: bool = False) -> list[str]:
     prefixed = _ABBR_KEYS.get("R" + key)
     if prefixed is not None:
         return [prefixed]
+
+    # One wrong, missing, extra or swapped letter in an abbreviation (sgd, sdb, rsgd for rSGB).
+    # Similarity ratios score these too low, because the abbreviations are so short. Two-letter
+    # text and abbreviations are skipped: too much chat is one letter away from them (dc: DD, CC,
+    # BC; nah: AH; sup: SP).
+    near: list[str] = []
+    if len(key) >= MIN_ABBR_TYPO_LENGTH:
+        for candidate, abbr in _ABBR_KEYS.items():
+            if len(candidate) < MIN_ABBR_TYPO_LENGTH:
+                continue
+            # With the "r" added back, only a wrong or swapped letter counts (sgd -> rsgd ~ rSGB);
+            # a missing or extra one on top would also catch chat like "was" (rwas ~ rWS).
+            r_key = "R" + key
+            if abbr not in near and (
+                _within_one_edit(key, candidate)
+                or (len(r_key) == len(candidate) and _within_one_edit(r_key, candidate))
+            ):
+                near.append(abbr)
+    if near:
+        return near[:MAX_SUGGESTIONS]
+
+    # Short text is covered by the checks above for typed messages: similarity ratios between
+    # such short strings are too generous (nah vs AH scores 0.8).
+    if strong_only and len(key) <= SHORT_INPUT_LENGTH:
+        return []
 
     candidates = dict(_ABBR_KEYS)
     if len(key) > SHORT_INPUT_LENGTH:

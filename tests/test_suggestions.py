@@ -19,6 +19,15 @@ from mogi_tracker.suggestions import suggest_tracks
         ("dry bone burnout", "DBB"),
         ("dkss", "DKS"),
         ("wario stadum", "rWS"),
+        # One wrong, swapped, missing or extra letter in an abbreviation, with or without the r.
+        ("sdb", "rSGB"),
+        ("sgd", "rSGB"),
+        ("rsgd", "rSGB"),
+        ("sbg", "rSGB"),
+        ("dsk", "DKS"),
+        ("gbt", "GBR"),
+        ("ktbb", "rKTB"),
+        ("dbd", "DBB"),
     ],
 )
 def test_typos_and_missing_r_prefix_get_a_strong_suggestion(raw: str, expected: str) -> None:
@@ -28,7 +37,8 @@ def test_typos_and_missing_r_prefix_get_a_strong_suggestion(raw: str, expected: 
 @pytest.mark.parametrize(
     "chat",
     ["gg", "lol", "ok", "nice", "ty", "wp", "rip", "bruh", "omg", "idk", "pog", "same", "lag", "dc",
-     "i got", "went home", "race", "close", "last", ""],
+     "i got", "went home", "race", "close", "last", "nah", "sup", "was", "afk", "yes", "bad", "brb",
+     "btw", "ugh", ""],
 )
 def test_chat_gets_no_strong_suggestion(chat: str) -> None:
     assert suggest_tracks(chat, strong_only=True) == []

@@ -14,7 +14,9 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   route parsing (`split_route`).
 - `mogi_tracker/points.py` — Mario Kart World points per placement (12p and 24p tables).
 - `mogi_tracker/suggestions.py` — "Did you mean" track suggestions (`suggest_tracks`: missing `r` prefix,
-  then `difflib` fuzzy matching over `TRACK_SEED` abbreviations and names).
+  then one-letter typos in 3+ letter abbreviations, then `difflib` fuzzy matching over `TRACK_SEED`
+  abbreviations and names; `difflib` is too generous on short text, so it only covers longer input
+  for typed messages).
 - `mogi_tracker/charts.py` — matplotlib rendering for `/track_history` and `/mogi_history`.
 - `mogi_tracker/overlay.py` — the live OBS overlay: an aiohttp web server started in `setup_hook`
   (`/overlay/<token>` page, `/overlay/<token>/state.json`, `/icons/<abbr>.png`) and the page's HTML/JS.
