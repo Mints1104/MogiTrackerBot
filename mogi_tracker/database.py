@@ -61,12 +61,22 @@ TRACK_SEED = [
     ("rMC2", "Mario Circuit 2"),
     ("rMC3", "Mario Circuit 3"),
     ("rKB1", "Koopa Beach 1"),
+    # Sub-courses added in version 1.9.0.
+    ("MBC2", "Mario Bros Circuit 2"),
+    ("rDH2", "Desert Hills 2"),
+    ("rSGB2", "Shy Guy Bazaar 2"),
+    ("rWS2", "Wario Stadium 2"),
+    ("rAF2", "Airship Fortress 2"),
+    ("rDKP2", "DK Pass 2"),
+    ("rKTB2", "Koopa Troopa Beach 2"),
+    ("SSS2", "Salty Salty Speedway 2"),
 ]
 
 TRACK_NAMES: dict[str, str] = dict(TRACK_SEED)
 
 TRACK_ALIASES: dict[str, str] = {
     "KTB": "rKTB",
+    "KTB2": "rKTB2",
 }
 
 # Indexes from earlier versions that no query needs any more: idx_race_entries_mogi duplicated

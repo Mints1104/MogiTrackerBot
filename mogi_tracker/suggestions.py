@@ -63,6 +63,10 @@ def _within_one_edit(a: str, b: str) -> bool:
     return False
 
 
+def _digits(value: str) -> str:
+    return re.sub(r"[^0-9]", "", value)
+
+
 def suggest_tracks(raw: str, strong_only: bool = False) -> list[str]:
     """Track abbreviations the text probably meant, best first (at most MAX_SUGGESTIONS)."""
     key = _key(raw)
@@ -79,10 +83,12 @@ def suggest_tracks(raw: str, strong_only: bool = False) -> list[str]:
     # Similarity ratios score these too low, because the abbreviations are so short. Two-letter
     # text and abbreviations are skipped: too much chat is one letter away from them (dc: DD, CC,
     # BC; nah: AH; sup: SP).
+    # The numbers must match exactly: the typo has to be in the letters, or chat like "afk" would
+    # be one letter from rAF2 and "ktbb" would suggest rKTB2 ahead of rKTB.
     near: list[str] = []
     if len(key) >= MIN_ABBR_TYPO_LENGTH:
         for candidate, abbr in _ABBR_KEYS.items():
-            if len(candidate) < MIN_ABBR_TYPO_LENGTH:
+            if len(candidate) < MIN_ABBR_TYPO_LENGTH or _digits(candidate) != _digits(key):
                 continue
             # With the "r" added back, only a wrong or swapped letter counts (sgd -> rsgd ~ rSGB);
             # a missing or extra one on top would also catch chat like "was" (rwas ~ rWS).

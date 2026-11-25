@@ -70,7 +70,8 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
   (`Whistlestop Summit to Koopa Troopa Beach 3`). Routes are stored as `WS→rKTB` and tracked separately
   from the 3-lap track.
 - Only the 202 real Mario Kart World routes are accepted; anything else is rejected with the list of valid
-  destinations from that start track. The SNES courses have no routes.
+  destinations from that start track. The SNES courses and the version 1.9.0 sub-courses (`rDH2`,
+  `rKTB2`, ...) have no routes.
 - Placement must be within the active mogi gamemode range.
 - Messages that don't name a known track (chat like `gg 2`) are ignored rather than answered with an error.
   A route with one recognised side (`WS -> KTBB 3`) still gets an error, since it was clearly meant as an entry.

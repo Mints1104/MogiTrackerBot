@@ -19,6 +19,11 @@ from mogi_tracker.suggestions import suggest_tracks
         ("dry bone burnout", "DBB"),
         ("dkss", "DKS"),
         ("wario stadum", "rWS"),
+        # Version 1.9.0 sub-courses.
+        ("dh2", "rDH2"),
+        ("ktb2", "rKTB2"),
+        ("sgd2", "rSGB2"),
+        ("desert hils 2", "rDH2"),
         # One wrong, swapped, missing or extra letter in an abbreviation, with or without the r.
         ("sdb", "rSGB"),
         ("sgd", "rSGB"),
@@ -45,7 +50,7 @@ def test_chat_gets_no_strong_suggestion(chat: str) -> None:
 
 
 def test_loose_suggestions_list_several_close_tracks_best_first() -> None:
-    assert suggest_tracks("wario stadum") == ["rWS", "rWSh", "PS"]
+    assert suggest_tracks("wario stadum") == ["rWS", "rWS2", "rWSh"]
     assert suggest_tracks("mario circut")[0] == "rMC"
     assert len(suggest_tracks("mario circut")) == 3
 

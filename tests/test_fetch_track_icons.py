@@ -20,6 +20,18 @@ def test_wiki_icon_titles() -> None:
     assert title("rMC1", "Mario Circuit 1") == "File:MKWorld SNES Mario Circuit 1 Icon.png"
     # The N64-era Mario Circuit is a normal course, not one of the SNES ones.
     assert title("rMC", "Mario Circuit") == "File:MKWorld Icon Mario Circuit.png"
+    # Version 1.9.0 sub-courses use a third naming scheme, keeping "Mario Bros." with its period.
+    assert title("rDH2", "Desert Hills 2") == "File:MKWorld Desert Hills 2 Icon.png"
+    assert title("MBC2", "Mario Bros Circuit 2") == "File:MKWorld Mario Bros. Circuit 2 Icon.png"
+    assert title("rMC2", "Mario Circuit 2") == "File:MKWorld SNES Mario Circuit 2 Icon.png"
+
+
+def test_framed_icons_are_the_snes_courses_and_sub_courses() -> None:
+    has_frame = fetch_track_icons.has_frame
+
+    assert has_frame("rMC2") and has_frame("rKB1")
+    assert has_frame("rDH2") and has_frame("SSS2") and has_frame("rSGB2")
+    assert not has_frame("rDH") and not has_frame("MBC") and not has_frame("rMC")
 
 
 def test_clear_outside_frame_only_clears_pixels_outside_the_frame() -> None:

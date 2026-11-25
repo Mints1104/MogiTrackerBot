@@ -368,6 +368,14 @@ def test_resolve_track_accepts_new_retro_tracks_by_abbr_and_full_name(tmp_path: 
         ("rMC2", "Mario Circuit 2"),
         ("rMC3", "Mario Circuit 3"),
         ("rKB1", "Koopa Beach 1"),
+        ("MBC2", "Mario Bros Circuit 2"),
+        ("rDH2", "Desert Hills 2"),
+        ("rSGB2", "Shy Guy Bazaar 2"),
+        ("rWS2", "Wario Stadium 2"),
+        ("rAF2", "Airship Fortress 2"),
+        ("rDKP2", "DK Pass 2"),
+        ("rKTB2", "Koopa Troopa Beach 2"),
+        ("SSS2", "Salty Salty Speedway 2"),
     ]
 
     for abbr, full_name in expected:

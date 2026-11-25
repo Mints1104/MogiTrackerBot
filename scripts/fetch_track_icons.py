@@ -32,7 +32,11 @@ API_URL = "https://www.mariowiki.com/api.php"
 USER_AGENT = "MogiTrackerBot-overlay/1.0 (personal stream overlay)"
 ICON_WIDTH = 128
 SNES_ABBR = re.compile(r"^r(MC|GV|CI|VL|KB)\d$")
-# Pixels at least this bright in every channel count as the SNES icons' white frame.
+# The version 1.9.0 sub-courses (rDH2, MBC2, ...): every other abbreviation ending in 2.
+SUB_COURSE_ABBR = re.compile(r"^(?!r(MC|GV|CI|VL|KB)\d$)\w+2$")
+# Where the wiki's file name spells a course differently from TRACK_SEED.
+WIKI_NAMES = {"MBC2": "Mario Bros. Circuit 2"}
+# Pixels at least this bright in every channel count as the framed icons' white frame.
 FRAME_BRIGHTNESS = 0.75
 # Pixels more transparent than this count as empty padding when trimming.
 PADDING_ALPHA = 0.05
@@ -41,12 +45,18 @@ PADDING_ALPHA = 0.05
 def wiki_icon_title(abbr: str, name: str) -> str:
     if SNES_ABBR.match(abbr):
         return f"File:MKWorld SNES {name} Icon.png"
+    if SUB_COURSE_ABBR.match(abbr):
+        return f"File:MKWorld {WIKI_NAMES.get(abbr, name)} Icon.png"
     wiki_name = name.replace("'", "").replace("?", "Question")
     return f"File:MKWorld Icon {wiki_name}.png"
 
 
+def has_frame(abbr: str) -> bool:
+    return bool(SNES_ABBR.match(abbr) or SUB_COURSE_ABBR.match(abbr))
+
+
 def clear_outside_frame(rgba: np.ndarray) -> np.ndarray:
-    """Make everything outside the SNES icons' light rounded frame transparent.
+    """Make everything outside the SNES and sub-course icons' light rounded frame transparent.
 
     Those icons are fully opaque, with coloured corners around the frame; flood-filling
     from the corners over non-frame pixels clears them without touching the map inside.
@@ -110,7 +120,7 @@ def save_icon(abbr: str, data: bytes, path: Path) -> None:
     rgba = image.imread(io.BytesIO(data), format="png")
     if rgba.shape[2] == 3:
         rgba = np.dstack([rgba, np.ones(rgba.shape[:2], dtype=rgba.dtype)])
-    if SNES_ABBR.match(abbr):
+    if has_frame(abbr):
         rgba = clear_outside_frame(rgba)
     image.imsave(path, trim_padding(rgba), format="png")
 

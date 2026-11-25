@@ -71,7 +71,8 @@ rm -rf .pytest_tmp
   abbreviation: add to `LEGACY_TRACK_ABBR_MIGRATIONS` so existing race entries move over.
 - Routes: `ROUTES_BY_DESTINATION` mirrors the table on https://www.mariowiki.com/Route. `tests/test_routes.py`
   asserts the wiki's published figures (202 routes, per-destination counts, the 10 one-way routes); update
-  both together if a game update adds routes. The SNES courses (rMC1-3, rGV1-3, rCI1-2, rVL1, rKB1) have none.
+  both together if a game update adds routes. The SNES courses (rMC1-3, rGV1-3, rCI1-2, rVL1, rKB1) and the 1.9.0 sub-courses
+  (MBC2, rDH2, rSGB2, rWS2, rAF2, rDKP2, rKTB2, SSS2) have none.
 - When adding or changing a command or entry format, update `HELP_COMMANDS` in `bot.py` and the README.
 - Stats views render into embeds (description limit 4096 chars); `/mogi_stats` pages 30 mogis at a time and
   `/track_stats` 50 rows (`TRACK_STATS_PAGE_SIZE`; all 202 routes would not fit one embed). Button views
@@ -86,9 +87,10 @@ rm -rf .pytest_tmp
   their overlay URL, so never log or display it outside the ephemeral `/overlay` reply. Course icons
   are Nintendo artwork: `overlay_icons/` is gitignored and must never be committed. When adding a
   track, check `fetch_track_icons.py` finds its icon (the page falls back to the abbreviation). The
-  SNES icons are fully opaque on the wiki, so the script clears the colour outside their white frame
+  SNES and 1.9.0 sub-course icons (`MKWorld <Name> 2 Icon.png` on the wiki; `WIKI_NAMES` covers
+  spellings that differ from `TRACK_SEED`) are fully opaque, so the script clears the colour outside their white frame
   (`clear_outside_frame`), then trims every icon's transparent padding (`trim_padding`) so the art
-  fills its slot; the page draws wide icons (the SNES tiles) smaller to even out their weight. After
+  fills its slot; the page draws wide icons (the SNES and sub-course tiles) smaller to even out their weight. After
   changing that processing, re-run it with `--force` on the VM.
 
 ## Deploying

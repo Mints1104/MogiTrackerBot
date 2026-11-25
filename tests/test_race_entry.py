@@ -134,7 +134,7 @@ def test_record_race_entry_suggests_close_tracks(bot: MogiTrackerBot) -> None:
     # Slash commands: up to three looser matches.
     assert bot.record_race_entry(active, "wario stadum", 5) == [
         "Unknown track 'wario stadum'. Did you mean **rWS** (Wario Stadium), "
-        "**rWSh** (Wario Shipyard) or **PS** (Peach Stadium)?"
+        "**rWS2** (Wario Stadium 2) or **rWSh** (Wario Shipyard)?"
     ]
     # A route with both sides unknown can't be resent with the one fix, so no "Send" hint.
     assert bot.record_race_entry(active, "sgb -> nowhere", 3, ignore_unknown=True) == [
