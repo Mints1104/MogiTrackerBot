@@ -510,6 +510,15 @@ class Database:
             )
             return int(cursor.lastrowid), True
 
+    def count_mogis_started_since(self, user_id: int, since_utc: str) -> int:
+        """How many mogis (any status) the user started at or after `since_utc` (ISO, UTC)."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM mogis WHERE user_id = ? AND created_at >= ?",
+                (str(user_id), since_utc),
+            ).fetchone()
+        return int(row["n"])
+
     def stop_mogi(self, mogi_id: int) -> StopMogiResult | None:
         with self.connect() as conn:
             row = conn.execute(
