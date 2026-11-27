@@ -169,6 +169,31 @@ class MogiStatsRow:
     total_points: int = 0
 
 
+@dataclass(frozen=True)
+class MogiSummary:
+    """One mogi in the /view_mogi picker: any status but DELETED, with its placements in race order."""
+
+    mogi_id: int
+    gamemode: int
+    status: str
+    created_at: str
+    placements: tuple[int, ...]
+
+    @property
+    def races(self) -> int:
+        return len(self.placements)
+
+    @property
+    def total_points(self) -> int:
+        return total_points(self.gamemode, list(self.placements))
+
+    @property
+    def average_placement(self) -> float | None:
+        if not self.placements:
+            return None
+        return sum(self.placements) / len(self.placements)
+
+
 class Database:
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
@@ -908,6 +933,43 @@ class Database:
                 ),
             )
             for row in rows
+        ]
+
+    def list_mogi_summaries_for_user(self, user_id: int) -> list[MogiSummary]:
+        """Every mogi the user hasn't deleted, newest first."""
+        with self.connect() as conn:
+            mogis = conn.execute(
+                f"""
+                {_MOGI_RECORD_SELECT}
+                WHERE user_id = ?
+                  AND status != 'DELETED'
+                ORDER BY id DESC
+                """,
+                (str(user_id),),
+            ).fetchall()
+            placements: dict[int, list[int]] = {}
+            for row in conn.execute(
+                """
+                SELECT race_entries.mogi_id AS mogi_id, race_entries.placement AS placement
+                FROM race_entries
+                JOIN mogis ON mogis.id = race_entries.mogi_id
+                WHERE mogis.user_id = ?
+                  AND mogis.status != 'DELETED'
+                ORDER BY race_entries.mogi_id, race_entries.race_number
+                """,
+                (str(user_id),),
+            ):
+                placements.setdefault(int(row["mogi_id"]), []).append(int(row["placement"]))
+
+        return [
+            MogiSummary(
+                mogi_id=int(row["id"]),
+                gamemode=int(row["gamemode"]),
+                status=row["status"],
+                created_at=row["created_at"],
+                placements=tuple(placements.get(int(row["id"]), [])),
+            )
+            for row in mogis
         ]
 
     def get_status_counts(self) -> tuple[int, int]:

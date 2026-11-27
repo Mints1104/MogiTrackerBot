@@ -16,6 +16,7 @@ from bot import (
     match_timezones,
     TRACK_STATS_PAGE_SIZE,
     EmbedPaginationView,
+    MogiPickerView,
     MogiTrackerBot,
     TrackStatsView,
 )
@@ -248,5 +249,102 @@ def test_track_stats_view_groups_months_in_the_users_timezone(tmp_path: Path) ->
         embed = view.build_embed()
         assert embed.footer.text == "October 2026"
         assert "FO" in embed.description
+
+    asyncio.run(check())
+
+
+def picker_db(tmp_path: Path, mogis: int) -> Database:
+    db = build_db(tmp_path)
+    for _ in range(mogis):
+        mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+        for placement in range(1, MAX_MOGI_RACES + 1):
+            db.add_race_entry(mogi_id, "FO", placement)
+        db.stop_mogi(mogi_id)
+    return db
+
+
+def test_mogi_picker_pages_25_at_a_time_and_opens_a_mogi(tmp_path: Path) -> None:
+    db = picker_db(tmp_path, 30)
+
+    async def check() -> None:
+        mogis = db.list_mogi_summaries_for_user(USER)
+        view = MogiPickerView(db, USER, mogis)
+        assert len(view.select.options) == 25
+        assert view.select.options[0].label == f"#{mogis[0].mogi_id} · 12p · 82 pts"
+        assert "avg 6.5 · completed" in view.select.options[0].description
+        assert view.newer_button.disabled and not view.older_button.disabled
+
+        interaction = fake_interaction()
+        interaction.response.edit_message = AsyncMock()
+        await view.on_older(interaction)
+        assert len(view.select.options) == 5
+        assert "26–30" in view.build_embed().description
+
+        view.select._values = [view.select.options[0].value]
+        await view.on_select(interaction)
+        embed = view.build_embed()
+        assert embed.title == f"Mogi #{mogis[25].mogi_id} · 12p"
+        fields = {field.name: field.value for field in embed.fields}
+        assert fields["Score"] == "82 pts"
+        assert fields["Best / worst"] == "1st / 12th"
+        assert "FO" in fields["Races"] and "12th" in fields["Races"]
+        assert view.children == [view.back_button]
+
+        await view.on_back(interaction)
+        assert view.page_index == 1 and view.select in view.children
+
+    asyncio.run(check())
+
+
+def test_mogi_picker_single_page_has_no_page_buttons(tmp_path: Path) -> None:
+    db = picker_db(tmp_path, 2)
+
+    async def check() -> None:
+        view = MogiPickerView(db, USER, db.list_mogi_summaries_for_user(USER))
+        assert view.children == [view.select]
+        assert view.build_embed().description == "2 mogis tracked."
+
+    asyncio.run(check())
+
+
+def test_mogi_picker_timeout_disables_the_menu(tmp_path: Path) -> None:
+    db = picker_db(tmp_path, 1)
+
+    async def check() -> None:
+        view = MogiPickerView(db, USER, db.list_mogi_summaries_for_user(USER))
+        await view.on_timeout()
+        assert view.select.disabled
+
+    asyncio.run(check())
+
+
+def test_mogi_picker_reloads_mogis_changed_while_the_menu_is_open(tmp_path: Path) -> None:
+    db = picker_db(tmp_path, 2)
+
+    async def check() -> None:
+        mogis = db.list_mogi_summaries_for_user(USER)
+        newest, oldest = mogis[0].mogi_id, mogis[1].mogi_id
+        view = MogiPickerView(db, USER, mogis)
+        interaction = fake_interaction()
+        interaction.response.edit_message = AsyncMock()
+
+        # Race 1 was a 1st (15 pts); turning it into a 12th (1 pt) takes 14 off the 82.
+        db.update_race_entry(newest, 1, 12)
+        view.select._values = [str(newest)]
+        await view.on_select(interaction)
+        fields = {field.name: field.value for field in view.build_embed().fields}
+        assert fields["Score"] == "68 pts"
+        assert fields["Best / worst"] == "2nd / 12th ×2"
+
+        db.soft_delete_mogi_for_user(0, USER, oldest)
+        await view.on_back(interaction)
+        assert [option.value for option in view.select.options] == [str(newest)]
+
+        view.select._values = [str(newest)]
+        db.soft_delete_mogi_for_user(0, USER, newest)
+        await view.on_select(interaction)
+        assert view.selected is None
+        assert view.build_embed().title == "No mogis left to view"
+        interaction.followup.send.assert_awaited_once()
 
     asyncio.run(check())

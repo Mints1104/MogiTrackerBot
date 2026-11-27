@@ -19,7 +19,8 @@ Chunk 0 and Chunk 1 MVP are implemented:
 - `/mogi_delete`
 - `/mogi_reset` (irreversible: deletes all of your mogis and race history)
 - `/mogi_edit_race`
-- `/view_mogi`
+- `/view_mogi` — pick a mogi from a menu (date, score, average; newest first, 25 per page) to see its
+  races, points per race, and best and worst finish; `mogi_id` (with autocomplete) jumps straight to one
 - `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes; lists longer than 50 rows get Page buttons
 - `/track_history` (track or route + gamemode) — graph of your placements over time
 - `/mogi_history` (with gamemode: 12 or 24) — graph of your points per mogi over time

@@ -27,6 +27,7 @@ from mogi_tracker.database import (
     TRACK_NAMES,
     TRACK_SEED,
     MogiStatsRow,
+    MogiSummary,
     RaceEntry,
     ResetUserDataResult,
     TrackHistoryPoint,
@@ -69,6 +70,13 @@ MOGI_STATS_PAGE_SIZE: Final[int] = 30
 # 4096-char embed description limit (there are 202 routes).
 TRACK_STATS_PAGE_SIZE: Final[int] = 50
 AUTOCOMPLETE_LIMIT: Final[int] = 25
+# Discord caps a select menu at 25 options, so /view_mogi lists mogis 25 at a time.
+MOGI_PICKER_PAGE_SIZE: Final[int] = 25
+MOGI_STATUS_LABELS: Final[dict[str, str]] = {
+    "ACTIVE": "In progress",
+    "COMPLETED": "Completed",
+    "CANCELLED": "Cancelled",
+}
 RECENT_RACES_WINDOW: Final[int] = 10
 RECENT_MOGIS_WINDOW: Final[int] = 10
 PROFILE_RECENT_MOGIS: Final[int] = 5
@@ -140,8 +148,8 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     ),
     HelpCommandInfo(
         name="view_mogi",
-        usage="/view_mogi mogi_id:<id>",
-        use_case="Shows race-by-race history for the chosen mogi.",
+        usage="/view_mogi [mogi_id:<id>]",
+        use_case="Opens a menu of your mogis (newest first, 25 per page) with each one's date, score and average. Pick one to see its races, points and best and worst finish. mogi_id jumps straight to one.",
     ),
     HelpCommandInfo(
         name="track_stats",
@@ -223,7 +231,7 @@ class AuthorOnlyView(discord.ui.View):
 
     async def on_timeout(self) -> None:
         for item in self.children:
-            if isinstance(item, discord.ui.Button):
+            if isinstance(item, (discord.ui.Button, discord.ui.Select)):
                 item.disabled = True
         if self.last_interaction is None:
             return
@@ -313,6 +321,126 @@ class EmbedPaginationView(AuthorOnlyView):
         self.page_index = len(self.pages) - 1
         self._update_buttons()
         await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+
+
+class MogiPickerView(AuthorOnlyView):
+    """/view_mogi: a select menu of the user's mogis, 25 per page, that opens one mogi's summary.
+
+    The summary has a "Back to list" button, so the same message switches between the two screens.
+    """
+
+    def __init__(
+        self,
+        db: Database,
+        author_id: int,
+        mogis: list[MogiSummary],
+        tz: tzinfo = timezone.utc,
+    ) -> None:
+        super().__init__(author_id)
+        self.db = db
+        self.tz = tz
+        self.page_index = 0
+        self.selected: MogiSummary | None = None
+        self.set_mogis(mogis)
+
+        self.select = discord.ui.Select(placeholder="Choose a mogi…")
+        self.select.callback = self.on_select
+        self.newer_button = discord.ui.Button(label="◀ Newer", style=discord.ButtonStyle.secondary)
+        self.newer_button.callback = self.on_newer
+        self.older_button = discord.ui.Button(label="Older ▶", style=discord.ButtonStyle.secondary)
+        self.older_button.callback = self.on_older
+        self.back_button = discord.ui.Button(label="◀ Back to list", style=discord.ButtonStyle.secondary)
+        self.back_button.callback = self.on_back
+        self.show_list()
+
+    def set_mogis(self, mogis: list[MogiSummary]) -> None:
+        self.mogis = mogis
+        self.pages = chunk_items(mogis, MOGI_PICKER_PAGE_SIZE)
+        self.page_index = min(self.page_index, max(0, len(self.pages) - 1))
+
+    def reload(self) -> None:
+        """Re-read the user's mogis, so races edited or mogis deleted while the menu is open show up."""
+        self.set_mogis(self.db.list_mogi_summaries_for_user(self.author_id))
+
+    def show_list(self) -> None:
+        self.selected = None
+        self.clear_items()
+        if not self.mogis:
+            return
+        self.select.options = [
+            discord.SelectOption(
+                label=format_mogi_option_label(mogi),
+                description=format_mogi_option_description(mogi, self.tz),
+                value=str(mogi.mogi_id),
+            )
+            for mogi in self.pages[self.page_index]
+        ]
+        self.add_item(self.select)
+        if len(self.pages) > 1:
+            self.newer_button.disabled = self.page_index == 0
+            self.older_button.disabled = self.page_index == len(self.pages) - 1
+            self.add_item(self.newer_button)
+            self.add_item(self.older_button)
+
+    def show_mogi(self, mogi: MogiSummary) -> None:
+        self.selected = mogi
+        # "Back to list" returns to the page this mogi is on, also when it was opened by mogi_id.
+        self.page_index = self.mogis.index(mogi) // MOGI_PICKER_PAGE_SIZE
+        self.clear_items()
+        self.add_item(self.back_button)
+
+    def build_embed(self) -> discord.Embed:
+        if self.selected is not None:
+            return build_mogi_summary_embed(self.selected, self.db.list_entries(self.selected.mogi_id))
+        total = len(self.mogis)
+        if total == 0:
+            return discord.Embed(
+                title="No mogis left to view",
+                description="Start one with /mogi_start.",
+                color=discord.Color.blurple(),
+            )
+        mogi_word = "mogi" if total == 1 else "mogis"
+        description = f"{total} {mogi_word} tracked."
+        if len(self.pages) > 1:
+            first = self.page_index * MOGI_PICKER_PAGE_SIZE + 1
+            last = first + len(self.pages[self.page_index]) - 1
+            description = f"{total} {mogi_word} tracked · showing {first}–{last}, newest first."
+        return discord.Embed(
+            title="Pick a mogi to view",
+            description=description,
+            color=discord.Color.blurple(),
+        )
+
+    async def on_select(self, interaction: discord.Interaction) -> None:
+        mogi_id = int(self.select.values[0])
+        self.reload()
+        mogi = next((item for item in self.mogis if item.mogi_id == mogi_id), None)
+        if mogi is None:
+            self.show_list()
+            await interaction.response.edit_message(embed=self.build_embed(), view=self)
+            await interaction.followup.send(
+                f"Mogi #{mogi_id} has been deleted, so it's no longer in the list.", ephemeral=True
+            )
+            return
+        self.show_mogi(mogi)
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    async def on_newer(self, interaction: discord.Interaction) -> None:
+        self.reload()
+        self.page_index = max(0, self.page_index - 1)
+        self.show_list()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    async def on_older(self, interaction: discord.Interaction) -> None:
+        self.reload()
+        self.page_index = min(len(self.pages) - 1, self.page_index + 1)
+        self.show_list()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    async def on_back(self, interaction: discord.Interaction) -> None:
+        self.reload()
+        self.show_list()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
 
 async def send_error_notice(interaction: discord.Interaction) -> None:
@@ -737,9 +865,9 @@ class MogiTrackerBot(discord.Client):
             await interaction.response.send_message(
                 "\n".join(
                     [
-                        f"Mogi #{active.mogi_id} is now closed as CANCELLED.",
+                        f"Mogi #{active.mogi_id} has been stopped.",
                         f"Recorded races: {result.race_count}/{MAX_MOGI_RACES}.",
-                        "All recorded races remain stored, but this mogi will not appear in stats.",
+                        "Start another mogi using /mogi_start.",
                     ]
                 )
             )
@@ -912,30 +1040,51 @@ class MogiTrackerBot(discord.Client):
             )
             await interaction.response.send_message(reply, ephemeral=not edited)
 
-        @self.tree.command(name="view_mogi", description="Show race history for one mogi ID.")
-        @app_commands.describe(mogi_id="The mogi ID to view")
-        async def view_mogi(interaction: discord.Interaction, mogi_id: int) -> None:
-            mogi = self.db.get_mogi_for_user(
-                guild_id=interaction.guild_id or DM_GUILD_ID,
-                user_id=interaction.user.id,
-                mogi_id=mogi_id,
+        async def mogi_id_autocomplete(
+            interaction: discord.Interaction,
+            current: str,
+        ) -> list[app_commands.Choice[int]]:
+            tz = self.user_timezone(interaction.user.id)
+            needle = current.strip().lstrip("#")
+            return [
+                app_commands.Choice(
+                    name=f"{format_mogi_option_label(mogi)} · {format_mogi_option_description(mogi, tz)}"[:100],
+                    value=mogi.mogi_id,
+                )
+                for mogi in self.db.list_mogi_summaries_for_user(interaction.user.id)
+                if needle in str(mogi.mogi_id)
+            ][:AUTOCOMPLETE_LIMIT]
+
+        @self.tree.command(name="view_mogi", description="Pick one of your mogis and see its races and score.")
+        @app_commands.describe(mogi_id="Optional: jump straight to this mogi ID")
+        @app_commands.autocomplete(mogi_id=mogi_id_autocomplete)
+        async def view_mogi(interaction: discord.Interaction, mogi_id: Optional[int] = None) -> None:
+            mogis = self.db.list_mogi_summaries_for_user(interaction.user.id)
+            if not mogis:
+                await interaction.response.send_message(
+                    "You haven't tracked any mogis yet. Start one with /mogi_start.",
+                    ephemeral=True,
+                )
+                return
+
+            view = MogiPickerView(
+                db=self.db,
+                author_id=interaction.user.id,
+                mogis=mogis,
+                tz=self.user_timezone(interaction.user.id),
             )
-            if mogi is None or mogi.status == "DELETED":
-                await interaction.response.send_message(
-                    f"I could not find mogi #{mogi_id} for your account.",
-                    ephemeral=True,
-                )
-                return
+            if mogi_id is not None:
+                mogi = next((item for item in mogis if item.mogi_id == mogi_id), None)
+                if mogi is None:
+                    await interaction.response.send_message(
+                        f"I could not find mogi #{mogi_id} for your account.",
+                        ephemeral=True,
+                    )
+                    return
+                view.show_mogi(mogi)
 
-            entries = self.db.list_entries(mogi_id)
-            if not entries:
-                await interaction.response.send_message(
-                    f"Mogi #{mogi_id} has no races recorded yet.",
-                    ephemeral=True,
-                )
-                return
-
-            await interaction.response.send_message(format_mogi_race_history(mogi_id, entries))
+            await interaction.response.send_message(embed=view.build_embed(), view=view)
+            view.last_interaction = interaction
 
         @self.tree.command(name="track_stats", description="Show your average, best and worst placement by track.")
         @app_commands.describe(
@@ -1443,6 +1592,79 @@ def format_mogi_race_history(mogi_id: int, entries: list[RaceEntry]) -> str:
     return "\n".join(lines)
 
 
+def format_local_datetime(timestamp: str, tz: tzinfo) -> str:
+    """A stored UTC timestamp in the user's timezone, for places Discord date tags don't render
+    (select menu options)."""
+    try:
+        return datetime.fromisoformat(timestamp).astimezone(tz).strftime("%d %b %Y, %H:%M")
+    except ValueError:
+        return timestamp[:10]
+
+
+def format_mogi_option_label(mogi: MogiSummary) -> str:
+    score = f"{mogi.total_points} pts" if mogi.races else "no races"
+    return f"#{mogi.mogi_id} · {mogi.gamemode}p · {score}"
+
+
+def format_mogi_option_description(mogi: MogiSummary, tz: tzinfo) -> str:
+    parts = [format_local_datetime(mogi.created_at, tz)]
+    if mogi.races < MAX_MOGI_RACES:
+        parts.append(f"{mogi.races}/{MAX_MOGI_RACES} races")
+    if mogi.average_placement is not None:
+        parts.append(f"avg {mogi.average_placement:.1f}")
+    parts.append(MOGI_STATUS_LABELS.get(mogi.status, mogi.status.title()).lower())
+    return " · ".join(parts)[:100]
+
+
+def format_placement_with_count(placement: int, placements: tuple[int, ...]) -> str:
+    count = placements.count(placement)
+    return ordinal(placement) if count == 1 else f"{ordinal(placement)} ×{count}"
+
+
+def format_mogi_race_table(entries: list[RaceEntry], gamemode: int) -> str:
+    width = max([len("Track")] + [len(item.track_abbr) for item in entries])
+    lines = [f" #  {'Track':<{width}}  Place  Pts"]
+    lines.extend(
+        f"{item.race_number:>2}  {item.track_abbr:<{width}}  {ordinal(item.placement):>5}  "
+        f"{placement_points(gamemode, item.placement):>3}"
+        for item in entries
+    )
+    return "```\n" + "\n".join(lines) + "\n```"
+
+
+def build_mogi_summary_embed(mogi: MogiSummary, entries: list[RaceEntry]) -> discord.Embed:
+    status = MOGI_STATUS_LABELS.get(mogi.status, mogi.status.title())
+    lines = [f"{discord_date(mogi.created_at, 'f')} · {status}"]
+    if not entries:
+        lines.append("No races recorded yet.")
+
+    embed = discord.Embed(
+        title=f"Mogi #{mogi.mogi_id} · {mogi.gamemode}p",
+        description="\n".join(lines),
+        color=discord.Color.blurple(),
+    )
+    if mogi.placements:
+        score = f"{mogi.total_points} pts"
+        if mogi.races < MAX_MOGI_RACES:
+            score += f" ({mogi.races}/{MAX_MOGI_RACES} races)"
+        embed.add_field(name="Score", value=score, inline=True)
+        embed.add_field(name="Avg place", value=f"{mogi.average_placement:.2f}", inline=True)
+        embed.add_field(
+            name="Best / worst",
+            value=(
+                f"{format_placement_with_count(min(mogi.placements), mogi.placements)} / "
+                f"{format_placement_with_count(max(mogi.placements), mogi.placements)}"
+            ),
+            inline=True,
+        )
+    if entries:
+        # A field rather than the description, so the race table sits below the stats above.
+        embed.add_field(
+            name="Races", value=format_mogi_race_table(entries, mogi.gamemode), inline=False
+        )
+    return embed
+
+
 def format_race_edit_confirmation(mogi_id: int, result: RaceEntry) -> str:
     return "\n".join(
         [
@@ -1641,10 +1863,11 @@ def format_recent_points_trend(points: list[int]) -> str | None:
     return f"Last {RECENT_MOGIS_WINDOW} average: {recent_avg:.1f} pts ({trend})"
 
 
-def discord_date(timestamp: str) -> str:
-    """A stored UTC timestamp as a Discord date tag, which each viewer sees in their own timezone."""
+def discord_date(timestamp: str, style: str = "d") -> str:
+    """A stored UTC timestamp as a Discord date tag, which each viewer sees in their own timezone.
+    Style "d" is the date alone, "f" the date and time."""
     try:
-        return f"<t:{int(datetime.fromisoformat(timestamp).timestamp())}:d>"
+        return f"<t:{int(datetime.fromisoformat(timestamp).timestamp())}:{style}>"
     except ValueError:
         return timestamp[:10]
 
