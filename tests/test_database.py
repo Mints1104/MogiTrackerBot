@@ -508,7 +508,7 @@ def test_initialize_drops_obsolete_indexes_and_rescopes_active_index(tmp_path: P
     assert (second_id, created) == (first_id, False)
 
 
-def test_mogi_summaries_list_every_undeleted_mogi_newest_first(tmp_path: Path) -> None:
+def test_mogi_summaries_list_active_and_completed_mogis_newest_first(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     completed, _ = db.create_mogi_or_get_active(0, 1, 12)
     for placement in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]:
@@ -525,11 +525,10 @@ def test_mogi_summaries_list_every_undeleted_mogi_newest_first(tmp_path: Path) -
 
     summaries = db.list_mogi_summaries_for_user(1)
 
-    assert [item.mogi_id for item in summaries] == [active, cancelled, completed]
-    assert [item.status for item in summaries] == ["ACTIVE", "CANCELLED", "COMPLETED"]
+    assert [item.mogi_id for item in summaries] == [active, completed]
+    assert [item.status for item in summaries] == ["ACTIVE", "COMPLETED"]
     assert summaries[0].races == 0 and summaries[0].average_placement is None
-    assert summaries[1].placements == (20,)
-    assert summaries[2].placements == tuple(range(1, 13))
-    assert summaries[2].total_points == 82
-    assert summaries[2].average_placement == 6.5
+    assert summaries[1].placements == tuple(range(1, 13))
+    assert summaries[1].total_points == 82
+    assert summaries[1].average_placement == 6.5
     assert other_user not in [item.mogi_id for item in summaries]

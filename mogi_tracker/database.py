@@ -171,7 +171,7 @@ class MogiStatsRow:
 
 @dataclass(frozen=True)
 class MogiSummary:
-    """One mogi in the /view_mogi picker: any status but DELETED, with its placements in race order."""
+    """One mogi in the /view_mogi picker (active or completed), with its placements in race order."""
 
     mogi_id: int
     gamemode: int
@@ -936,13 +936,13 @@ class Database:
         ]
 
     def list_mogi_summaries_for_user(self, user_id: int) -> list[MogiSummary]:
-        """Every mogi the user hasn't deleted, newest first."""
+        """The user's active and completed mogis, newest first. Cancelled ones are left out."""
         with self.connect() as conn:
             mogis = conn.execute(
                 f"""
                 {_MOGI_RECORD_SELECT}
                 WHERE user_id = ?
-                  AND status != 'DELETED'
+                  AND status IN ('ACTIVE', 'COMPLETED')
                 ORDER BY id DESC
                 """,
                 (str(user_id),),
@@ -954,7 +954,7 @@ class Database:
                 FROM race_entries
                 JOIN mogis ON mogis.id = race_entries.mogi_id
                 WHERE mogis.user_id = ?
-                  AND mogis.status != 'DELETED'
+                  AND mogis.status IN ('ACTIVE', 'COMPLETED')
                 ORDER BY race_entries.mogi_id, race_entries.race_number
                 """,
                 (str(user_id),),

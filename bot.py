@@ -149,7 +149,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="view_mogi",
         usage="/view_mogi [mogi_id:<id>]",
-        use_case="Opens a menu of your mogis (newest first, 25 per page) with each one's date, score and average. Pick one to see its races, points and best and worst finish. mogi_id jumps straight to one.",
+        use_case="Opens a menu of your active and completed mogis (newest first, 25 per page) with each one's date, score and average. Pick one to see its races, points and best and worst finish. mogi_id jumps straight to one.",
     ),
     HelpCommandInfo(
         name="track_stats",
@@ -1062,7 +1062,7 @@ class MogiTrackerBot(discord.Client):
             mogis = self.db.list_mogi_summaries_for_user(interaction.user.id)
             if not mogis:
                 await interaction.response.send_message(
-                    "You haven't tracked any mogis yet. Start one with /mogi_start.",
+                    "You have no mogis to view yet. Start one with /mogi_start.",
                     ephemeral=True,
                 )
                 return
@@ -1076,10 +1076,15 @@ class MogiTrackerBot(discord.Client):
             if mogi_id is not None:
                 mogi = next((item for item in mogis if item.mogi_id == mogi_id), None)
                 if mogi is None:
-                    await interaction.response.send_message(
-                        f"I could not find mogi #{mogi_id} for your account.",
-                        ephemeral=True,
+                    record = self.db.get_mogi_for_user(
+                        interaction.guild_id or DM_GUILD_ID, interaction.user.id, mogi_id
                     )
+                    reason = (
+                        f"Mogi #{mogi_id} was cancelled, so it isn't shown."
+                        if record is not None and record.status == "CANCELLED"
+                        else f"I could not find mogi #{mogi_id} for your account."
+                    )
+                    await interaction.response.send_message(reason, ephemeral=True)
                     return
                 view.show_mogi(mogi)
 
