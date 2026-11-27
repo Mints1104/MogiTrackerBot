@@ -1488,11 +1488,14 @@ class MogiTrackerBot(discord.Client):
             format_entry_confirmation(entry, self.db.list_entries(active.mogi_id), active.gamemode)
         ]
         if entry.race_number == MAX_MOGI_RACES:
+            entries = self.db.list_entries(active.mogi_id)
+            total = total_points(active.gamemode, [item.placement for item in entries])
+
             self.db.stop_mogi(active.mogi_id)
             replies.append(
                 "\n".join(
                     [
-                        f"Mogi #{active.mogi_id} has been saved successfully.",
+                        f"Mogi #{active.mogi_id} has been saved successfully. Total: {total}pts",
                         f"Use /mogi_stats gamemode:{active.gamemode} to view your mogi history.",
                     ]
                 )
