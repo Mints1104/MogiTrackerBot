@@ -282,7 +282,7 @@ def test_refresh_status_only_resends_a_changed_status(bot: MogiTrackerBot, monke
     asyncio.run(bot.refresh_status())
     asyncio.run(bot.refresh_status())
     change_presence.assert_awaited_once()
-    assert change_presence.await_args.kwargs["activity"].name == "Tracking 0 mogis · 0 servers · 0 users"
+    assert change_presence.await_args.kwargs["activity"].name == "Tracked 0 mogis · 0 servers · 0 users"
 
     active = start_mogi(bot)
     for _ in range(MAX_MOGI_RACES):
@@ -290,6 +290,6 @@ def test_refresh_status_only_resends_a_changed_status(bot: MogiTrackerBot, monke
     asyncio.run(bot.refresh_status())
 
     assert change_presence.await_count == 2
-    assert change_presence.await_args.kwargs["activity"].name == "Tracking 1 mogi · 0 servers · 1 user"
+    assert change_presence.await_args.kwargs["activity"].name == "Tracked 1 mogi · 0 servers · 1 user"
     # Kept on the client so a new gateway session starts with it.
-    assert bot.activity.name == "Tracking 1 mogi · 0 servers · 1 user"
+    assert bot.activity.name == "Tracked 1 mogi · 0 servers · 1 user"
