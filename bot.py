@@ -2018,12 +2018,12 @@ def build_help_embeds() -> list[discord.Embed]:
 
 
 def format_status(mogis: int, servers: int, users: int) -> str:
-    """The bot's custom status, e.g. "Tracking 1,234 mogis · 12 servers · 40 users"."""
+    """The bot's custom status, e.g. "Tracked 1,234 mogis · 12 servers · 40 users"."""
 
     def count(value: int, noun: str) -> str:
         return f"{value:,} {noun}" if value == 1 else f"{value:,} {noun}s"
 
-    return f"Tracking {count(mogis, 'mogi')} · {count(servers, 'server')} · {count(users, 'user')}"
+    return f"Tracked {count(mogis, 'mogi')} · {count(servers, 'server')} · {count(users, 'user')}"
 
 
 def chunk_items(items: list[T], page_size: int) -> list[list[T]]:
