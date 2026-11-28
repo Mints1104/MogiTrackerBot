@@ -173,6 +173,25 @@ OVERLAY_PAGE = """<!doctype html>
   .slot.new .art { animation: pop 0.6s ease-out; }
   @keyframes pop { 0% { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
 
+  /* ?newui: styled after the in-game HUD (the coin and lap counters): a see-through dark box with
+     a grey ring drawn just inside its edge, and shadowed white text instead of grey. */
+  .newui .bar {
+    position: relative; border: none; border-radius: calc(30 * var(--u));
+    background: rgba(24, 24, 24, var(--bg-alpha, 0.68));
+    padding: calc(16 * var(--u)) calc(24 * var(--u));
+    text-shadow: calc(2 * var(--u)) calc(2 * var(--u)) calc(4 * var(--u)) rgba(0, 0, 0, 0.8);
+  }
+  .newui .bar::before {
+    content: ""; position: absolute; inset: calc(4 * var(--u)); pointer-events: none;
+    border: calc(3 * var(--u)) solid rgba(115, 115, 115, 0.84); border-radius: calc(26 * var(--u));
+  }
+  .newui .side.start { border-right-color: rgba(115, 115, 115, 0.6); }
+  .newui .side.end { border-left-color: rgba(115, 115, 115, 0.6); }
+  .newui .label { color: #e4e4e4; font-weight: 600; }
+  .newui .mode, .newui .total { font-weight: 800; }
+  .newui .place { text-shadow: none; }
+  .newui .art .abbr { background: rgba(255, 255, 255, 0.12); }
+  .newui .slot.empty .art { border-color: rgba(255, 255, 255, 0.28); color: rgba(255, 255, 255, 0.5); }
 </style>
 </head>
 <body>
@@ -185,7 +204,8 @@ OVERLAY_PAGE = """<!doctype html>
 const params = new URLSearchParams(location.search);
 const hideIdle = params.get("idle") === "hide";
 if (params.get("points") === "off") document.body.classList.add("no-points");
-// ?opacity=0-100 sets how solid the bar's background is (default 82).
+if (params.has("newui")) document.body.classList.add("newui");
+// ?opacity=0-100 sets how solid the bar's background is (default 82, or 68 with ?newui).
 const opacity = Number.parseFloat(params.get("opacity"));
 if (Number.isFinite(opacity)) {
   document.documentElement.style.setProperty("--bg-alpha", Math.min(Math.max(opacity, 0), 100) / 100);
