@@ -3,3 +3,4 @@
 /.pytest_tmp/
 /overlay_icons/
 /data/
+/scripts/list_users.py

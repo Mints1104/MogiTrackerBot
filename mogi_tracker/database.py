@@ -51,6 +51,7 @@ TRACK_SEED = [
     ("rTF", "Toad's Factory"),
     ("AH", "Acorn Heights"),
     ("MBC", "Mario Bros Circuit"),
+    # Sub-courses added in version 1.8.0.
     ("rVL1", "Vanilla Lake 1"),
     ("rGV1", "Ghost Valley 1"),
     ("rGV2", "Ghost Valley 2"),
