@@ -172,6 +172,7 @@ OVERLAY_PAGE = """<!doctype html>
   .no-points .pts { display: none; }
   .slot.new .art { animation: pop 0.6s ease-out; }
   @keyframes pop { 0% { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
+
 </style>
 </head>
 <body>
@@ -264,11 +265,12 @@ function emptySlot(number) {
   return slot;
 }
 
+// Before a user's first mogi, show an empty bar so the source can be placed and sized in OBS.
+const NO_MOGI = { id: null, gamemode: null, total_points: 0, races: [], max_races: 12, active: false };
+
 function render(state) {
-  const mogi = state.mogi;
-  const visible = mogi && (mogi.active || !hideIdle);
-  bar.classList.toggle("hidden", !visible);
-  if (!mogi) return;
+  const mogi = state.mogi || NO_MOGI;
+  bar.classList.toggle("hidden", !(mogi.active || !hideIdle));
 
   const key = JSON.stringify(mogi);
   if (key === lastKey) return;
@@ -276,7 +278,7 @@ function render(state) {
   lastKey = key;
   lastMogi = mogi.id;
 
-  document.getElementById("mode").textContent = mogi.gamemode + "p";
+  document.getElementById("mode").textContent = mogi.gamemode ? mogi.gamemode + "p" : "\\u2013";
   document.getElementById("total").textContent = mogi.total_points;
   document.getElementById("count").textContent = mogi.races.length + " / " + mogi.max_races;
 

@@ -116,7 +116,8 @@ calculated from the stored placement and the mogi's gamemode, so every saved mog
 
 The bot serves a live overlay for OBS: a bar showing all 12 races of your current mogi (course icon,
 placement, points; routes as start icon › destination icon) and your running points total. Between
-mogis it keeps showing your last completed mogi.
+mogis it keeps showing your last completed mogi, and before your first mogi it shows an empty bar so you
+can position the source.
 
 1. Run `/overlay` in Discord to get your private link (`/overlay reset:true` replaces it).
 2. In OBS, add a **Browser Source** with that URL and place it at the bottom of your scene. Size it to
