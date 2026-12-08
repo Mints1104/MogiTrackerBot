@@ -991,7 +991,7 @@ class MogiTrackerBot(discord.Client):
                 "\n".join(
                     [
                         f"Deleted mogi #{mogi_id}.",
-                        "It will no longer appear in /mogi_stats.",
+                        "It no longer counts toward any of your stats.",
                     ]
                 )
             )
