@@ -25,6 +25,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   `LOG_LEVEL`, and `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`).
 - `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
 - `scripts/backup_db.py` — consistent SQLite backup (backup API) with pruning; run daily by cron on the VM.
+- `scripts/pull_backups.ps1` — downloads the VM's backups to the user's PC; run daily by Windows Task Scheduler.
 - `tests/` — pytest; DB tests use a fresh SQLite file per test.
 
 ## Commands

@@ -108,12 +108,15 @@ mkdir -p ~/backups
 
 If you set up the old `cp` backup job, remove that line first with `crontab -e`.
 
-These backups live on the same VM, so they don't survive losing it. Now and then, copy one to your own
-machine:
+These backups live on the same VM, so they don't survive losing it. On Windows, `scripts/pull_backups.ps1`
+downloads new ones to `D:\Backups\MogiTracker` (keeping the newest 60) and logs to `pull.log` there:
 
-```bash
-scp -i ~/.ssh/YOUR_KEY "opc@YOUR_VM_PUBLIC_IP:~/backups/mogi-*.db" ./backups/
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\pull_backups.ps1 -Remote opc@YOUR_VM_PUBLIC_IP -Key C:\path\to\key
 ```
+
+Run it daily with Task Scheduler, with "Run task as soon as possible after a scheduled start is missed"
+ticked.
 
 ## Notes
 
