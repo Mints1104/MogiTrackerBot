@@ -205,7 +205,7 @@ OVERLAY_PAGE = """<!doctype html>
   .slot.new .art { animation: pop 0.6s ease-out; }
   @keyframes pop { 0% { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
 
-  /* ?newui: styled after the in-game HUD (the coin and lap counters): a see-through dark box with
+  /* The HUD style (?newui): styled after the in-game HUD (the coin and lap counters): a see-through dark box with
      a grey ring drawn just inside its edge, and shadowed white text instead of grey. */
   .newui .bar {
     position: relative; border: none; border-radius: calc(30 * var(--u));
@@ -234,14 +234,30 @@ OVERLAY_PAGE = """<!doctype html>
 </div>
 <script>
 const params = new URLSearchParams(location.search);
-const hideIdle = params.get("idle") === "hide";
-if (params.get("points") === "off") document.body.classList.add("no-points");
-if (params.has("newui")) document.body.classList.add("newui");
-// ?opacity=0-100 sets how solid the bar's background is (default 82, or 68 with ?newui).
-const opacity = Number.parseFloat(params.get("opacity"));
-if (Number.isFinite(opacity)) {
-  document.documentElement.style.setProperty("--bg-alpha", Math.min(Math.max(opacity, 0), 100) / 100);
+const hideIdle = params.get("idle") === "hide" && !params.has("preview");
+// ?preview is the customise page's iframe: sample races, styled by that page instead of the bot.
+const preview = params.has("preview");
+const DEFAULT_LOOK = { style: "classic", opacity: null, show_points: true };
+
+// Applies the saved settings. Anything set in the URL wins over them: ?newui, ?points, ?opacity.
+function applyLook(settings) {
+  let hud = settings.style === "hud";
+  let showPoints = settings.show_points;
+  let opacity = settings.opacity;
+  if (!preview) {
+    if (params.has("newui")) hud = params.get("newui").toLowerCase() !== "false";
+    if (params.get("points") === "off") showPoints = false;
+    if (params.get("points") === "on") showPoints = true;
+    const urlOpacity = Number.parseFloat(params.get("opacity"));
+    if (Number.isFinite(urlOpacity)) opacity = Math.min(Math.max(urlOpacity, 0), 100);
+  }
+  document.body.classList.toggle("newui", hud);
+  document.body.classList.toggle("no-points", !showPoints);
+  // With no opacity set, the CSS falls back to the style's own default (82, or 68 for the HUD).
+  if (opacity === null) document.documentElement.style.removeProperty("--bg-alpha");
+  else document.documentElement.style.setProperty("--bg-alpha", opacity / 100);
 }
+applyLook(DEFAULT_LOOK);
 
 const stateUrl = location.pathname.replace(/\\/$/, "") + "/state.json";
 const bar = document.getElementById("bar");
@@ -345,13 +361,39 @@ function render(state) {
 async function poll() {
   try {
     const response = await fetch(stateUrl, { cache: "no-store" });
-    if (response.ok) render(await response.json());
+    if (response.ok) {
+      const state = await response.json();
+      // Every poll, as settings can be saved without the mogi changing.
+      applyLook(state.settings || DEFAULT_LOOK);
+      render(state);
+    }
   } catch (error) {
     // Keep showing the last state if the bot is briefly unreachable.
   }
   setTimeout(poll, 2000);
 }
-poll();
+
+const SAMPLE_RACES = [
+  { name: "Mario Bros. Circuit", tracks: ["MBC"], route: false, placement: 3, points: 10 },
+  { name: "Crown City", tracks: ["CC"], route: false, placement: 1, points: 15 },
+  { name: "Whistlestop Summit to Koopa Troopa Beach", tracks: ["WS", "rKTB"], route: true, placement: 5, points: 8 },
+  { name: "DK Spaceport", tracks: ["DKS"], route: false, placement: 2, points: 12 },
+  { name: "Desert Hills", tracks: ["rDH"], route: false, placement: 8, points: 5 },
+  { name: "Rainbow Road", tracks: ["RR"], route: false, placement: 4, points: 9 },
+  { name: "Bowser's Castle", tracks: ["BC"], route: false, placement: 11, points: 2 },
+];
+
+if (preview) {
+  addEventListener("message", (event) => {
+    if (event.origin === location.origin && event.source === parent && event.data && event.data.style) {
+      applyLook(event.data);
+    }
+  });
+  render({ mogi: { id: 0, gamemode: 12, active: true, races: SAMPLE_RACES, max_races: 12, total_points: 61 } });
+  parent.postMessage("overlay-ready", location.origin);
+} else {
+  poll();
+}
 </script>
 </body>
 </html>
