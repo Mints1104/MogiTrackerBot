@@ -46,6 +46,7 @@ CUSTOMISE_PAGE = r"""<!doctype html>
   fieldset:disabled { opacity: 0.5; }
   #status { min-height: 24px; margin: 12px 0 0; color: #c9ccd1; }
   .hint { margin: 12px 0 0; color: #a7abb3; font-size: 14px; }
+  #copy { padding: 0; border: 0; border-radius: 2px; color: #8ab4ff; text-decoration: underline; }
   #status.error { color: #ff9a9a; }
 </style>
 </head>
@@ -87,7 +88,8 @@ CUSTOMISE_PAGE = r"""<!doctype html>
       </div>
     </fieldset>
     <p id="status" role="status">Loading your settings…</p>
-    <p class="hint">OBS not changing? Refresh the browser source, and remove anything after the ? in its URL.</p>
+    <p class="hint">OBS not changing? Refresh the browser source, and remove anything after the ? in its URL.<br>
+      Or simply <button type="button" id="copy">copy link</button> and replace! <span id="copy-status" role="status"></span></p>
   </div>
 </main>
 <script>
@@ -147,6 +149,30 @@ byId("save").addEventListener("click", async () => {
     showStatus("Couldn't save. Try again.", true);
   }
   byId("save").disabled = false;
+});
+
+async function copyText(text) {
+  // Browsers only offer navigator.clipboard over https or on localhost, and the bot is served over http.
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const box = document.createElement("textarea");
+  box.value = text;
+  box.readOnly = true;
+  box.style.cssText = "position: fixed; top: 0; opacity: 0";
+  document.body.append(box);
+  box.select();
+  const copied = document.execCommand("copy");
+  box.remove();
+  byId("copy").focus();
+  if (!copied) throw new Error("copy failed");
+}
+
+byId("copy").addEventListener("click", async () => {
+  try {
+    await copyText(location.origin + overlayPath);
+    byId("copy-status").textContent = "Copied. Paste it as the URL in OBS.";
+  } catch (error) {
+    byId("copy-status").textContent = "Couldn't copy. Run /overlay in Discord to get the link.";
+  }
 });
 
 async function load() {

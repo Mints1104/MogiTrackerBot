@@ -173,6 +173,7 @@ def test_customise_page_requires_a_valid_token(tmp_path: Path) -> None:
         html = await page.text()
         assert token not in html
         assert "remove anything after the ? in its URL" in html
+        assert 'id="copy">copy link</button> and replace!' in html
         assert (await client.get("/overlay/not-a-token/customise")).status == 404
 
     run_client(db, tmp_path, scenario)
