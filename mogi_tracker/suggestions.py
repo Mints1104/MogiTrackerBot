@@ -84,7 +84,7 @@ def suggest_tracks(raw: str, strong_only: bool = False) -> list[str]:
     # text and abbreviations are skipped: too much chat is one letter away from them (dc: DD, CC,
     # BC; nah: AH; sup: SP).
     # The numbers must match exactly: the typo has to be in the letters, or chat like "afk" would
-    # be one letter from rAF2 and "ktbb" would suggest rKTB2 ahead of rKTB.
+    # be one letter from rAF2 and "ktbb" from rKTB2.
     near: list[str] = []
     if len(key) >= MIN_ABBR_TYPO_LENGTH:
         for candidate, abbr in _ABBR_KEYS.items():

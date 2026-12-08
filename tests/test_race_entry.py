@@ -27,7 +27,7 @@ def start_mogi(bot: MogiTrackerBot, gamemode: int = 12) -> ActiveMogi:
 def test_record_race_entry_accepts_routes(bot: MogiTrackerBot) -> None:
     active = start_mogi(bot)
 
-    replies = bot.record_race_entry(active, "WS to KTB", 3)
+    replies = bot.record_race_entry(active, "WS to rKTB", 3)
 
     assert len(replies) == 1
     assert replies[0].startswith("Race 1\nWhistlestop Summit → Koopa Troopa Beach\nPlacement : 3")
@@ -159,10 +159,10 @@ def test_on_message_suggests_a_track_for_a_near_miss(bot: MogiTrackerBot) -> Non
 def test_record_race_entry_reports_route_typos_while_ignoring_unknown(bot: MogiTrackerBot) -> None:
     active = start_mogi(bot)
 
-    [reply] = bot.record_race_entry(active, "WS -> KTBB", 3, ignore_unknown=True)
-    assert reply == "Unknown track 'KTBB'. Did you mean **rKTB** (Koopa Troopa Beach)?"
+    [reply] = bot.record_race_entry(active, "WS -> rKTBB", 3, ignore_unknown=True)
+    assert reply == "Unknown track 'rKTBB'. Did you mean **rKTB** (Koopa Troopa Beach)?"
 
-    [reply] = bot.record_race_entry(active, "WSS -> KTB", 3, ignore_unknown=True)
+    [reply] = bot.record_race_entry(active, "WSS -> rKTB", 3, ignore_unknown=True)
     assert reply.startswith("Unknown track 'WSS'")
 
 
@@ -209,7 +209,7 @@ def test_edit_race_entry_changes_placement_and_optionally_course(bot: MogiTracke
     assert edited
     assert reply.startswith(f"Updated mogi #{active.mogi_id} race 2.\nBowser's Castle\nPlacement : 7")
 
-    edited, _ = bot.edit_race_entry(active.mogi_id, active.gamemode, 1, 3, "WS to KTB")
+    edited, _ = bot.edit_race_entry(active.mogi_id, active.gamemode, 1, 3, "WS to rKTB")
     assert edited
     assert [(item.track_abbr, item.placement) for item in bot.db.list_entries(active.mogi_id)] == [
         ("WS→rKTB", 3),

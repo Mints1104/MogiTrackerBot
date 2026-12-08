@@ -88,7 +88,7 @@ def test_split_route_ignores_non_routes(raw: str) -> None:
 
 @pytest.mark.parametrize(
     "raw",
-    ["WS -> KTB", "WS to rKTB", "Whistlestop Summit to Koopa Troopa Beach", "ws>ktb", "WS→rKTB"],
+    ["WS -> rKTB", "WS to rKTB", "Whistlestop Summit to Koopa Troopa Beach", "ws>rktb", "WS→rKTB"],
 )
 def test_resolve_course_resolves_route_spellings(tmp_path: Path, raw: str) -> None:
     db = build_db(tmp_path)
@@ -106,7 +106,7 @@ def test_resolve_course_rejects_reverse_of_one_way_route(tmp_path: Path) -> None
     db = build_db(tmp_path)
 
     with pytest.raises(CourseError) as error:
-        resolve_course(db, "KTB -> WS")
+        resolve_course(db, "rKTB -> WS")
 
     message = str(error.value)
     assert message.startswith("rKTB → WS isn't a route in Mario Kart World.")

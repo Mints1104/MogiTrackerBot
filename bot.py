@@ -187,7 +187,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     ),
     HelpCommandInfo(
         name="route entry",
-        usage="<start> -> <end> <placement>  e.g.  WS -> KTB 3",
+        usage="<start> -> <end> <placement>  e.g.  WS -> rKTB 3",
         use_case="Records a route (connector) race. Also accepts 'to', '>' or '→', e.g. Whistlestop Summit to Koopa Troopa Beach 3.",
     ),
     HelpCommandInfo(

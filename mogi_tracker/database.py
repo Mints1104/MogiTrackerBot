@@ -71,9 +71,7 @@ TRACK_SEED = [
 
 TRACK_NAMES: dict[str, str] = dict(TRACK_SEED)
 
-TRACK_ALIASES: dict[str, str] = {
-    "KTB": "rKTB",
-}
+TRACK_ALIASES: dict[str, str] = {}
 
 # Indexes from earlier versions that no query needs any more: idx_race_entries_mogi duplicated
 # the unique (mogi_id, race_number) index, and idx_mogis_user_status led with guild_id.

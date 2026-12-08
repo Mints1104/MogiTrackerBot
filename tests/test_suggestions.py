@@ -31,7 +31,7 @@ from mogi_tracker.suggestions import suggest_tracks
         ("sbg", "rSGB"),
         ("dsk", "DKS"),
         ("gbt", "GBR"),
-        ("ktbb", "rKTB"),
+        ("rktbb", "rKTB"),
         ("dbd", "DBB"),
     ],
 )

@@ -244,13 +244,11 @@ def test_track_history_returns_completed_races_on_one_track_in_order(tmp_path: P
     assert history[0].played_at
 
 
-def test_resolve_track_accepts_legacy_ktb_alias(tmp_path: Path) -> None:
+def test_resolve_track_requires_the_r_prefix(tmp_path: Path) -> None:
     db = build_db(tmp_path)
 
-    resolved = db.resolve_track("KTB")
-
-    assert resolved is not None
-    assert resolved[0] == "rKTB"
+    assert db.resolve_track("KTB") is None
+    assert db.resolve_track("rKTB") is not None
 
 
 def test_active_mogi_is_global_per_user_across_guilds(tmp_path: Path) -> None:

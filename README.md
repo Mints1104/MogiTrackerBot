@@ -29,7 +29,7 @@ Chunk 0 and Chunk 1 MVP are implemented:
   best mogi, last 5 results, and your best and worst 5 tracks (tracks with 3+ races)
 - `/timezone` — set the timezone `/track_stats` uses to group mogis by month (UTC until you set one)
 - `/overlay` — private link to a live OBS overlay of your current mogi (see [Stream overlay](#stream-overlay))
-- Route (connector) races, e.g. `WS -> KTB 3`
+- Route (connector) races, e.g. `WS -> rKTB 3`
 - Custom status showing live totals, e.g. `Tracking 1,234 mogis · 12 servers · 40 users` (completed mogis,
   servers the bot is in, and users who have tracked a mogi; recounted every minute)
 - `/mogi_stats` (with gamemode: 12 or 24) — 30 mogis per page with each mogi's total points, opens on your latest
@@ -67,7 +67,7 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - Format: `<track_abbreviation> <placement>`
 - Example: `fo 3`
 - You can also use full track names, for example: `faraway oasis 3`
-- Routes (driving from one track into the next) use `<start> -> <end> <placement>`, e.g. `WS -> KTB 3`.
+- Routes (driving from one track into the next) use `<start> -> <end> <placement>`, e.g. `WS -> rKTB 3`.
   `to`, `>`, `=>` and `→` also work as the separator, and either side can be an abbreviation or full name
   (`Whistlestop Summit to Koopa Troopa Beach 3`). Routes are stored as `WS→rKTB` and tracked separately
   from the 3-lap track.
