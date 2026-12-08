@@ -11,6 +11,7 @@ from mogi_tracker.database import MAX_MOGI_RACES, Database, OverlayLook
 from mogi_tracker.overlay import build_overlay_state, create_overlay_app, overlay_url
 
 USER = 77
+DEFAULT_LOOK = {"style": "classic", "opacity": None, "show_points": True}
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
@@ -57,7 +58,7 @@ def test_overlay_look_is_saved_per_user_and_survives_a_token_reset(tmp_path: Pat
 
 
 def test_overlay_state_is_empty_without_mogis(tmp_path: Path) -> None:
-    assert build_overlay_state(build_db(tmp_path), USER) == {"mogi": None}
+    assert build_overlay_state(build_db(tmp_path), USER) == {"mogi": None, "settings": DEFAULT_LOOK}
 
 
 def test_overlay_state_shows_active_mogi_with_routes_and_points(tmp_path: Path) -> None:
@@ -127,10 +128,35 @@ def test_overlay_routes_require_a_valid_token(tmp_path: Path) -> None:
         state = await client.get(f"/overlay/{token}/state.json")
         assert state.status == 200
         assert state.headers["Cache-Control"] == "no-store"
-        assert await state.json() == {"mogi": None}
+        assert await state.json() == {"mogi": None, "settings": DEFAULT_LOOK}
 
         assert (await client.get("/overlay/not-a-token")).status == 404
         assert (await client.get("/overlay/not-a-token/state.json")).status == 404
+
+    run_client(db, tmp_path, scenario)
+
+
+def test_overlay_settings_can_be_saved(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    token = db.get_overlay_token(USER)
+    look = {"style": "hud", "opacity": 0, "show_points": False}
+    bad = [
+        [], {}, {**look, "style": "neon"}, {**look, "style": []}, {**look, "opacity": 101}, {**look, "opacity": -1},
+        {**look, "opacity": True}, {**look, "opacity": "50"}, {**look, "show_points": 1},
+    ]
+
+    async def scenario(client: TestClient) -> None:
+        url = f"/overlay/{token}/settings"
+        saved = await client.put(url, json=look)
+        assert saved.status == 200
+        assert await saved.json() == look
+        for data in bad:
+            assert (await client.put(url, json=data)).status == 400, data
+        assert (await client.put(url, data="not json")).status == 400
+        assert (await client.put(url, data=bytes([255]))).status == 400
+        state = await (await client.get(f"/overlay/{token}/state.json")).json()
+        assert state["settings"] == look
+        assert (await client.put("/overlay/not-a-token/settings", json=look)).status == 404
 
     run_client(db, tmp_path, scenario)
 

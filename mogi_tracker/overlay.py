@@ -1,27 +1,48 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from aiohttp import web
 
 from mogi_tracker.config import OverlaySettings
-from mogi_tracker.database import MAX_MOGI_RACES, TRACK_SEED, Database
+from mogi_tracker.database import MAX_MOGI_RACES, TRACK_SEED, Database, OverlayLook
 from mogi_tracker.points import placement_points
 from mogi_tracker.routes import ROUTE_ARROW
 
 KNOWN_TRACKS = frozenset(abbr for abbr, _ in TRACK_SEED)
+OVERLAY_STYLES = ("classic", "hud")
 
 
 def overlay_url(settings: OverlaySettings, token: str) -> str:
     return f"{settings.public_url.rstrip('/')}/overlay/{token}"
 
 
+def parse_overlay_look(data: Any) -> OverlayLook:
+    """Check the settings sent by the customise page. Raises ValueError if any are missing or invalid."""
+    if not isinstance(data, dict):
+        raise ValueError("expected an object")
+    missing = {"style", "opacity", "show_points"} - data.keys()
+    if missing:
+        raise ValueError("missing settings")
+    style, opacity, show_points = data["style"], data["opacity"], data["show_points"]
+    if style not in OVERLAY_STYLES:
+        raise ValueError("unknown style")
+    # type() rather than isinstance(): True and False are ints too.
+    if opacity is not None and (type(opacity) is not int or not 0 <= opacity <= 100):
+        raise ValueError("opacity must be a whole number from 0 to 100")
+    if not isinstance(show_points, bool):
+        raise ValueError("show_points must be true or false")
+    return OverlayLook(style, opacity, show_points)
+
+
 def build_overlay_state(db: Database, user_id: int) -> dict[str, Any]:
+    settings = asdict(db.get_overlay_look(user_id))
     mogi = db.get_overlay_mogi(user_id)
     if mogi is None:
-        return {"mogi": None}
+        return {"mogi": None, "settings": settings}
 
     races = []
     for entry in db.list_entries(mogi.mogi_id):
@@ -45,7 +66,8 @@ def build_overlay_state(db: Database, user_id: int) -> dict[str, Any]:
             "races": races,
             "max_races": MAX_MOGI_RACES,
             "total_points": sum(race["points"] for race in races),
-        }
+        },
+        "settings": settings,
     }
 
 
@@ -66,6 +88,15 @@ def create_overlay_app(db: Database, icons_dir: str) -> web.Application:
     async def state(request: web.Request) -> web.Response:
         return web.json_response(build_overlay_state(db, user_for(request)), headers=no_store)
 
+    async def save_settings(request: web.Request) -> web.Response:
+        user_id = user_for(request)
+        try:
+            look = parse_overlay_look(await request.json())
+        except ValueError:  # includes malformed JSON
+            raise web.HTTPBadRequest()
+        db.set_overlay_look(user_id, look)
+        return web.json_response(asdict(look), headers=no_store)
+
     async def icon(request: web.Request) -> web.StreamResponse:
         name = request.match_info["name"]
         # Only serve known track icons, which also rules out path traversal.
@@ -82,6 +113,7 @@ def create_overlay_app(db: Database, icons_dir: str) -> web.Application:
     app.router.add_get("/icons/{name}.png", icon)
     app.router.add_get("/overlay/{token}", page)
     app.router.add_get("/overlay/{token}/state.json", state)
+    app.router.add_put("/overlay/{token}/settings", save_settings)
     return app
 
 
