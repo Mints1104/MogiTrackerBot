@@ -21,6 +21,10 @@ def overlay_url(settings: OverlaySettings, token: str) -> str:
     return f"{settings.public_url.rstrip('/')}/overlay/{token}"
 
 
+def customise_url(settings: OverlaySettings, token: str) -> str:
+    return f"{overlay_url(settings, token)}/customise"
+
+
 def parse_overlay_look(data: Any) -> OverlayLook:
     """Check the settings sent by the customise page. Raises ValueError if any are missing or invalid."""
     if not isinstance(data, dict):

@@ -131,9 +131,20 @@ can position the source.
 
    The bar scales with the source width, so any other size works with height = width × 200 / 1920.
    Stretching a 1920 × 200 source in OBS also works, but the text renders softer on larger canvases.
-3. Optional URL settings: `?idle=hide` hides the bar when no mogi is active; `?points=off` hides the
-   per-race points; `?opacity=70` sets how solid the bar's background is (0–100, default 82). Combine
-   them with `&`, e.g. `?idle=hide&opacity=70`.
+3. To change how it looks, open the **Customise** link from `/overlay` in your browser. Pick a style
+   (Classic or In-game HUD), the background opacity, and whether to show per-race points, with a live
+   preview. OBS updates a couple of seconds after you press Save.
+
+You can also add settings to the URL in OBS. They override what you saved on the customise page:
+
+| URL setting                      | Effect                                                              |
+|----------------------------------|---------------------------------------------------------------------|
+| `?newui=true` / `?newui=false`   | In-game HUD / Classic style                                         |
+| `?points=on` / `?points=off`     | Show / hide per-race points                                         |
+| `?opacity=70`                    | How solid the background is, 0–100 (default 82, or 68 for the HUD)  |
+| `?idle=hide`                     | Hide the bar when no mogi is active (URL only)                      |
+
+Combine them with `&`, e.g. `?idle=hide&opacity=70`.
 
 Server setup: the overlay listens on `OVERLAY_PORT` (default 8080; `0` turns it off). Set
 `OVERLAY_PUBLIC_URL` to the address OBS should use (e.g. `http://<server-ip>:8080`) and open that port in

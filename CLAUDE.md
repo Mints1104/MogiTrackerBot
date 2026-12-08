@@ -20,6 +20,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/charts.py` — matplotlib rendering for `/track_history` and `/mogi_history`.
 - `mogi_tracker/overlay.py` — the live OBS overlay: an aiohttp web server started in `setup_hook`
   (`/overlay/<token>` page, `/overlay/<token>/state.json`, `/icons/<abbr>.png`) and the page's HTML/JS.
+- `mogi_tracker/customise.py` — HTML/JS for `/overlay/<token>/customise`, where users change their overlay's look.
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`,
   `LOG_LEVEL`, and `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`).
 - `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
@@ -83,6 +84,8 @@ rm -rf .pytest_tmp
 - Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
   `asyncio.to_thread` and pyplot's global state is not thread-safe.
 - `__pycache__/*.pyc` files are tracked in git for historical reasons; don't stage them.
+- Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
+  parameters override saved settings. The customise page previews the real overlay page (`?preview`).
 - Overlay: each user gets a secret token (`overlay_tokens` table) that is the only access control on
   their overlay URL, so never log or display it outside the ephemeral `/overlay` reply. Course icons
   are Nintendo artwork: `overlay_icons/` is gitignored and must never be committed. When adding a

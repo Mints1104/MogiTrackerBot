@@ -34,7 +34,7 @@ from mogi_tracker.database import (
     TrackStatsRow,
     route_full_name,
 )
-from mogi_tracker.overlay import overlay_url, start_overlay_server
+from mogi_tracker.overlay import customise_url, overlay_url, start_overlay_server
 from mogi_tracker.points import placement_points, total_points
 from mogi_tracker.suggestions import suggest_tracks
 from mogi_tracker.routes import (
@@ -173,7 +173,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="overlay",
         usage="/overlay [reset:<true|false>]",
-        use_case="Gives you a private link to a live OBS overlay of your current mogi: track icons, placements, and running points.",
+        use_case="Gives you a private link to a live OBS overlay of your current mogi: track icons, placements, and running points. Also links to a page for customising how it looks.",
     ),
     HelpCommandInfo(
         name="timezone",
@@ -1376,12 +1376,13 @@ class MogiTrackerBot(discord.Client):
     def overlay_link_message(self, user_id: int, reset: bool) -> str:
         if self.overlay is None:
             return "The stream overlay isn't turned on for this bot."
-        link = overlay_url(self.overlay, self.db.get_overlay_token(user_id, rotate=reset))
+        token = self.db.get_overlay_token(user_id, rotate=reset)
+        link = overlay_url(self.overlay, token)
         lines = [
             "Your new overlay link (the old one no longer works):" if reset else "Your overlay link:",
             f"<{link}>",
             "",
-            "Keep it private: anyone with the link can see your current mogi.",
+            "Keep both links private: anyone with them can see your current mogi and change how your overlay looks.",
             "",
             "**Setup:** in OBS, add a Browser Source with this URL and place it at the bottom of your scene. "
             "Size it to your OBS canvas (Settings → Video → Base Resolution), width × height:",
@@ -1389,8 +1390,8 @@ class MogiTrackerBot(discord.Client):
             "• 1440p: 2560 × 267",
             "• 4K: 3840 × 400",
             "",
-            "**Options:** add `?idle=hide` to hide the bar between mogis, `?points=off` to hide per-race points, "
-            "or `?opacity=70` to make the background more see-through (0-100, default 82). Join several with `&`.",
+            "**Customise:** change the style, opacity and points here:",
+            f"<{customise_url(self.overlay, token)}>",
             "",
             "Use `/overlay reset:true` to get a new link if this one leaks.",
         ]
