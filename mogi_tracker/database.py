@@ -14,10 +14,6 @@ from mogi_tracker.routes import ROUTES, route_abbr
 MAX_MOGI_RACES = 12
 TRACK_KIND = "track"
 ROUTE_KIND = "route"
-LEGACY_TRACK_ABBR_MIGRATIONS = [
-    ("rWsh", "rWSh"),
-    ("KTB", "rKTB"),
-]
 
 
 TRACK_SEED = [
@@ -77,7 +73,6 @@ TRACK_NAMES: dict[str, str] = dict(TRACK_SEED)
 
 TRACK_ALIASES: dict[str, str] = {
     "KTB": "rKTB",
-    "KTB2": "rKTB2",
 }
 
 # Indexes from earlier versions that no query needs any more: idx_race_entries_mogi duplicated
@@ -344,9 +339,6 @@ class Database:
             [(abbr, name, TRACK_KIND) for abbr, name in TRACK_SEED] + route_rows,
         )
 
-        for old_abbr, new_abbr in LEGACY_TRACK_ABBR_MIGRATIONS:
-            self._migrate_track_abbreviation(conn, old_abbr, new_abbr)
-
         generated_aliases = self._build_generated_aliases()
         merged_aliases = dict(generated_aliases)
         merged_aliases.update(TRACK_ALIASES)
@@ -357,41 +349,6 @@ class Database:
             "INSERT INTO track_aliases (alias, abbr) VALUES (?, ?)",
             [(alias, abbr) for alias, abbr in merged_aliases.items()],
         )
-
-    def _migrate_track_abbreviation(
-        self,
-        conn: sqlite3.Connection,
-        old_abbr: str,
-        new_abbr: str,
-    ) -> None:
-        if old_abbr == new_abbr:
-            return
-
-        old_track = conn.execute(
-            "SELECT full_name FROM tracks WHERE abbr = ?",
-            (old_abbr,),
-        ).fetchone()
-        if old_track is None:
-            return
-
-        conn.execute(
-            """
-            INSERT INTO tracks (abbr, full_name)
-            VALUES (?, ?)
-            ON CONFLICT(abbr) DO NOTHING
-            """,
-            (new_abbr, old_track["full_name"]),
-        )
-
-        conn.execute(
-            "UPDATE race_entries SET track_abbr = ? WHERE track_abbr = ?",
-            (new_abbr, old_abbr),
-        )
-        conn.execute(
-            "UPDATE track_aliases SET abbr = ? WHERE abbr = ?",
-            (new_abbr, old_abbr),
-        )
-        conn.execute("DELETE FROM tracks WHERE abbr = ?", (old_abbr,))
 
     def _build_generated_aliases(self) -> dict[str, str]:
         aliases: dict[str, str] = {}
@@ -535,15 +492,6 @@ class Database:
                 (str(guild_id), str(user_id), gamemode, _utc_now()),
             )
             return int(cursor.lastrowid), True
-
-    def count_mogis_started_since(self, user_id: int, since_utc: str) -> int:
-        """How many mogis (any status) the user started at or after `since_utc` (ISO, UTC)."""
-        with self.connect() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM mogis WHERE user_id = ? AND created_at >= ?",
-                (str(user_id), since_utc),
-            ).fetchone()
-        return int(row["n"])
 
     def stop_mogi(self, mogi_id: int) -> StopMogiResult | None:
         with self.connect() as conn:

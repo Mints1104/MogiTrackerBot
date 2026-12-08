@@ -88,12 +88,6 @@ ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again.
 # How often the custom status counts are recounted. The presence is only resent when the text
 # changes, so this stays well inside Discord's gateway rate limits.
 STATUS_REFRESH_MINUTES: Final[int] = 1
-# Temporary: announce the 1.9.0 sub-courses on each user's first mogi started on or after this
-# time (UTC). Remove these two constants and `new_courses_notice` once it has run its course.
-NEW_COURSES_NOTICE_SINCE: Final[str] = "2026-11-26T16:00:00+00:00"
-NEW_COURSES_NOTICE: Final[str] = (
-    "**New:** 1.9 tracks have been added, e.g. `SSS2` for Salty Salty Speedway 2."
-)
 
 T = TypeVar("T")
 
@@ -816,9 +810,6 @@ class MogiTrackerBot(discord.Client):
                 "Made a mistake? Send `edit race 5 3` to change race 5's placement to 3, "
                 "or `delete race 5` to remove race 5 (or use /edit_race and /delete_race).",
             ]
-            notice = new_courses_notice(self.db, interaction.user.id)
-            if notice is not None:
-                lines.extend(["", notice])
             await interaction.response.send_message("\n".join(lines))
 
             if debug:
@@ -1565,13 +1556,6 @@ def format_entry_confirmation(entry: RaceEntry, entries: list[RaceEntry], gamemo
         f"{item.race_number}: {ordinal(item.placement)} ({item.track_abbr})" for item in entries
     )
     return "\n".join(lines)
-
-
-def new_courses_notice(db: Database, user_id: int) -> str | None:
-    """The 1.9.0 announcement if the mogi just started is the user's first since the cutoff."""
-    if db.count_mogis_started_since(user_id, NEW_COURSES_NOTICE_SINCE) == 1:
-        return NEW_COURSES_NOTICE
-    return None
 
 
 def format_start_debug_message(

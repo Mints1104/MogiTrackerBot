@@ -68,7 +68,7 @@ rm -rf .pytest_tmp
 - Schema changes need an idempotent `_migrate_*` step in `Database.initialize`; the production DB is
   long-lived and there is no migration tool.
 - Adding a track: append to `TRACK_SEED` (aliases are generated from abbr and full name). Renaming an
-  abbreviation: add to `LEGACY_TRACK_ABBR_MIGRATIONS` so existing race entries move over.
+  abbreviation: add a `_migrate_*` step that moves existing race entries over.
 - Routes: `ROUTES_BY_DESTINATION` mirrors the table on https://www.mariowiki.com/Route. `tests/test_routes.py`
   asserts the wiki's published figures (202 routes, per-destination counts, the 10 one-way routes); update
   both together if a game update adds routes. The SNES courses (rMC1-3, rGV1-3, rCI1-2, rVL1, rKB1) and the 1.9.0 sub-courses
