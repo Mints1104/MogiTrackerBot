@@ -52,7 +52,41 @@ the systemd service.
 
 ## 4. Stream overlay
 
-The overlay web server listens on `OVERLAY_PORT` (8080 by default). For OBS to reach it:
+The overlay web server listens on `OVERLAY_PORT` (8080 by default). Fetch the course icons with
+`./.venv/bin/python scripts/fetch_track_icons.py`, then make it reachable from OBS in one of two ways.
+
+### With a domain (what production uses)
+
+A Cloudflare Tunnel serves the overlay over HTTPS, with no ports to open. With the domain on Cloudflare and
+[cloudflared installed](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/):
+
+1. Log in and create the tunnel. The second command prints the tunnel's ID and where it saved the credentials.
+
+   ```bash
+   cloudflared tunnel login
+   cloudflared tunnel create mogitracker-overlay
+   cloudflared tunnel route dns mogitracker-overlay overlay.mogitracker.com
+   ```
+
+   On a replacement server, use a new tunnel name and add `--overwrite-dns` after `route dns`.
+2. Copy the credentials file to `/etc/cloudflared/` and create `/etc/cloudflared/config.yml`:
+
+   ```yaml
+   tunnel: TUNNEL_ID
+   credentials-file: /etc/cloudflared/TUNNEL_ID.json
+   ingress:
+     - hostname: overlay.mogitracker.com
+       service: http://127.0.0.1:8080
+     - service: http_status:404
+   ```
+
+3. Start it with `sudo cloudflared service install`, then delete `~/.cloudflared/cert.pem`: the running tunnel
+   doesn't need it, and it can change the domain's DNS.
+4. Set `OVERLAY_PUBLIC_URL=https://overlay.mogitracker.com` in `.env` and restart the bot.
+
+### With the server's IP
+
+Older overlay links use this, so production keeps it working too.
 
 1. Set `OVERLAY_PUBLIC_URL=http://YOUR_VM_PUBLIC_IP:8080` in `.env`.
 2. Add an ingress rule for TCP 8080 to the VM subnet's security list in the OCI console
@@ -63,8 +97,6 @@ The overlay web server listens on `OVERLAY_PORT` (8080 by default). For OBS to r
    sudo firewall-cmd --permanent --add-port=8080/tcp
    sudo firewall-cmd --reload
    ```
-
-4. Fetch the course icons: `./.venv/bin/python scripts/fetch_track_icons.py`.
 
 ## 5. Verify service
 
@@ -77,7 +109,16 @@ Look for `Logged in as ...` and no tracebacks.
 
 ## 6. Update flow
 
-Copy the changed files from your machine, keeping their paths:
+From your machine, in the project root (Windows paths shown):
+
+```powershell
+.venv\Scripts\python.exe scripts\deploy.py --remote opc@YOUR_VM_PUBLIC_IP --key C:\path\to\key
+```
+
+It runs the tests, copies the changed files, restarts the bot, and puts the old version back if the bot doesn't
+log in. It won't run while someone is mid-mogi. See the top of the script for its options.
+
+To do it by hand instead, copy the changed files over, keeping their paths:
 
 ```bash
 scp -i ~/.ssh/YOUR_KEY bot.py opc@YOUR_VM_PUBLIC_IP:~/mogi-bot/bot.py
@@ -117,6 +158,45 @@ powershell -ExecutionPolicy Bypass -File scripts\pull_backups.ps1 -Remote opc@YO
 
 Run it daily with Task Scheduler, with "Run task as soon as possible after a scheduled start is missed"
 ticked.
+
+## 8. Lock down the bot
+
+`deploy/hardening.conf` limits what someone could do if they hacked the bot: no admin rights, no access to SSH
+keys or backups, and only `data/` is writable. It assumes user `opc` and `/home/opc/mogi-bot`; edit it if yours
+differ. Test it without touching the running bot, then install it:
+
+```bash
+cd ~/mogi-bot
+bash deploy/check_hardening.sh
+sudo install -D -m 644 deploy/hardening.conf /etc/systemd/system/mogitracker.service.d/hardening.conf
+sudo systemctl daemon-reload
+sudo systemctl restart mogitracker
+```
+
+The check copies `data/mogi.db` and reads the course icons, so start the bot and fetch the icons first. The top
+of `hardening.conf` says how to undo it.
+
+## 9. Automatic security updates
+
+Install security fixes daily at 10am UK time, without ever restarting the server:
+
+```bash
+sudo dnf install -y dnf-automatic
+sudo sed -i -E 's/^#? ?upgrade_type *=.*/upgrade_type = security/; s/^#? ?download_updates *=.*/download_updates = yes/; s/^#? ?apply_updates *=.*/apply_updates = yes/; s/^#? ?reboot *=.*/reboot = never/' /etc/dnf/automatic.conf
+sudo mkdir -p /etc/systemd/system/dnf-automatic.timer.d
+sudo tee /etc/systemd/system/dnf-automatic.timer.d/override.conf <<'EOF'
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 10:00:00 Europe/London
+RandomizedDelaySec=0
+Persistent=false
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now dnf-automatic.timer
+```
+
+Some fixes only take effect after a restart, so run `sudo systemctl reboot` every month or so, when nobody is
+playing. During a full `dnf upgrade`, SSH logins may be refused for a few minutes; wait, don't reboot.
 
 ## Notes
 

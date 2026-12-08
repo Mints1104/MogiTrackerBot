@@ -1,0 +1,2 @@
+# These run on the Linux server, which needs LF line endings even when edited on Windows.
+/deploy/** text eol=lf

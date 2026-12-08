@@ -26,6 +26,12 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
 - `scripts/backup_db.py` — consistent SQLite backup (backup API) with pruning; run daily by cron on the VM.
 - `scripts/pull_backups.ps1` — downloads the VM's backups to the user's PC; run daily by Windows Task Scheduler.
+- `scripts/deploy.py` — deploys the bot (see Deploying).
+- `scripts/preview_overlay.py` — runs the overlay and customise page locally with an example mogi (`overlay-preview`
+  in `.claude/launch.json`).
+- `deploy/` — server setup: `oracle_setup.sh`, and the bot's systemd sandbox (`hardening.conf`) with its test
+  (`check_hardening.sh`).
+- `site/index.html` — the landing page at mogitracker.com.
 - `tests/` — pytest; DB tests use a fresh SQLite file per test.
 
 ## Commands
@@ -97,19 +103,28 @@ rm -rf .pytest_tmp
   fills its slot; the page draws wide icons (the SNES and sub-course tiles) smaller to even out their weight. After
   changing that processing, re-run it with `--force` on the VM.
 
+- Temporary overlay notices (added 2026-12-08, for a month or two): the comment above `OVERLAY_MOVED_AT` in
+  `bot.py` lists what to remove. Ask first.
+
 ## Deploying
 
 The bot runs as the `mogitracker` systemd service on an Oracle Cloud VM (see `DEPLOY_ORACLE.md`).
-Deploys copy changed files over with `scp`, then restart the service:
+Deploy with `scripts/deploy.py` (full command in `CLAUDE.local.md`). It runs the tests, copies `bot.py`,
+`mogi_tracker/*.py` and `requirements.txt`, restarts the bot, and puts the old version back if it doesn't log
+in. It refuses while someone is mid-mogi. Other files (`scripts/`, `deploy/`) need copying with `scp`.
 
-1. `scp` changed files (`bot.py`, `mogi_tracker/*.py`, `requirements.txt`) into the app directory,
-   keeping the same relative paths.
-2. If `requirements.txt` changed: `./.venv/bin/pip install -r requirements.txt` on the VM.
-3. `sudo systemctl restart mogitracker`, then check `sudo journalctl -u mogitracker -n 30 --no-pager`
-   for `Logged in as ...` and no tracebacks.
+**The bot is sandboxed in production** (`deploy/hardening.conf`, installed as a `mogitracker.service.d` drop-in).
+It can only write to `data/` (plus a private `/tmp` and `/var/cache/mogitracker`), and can't see `/proc`, use
+sudo, or see the rest of the home folder. A feature that writes elsewhere will work locally and fail there. After
+adding one that touches files or runs programs, extend `deploy/hardening_probe.py` and run
+`bash ~/mogi-bot/deploy/check_hardening.sh` on the VM.
 
-The overlay listens on `OVERLAY_PORT` (8080). Reaching it from OBS needs that TCP port open in both the
-OCI subnet's security list and the VM's firewalld. After adding a track, re-run
+The overlay listens on `OVERLAY_PORT` (8080). `overlay.mogitracker.com` reaches it through a Cloudflare
+Tunnel (the `cloudflared` service). Older `http://<ip>:8080` links need the port open in both the OCI subnet's
+security list and the VM's firewalld.
+
+`site/` is the Cloudflare Pages project `mogitracker`, which isn't linked to GitHub: after editing it, upload
+the folder as a new deployment in the Cloudflare dashboard. After adding a track, re-run
 `./.venv/bin/python scripts/fetch_track_icons.py` on the VM to fetch its icon.
 
 Slash commands sync globally unless `COMMAND_GUILD_ID` is set, so new commands can take up to an hour

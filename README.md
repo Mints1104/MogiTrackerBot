@@ -2,12 +2,10 @@
 
 Discord bot for tracking Mario Kart lounge mogis.
 
-## Current status
+Website: [mogitracker.com](https://mogitracker.com)
 
-Chunk 0 and Chunk 1 MVP are implemented:
+## Features
 
-- Project scaffold
-- SQLite schema and track seed
 - `/mogi_start` with a 12/24 gamemode picker (Discord also caps placement and race-number inputs)
 - Optional `/mogi_start debug:true` diagnostics (ephemeral follow-up)
 - `/help` paginated command guide (ephemeral)
@@ -147,8 +145,8 @@ You can also add settings to the URL in OBS. They override what you saved on the
 Combine them with `&`, e.g. `?idle=hide&opacity=70`.
 
 Server setup: the overlay listens on `OVERLAY_PORT` (default 8080; `0` turns it off). Set
-`OVERLAY_PUBLIC_URL` to the address OBS should use (e.g. `http://<server-ip>:8080`) and open that port in
-your firewall. Course icons are fetched from [Super Mario Wiki](https://www.mariowiki.com) onto the
+`OVERLAY_PUBLIC_URL` to the address OBS should use (production uses `https://overlay.mogitracker.com`; see
+`DEPLOY_ORACLE.md`). Course icons are fetched from [Super Mario Wiki](https://www.mariowiki.com) onto the
 server with `python scripts/fetch_track_icons.py` (add `--force` to re-download existing ones); they're
 Nintendo artwork, so they're gitignored and not part of this repo. Without them the overlay shows course
 abbreviations instead.
@@ -158,6 +156,9 @@ abbreviations instead.
 ```bash
 python -m pytest -q
 ```
+
+To see the overlay on your own machine with an example mogi, run `python scripts/preview_overlay.py` and open
+<http://127.0.0.1:8796>.
 
 ## Deploy (Oracle Always Free)
 
