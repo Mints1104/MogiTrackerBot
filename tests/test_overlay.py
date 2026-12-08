@@ -170,7 +170,9 @@ def test_customise_page_requires_a_valid_token(tmp_path: Path) -> None:
         assert page.status == 200
         assert page.headers["Cache-Control"] == "no-store"
         assert page.headers["Referrer-Policy"] == "no-referrer"
-        assert token not in await page.text()
+        html = await page.text()
+        assert token not in html
+        assert "remove anything after the ? in its URL" in html
         assert (await client.get("/overlay/not-a-token/customise")).status == 404
 
     run_client(db, tmp_path, scenario)

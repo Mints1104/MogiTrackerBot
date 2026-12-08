@@ -45,6 +45,7 @@ CUSTOMISE_PAGE = r"""<!doctype html>
   #save { background: #8ab4ff; border-color: #8ab4ff; color: #10203d; font-weight: 600; }
   fieldset:disabled { opacity: 0.5; }
   #status { min-height: 24px; margin: 12px 0 0; color: #c9ccd1; }
+  .hint { margin: 12px 0 0; color: #a7abb3; font-size: 14px; }
   #status.error { color: #ff9a9a; }
 </style>
 </head>
@@ -86,6 +87,7 @@ CUSTOMISE_PAGE = r"""<!doctype html>
       </div>
     </fieldset>
     <p id="status" role="status">Loading your settings…</p>
+    <p class="hint">OBS not changing? Refresh the browser source, and remove anything after the ? in its URL.</p>
   </div>
 </main>
 <script>
