@@ -456,6 +456,15 @@ class Database:
             ).fetchone()
         return None if row is None else int(row["user_id"])
 
+    def had_overlay_link_before(self, user_id: int, before_utc: str) -> bool:
+        """Whether the user's current overlay link dates from before `before_utc` (ISO, UTC)."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM overlay_tokens WHERE user_id = ? AND created_at < ?",
+                (str(user_id), before_utc),
+            ).fetchone()
+        return row is not None
+
     def get_overlay_look(self, user_id: int) -> OverlayLook:
         with self.connect() as conn:
             row = conn.execute(
@@ -529,6 +538,15 @@ class Database:
                 (str(guild_id), str(user_id), gamemode, _utc_now()),
             )
             return int(cursor.lastrowid), True
+
+    def count_mogis_started_since(self, user_id: int, since_utc: str) -> int:
+        """How many mogis (any status) the user started at or after `since_utc` (ISO, UTC)."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM mogis WHERE user_id = ? AND created_at >= ?",
+                (str(user_id), since_utc),
+            ).fetchone()
+        return int(row["n"])
 
     def stop_mogi(self, mogi_id: int) -> StopMogiResult | None:
         with self.connect() as conn:

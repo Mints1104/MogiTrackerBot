@@ -88,6 +88,19 @@ ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again.
 # How often the custom status counts are recounted. The presence is only resent when the text
 # changes, so this stays well inside Discord's gateway rate limits.
 STATUS_REFRESH_MINUTES: Final[int] = 1
+# Temporary: tell users whose overlay link predates the move to overlay.mogitracker.com about the move
+# (in /overlay) and the customise page (once, on their first /mogi_start from OVERLAY_NOTICE_SINCE).
+# Once these have run their course, remove these constants, `overlay_customise_notice`, the notice in
+# `overlay_link_message`, and the two Database methods they use.
+OVERLAY_MOVED_AT: Final[str] = "2026-12-08T12:46:35+00:00"
+OVERLAY_NOTICE_SINCE: Final[str] = "2026-12-08T13:30:00+00:00"
+OVERLAY_CUSTOMISE_NOTICE: Final[str] = (
+    "**New:** you can now customise your stream overlay! Run `/overlay` to change how it looks and get your new link."
+)
+OVERLAY_MOVED_NOTICE: Final[str] = (
+    "**Already have this in OBS?** Overlay links have moved to `overlay.mogitracker.com`. Your old link still "
+    "works for now, but it's recommended to swap it for this one when you can."
+)
 
 T = TypeVar("T")
 
@@ -810,6 +823,9 @@ class MogiTrackerBot(discord.Client):
                 "Made a mistake? Send `edit race 5 3` to change race 5's placement to 3, "
                 "or `delete race 5` to remove race 5 (or use /edit_race and /delete_race).",
             ]
+            notice = overlay_customise_notice(self.db, interaction.user.id)
+            if self.overlay is not None and notice is not None:
+                lines.extend(["", notice])
             await interaction.response.send_message("\n".join(lines))
 
             if debug:
@@ -1378,9 +1394,12 @@ class MogiTrackerBot(discord.Client):
             return "The stream overlay isn't turned on for this bot."
         token = self.db.get_overlay_token(user_id, rotate=reset)
         link = overlay_url(self.overlay, token)
+        # A reset makes a new token, so this is also False once the old link has stopped working.
+        moved = self.db.had_overlay_link_before(user_id, OVERLAY_MOVED_AT)
         lines = [
             "Your new overlay link (the old one no longer works):" if reset else "Your overlay link:",
             f"<{link}>",
+            *(["", OVERLAY_MOVED_NOTICE] if moved else []),
             "",
             "Keep both links private: anyone with them can see your current mogi and change how your overlay looks.",
             "",
@@ -1557,6 +1576,15 @@ def format_entry_confirmation(entry: RaceEntry, entries: list[RaceEntry], gamemo
         f"{item.race_number}: {ordinal(item.placement)} ({item.track_abbr})" for item in entries
     )
     return "\n".join(lines)
+
+
+def overlay_customise_notice(db: Database, user_id: int) -> str | None:
+    """The customise page announcement, if the mogi just started is an older overlay user's first since the cutoff."""
+    if not db.had_overlay_link_before(user_id, OVERLAY_MOVED_AT):
+        return None
+    if db.count_mogis_started_since(user_id, OVERLAY_NOTICE_SINCE) != 1:
+        return None
+    return OVERLAY_CUSTOMISE_NOTICE
 
 
 def format_start_debug_message(
