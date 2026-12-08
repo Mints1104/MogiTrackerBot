@@ -164,6 +164,16 @@ class MogiStatsRow:
 
 
 @dataclass(frozen=True)
+class OverlayLook:
+    """How a user's stream overlay looks, as saved on the customise page."""
+
+    style: str = "classic"
+    # 0-100, or None for the style's own default.
+    opacity: int | None = None
+    show_points: bool = True
+
+
+@dataclass(frozen=True)
 class MogiSummary:
     """One mogi in the /view_mogi picker (active or completed), with its placements in race order."""
 
@@ -252,6 +262,13 @@ class Database:
                 CREATE TABLE IF NOT EXISTS user_settings (
                     user_id TEXT PRIMARY KEY,
                     timezone TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS overlay_settings (
+                    user_id TEXT PRIMARY KEY,
+                    style TEXT NOT NULL,
+                    opacity INTEGER,
+                    show_points INTEGER NOT NULL
                 );
                 """
             )
@@ -438,6 +455,28 @@ class Database:
                 (token,),
             ).fetchone()
         return None if row is None else int(row["user_id"])
+
+    def get_overlay_look(self, user_id: int) -> OverlayLook:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT style, opacity, show_points FROM overlay_settings WHERE user_id = ?",
+                (str(user_id),),
+            ).fetchone()
+        if row is None:
+            return OverlayLook()
+        return OverlayLook(row["style"], row["opacity"], bool(row["show_points"]))
+
+    def set_overlay_look(self, user_id: int, look: OverlayLook) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO overlay_settings (user_id, style, opacity, show_points)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    style = excluded.style, opacity = excluded.opacity, show_points = excluded.show_points
+                """,
+                (str(user_id), look.style, look.opacity, int(look.show_points)),
+            )
 
     def get_user_timezone(self, user_id: int) -> str | None:
         """The IANA timezone name the user picked with /timezone, or None for UTC."""

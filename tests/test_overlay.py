@@ -7,7 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from bot import MogiTrackerBot
 from mogi_tracker.config import OverlaySettings, load_overlay_settings
-from mogi_tracker.database import MAX_MOGI_RACES, Database
+from mogi_tracker.database import MAX_MOGI_RACES, Database, OverlayLook
 from mogi_tracker.overlay import build_overlay_state, create_overlay_app, overlay_url
 
 USER = 77
@@ -39,6 +39,21 @@ def test_overlay_token_is_stable_until_rotated(tmp_path: Path) -> None:
     assert rotated != token
     assert db.get_overlay_user(token) is None
     assert db.get_overlay_user(rotated) == USER
+
+
+def test_overlay_look_is_saved_per_user_and_survives_a_token_reset(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    assert db.get_overlay_look(USER) == OverlayLook("classic", None, True)
+
+    look = OverlayLook("hud", 0, False)
+    db.set_overlay_look(USER, look)
+    db.get_overlay_token(USER, rotate=True)
+    db.initialize()
+
+    assert db.get_overlay_look(USER) == look
+    assert db.get_overlay_look(USER + 1) == OverlayLook()
+    db.set_overlay_look(USER, OverlayLook())
+    assert db.get_overlay_look(USER) == OverlayLook()
 
 
 def test_overlay_state_is_empty_without_mogis(tmp_path: Path) -> None:
