@@ -161,6 +161,21 @@ def test_overlay_settings_can_be_saved(tmp_path: Path) -> None:
     run_client(db, tmp_path, scenario)
 
 
+def test_customise_page_requires_a_valid_token(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    token = db.get_overlay_token(USER)
+
+    async def scenario(client: TestClient) -> None:
+        page = await client.get(f"/overlay/{token}/customise")
+        assert page.status == 200
+        assert page.headers["Cache-Control"] == "no-store"
+        assert page.headers["Referrer-Policy"] == "no-referrer"
+        assert token not in await page.text()
+        assert (await client.get("/overlay/not-a-token/customise")).status == 404
+
+    run_client(db, tmp_path, scenario)
+
+
 def test_overlay_serves_only_known_track_icons(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     icons = tmp_path / "icons"

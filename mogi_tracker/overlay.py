@@ -8,6 +8,7 @@ from typing import Any
 from aiohttp import web
 
 from mogi_tracker.config import OverlaySettings
+from mogi_tracker.customise import CUSTOMISE_PAGE
 from mogi_tracker.database import MAX_MOGI_RACES, TRACK_SEED, Database, OverlayLook
 from mogi_tracker.points import placement_points
 from mogi_tracker.routes import ROUTE_ARROW
@@ -85,6 +86,10 @@ def create_overlay_app(db: Database, icons_dir: str) -> web.Application:
         user_for(request)
         return web.Response(text=OVERLAY_PAGE, content_type="text/html", headers=no_store)
 
+    async def customise(request: web.Request) -> web.Response:
+        user_for(request)
+        return web.Response(text=CUSTOMISE_PAGE, content_type="text/html", headers=no_store)
+
     async def state(request: web.Request) -> web.Response:
         return web.json_response(build_overlay_state(db, user_for(request)), headers=no_store)
 
@@ -113,6 +118,7 @@ def create_overlay_app(db: Database, icons_dir: str) -> web.Application:
     app.router.add_get("/icons/{name}.png", icon)
     app.router.add_get("/overlay/{token}", page)
     app.router.add_get("/overlay/{token}/state.json", state)
+    app.router.add_get("/overlay/{token}/customise", customise)
     app.router.add_put("/overlay/{token}/settings", save_settings)
     return app
 
