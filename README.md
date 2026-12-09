@@ -7,12 +7,11 @@ Website: [mogitracker.com](https://mogitracker.com)
 ## Features
 
 - `/mogi_start` with a 12/24 gamemode picker (Discord also caps placement and race-number inputs)
-- Optional `/mogi_start debug:true` diagnostics (ephemeral follow-up)
 - `/help` paginated command guide (ephemeral)
 - Per-user active mogi enforcement
 - Free-text race parser (example: `fo 3`)
 - Confirmation output with race points, the mogi's running points total, and accumulated race history
-- `/mogi_stop`
+- `/mogi_stop` — ends your mogi; under 12 races it's cancelled (not counted), with an Undo button
 - `/race`, `/edit_race` and `/delete_race` — slash-command race entry that works anywhere the app can be used
 - `/mogi_delete`
 - `/delete_all_mogis` (irreversible: deletes all of your mogis and race history, after asking you to confirm)
@@ -117,7 +116,7 @@ placement, points; routes as start icon › destination icon) and your running p
 mogis it keeps showing your last completed mogi, and before your first mogi it shows an empty bar so you
 can position the source.
 
-1. Run `/overlay` in Discord to get your private link (`/overlay reset:true` replaces it).
+1. Run `/overlay` in Discord to get your private link (`/overlay new_link:true` replaces it).
 2. In OBS, add a **Browser Source** with that URL and place it at the bottom of your scene. Size it to
    your OBS canvas (Settings → Video → Base Resolution), not your monitor:
 

@@ -16,6 +16,7 @@ from bot import (
     match_timezones,
     TRACK_STATS_PAGE_SIZE,
     DeleteAllMogisView,
+    UndoMogiStopView,
     EmbedPaginationView,
     MogiPickerView,
     MogiTrackerBot,
@@ -57,14 +58,13 @@ def fake_interaction(user_id: int = USER, done: bool = False) -> MagicMock:
     return interaction
 
 
-def track_stats_view(db: Database, output_mode: str = "table") -> TrackStatsView:
+def track_stats_view(db: Database) -> TrackStatsView:
     return TrackStatsView(
         db=db,
         author_id=USER,
         guild_id=0,
         user_id=USER,
         gamemode=12,
-        output_mode=output_mode,
         months=db.get_track_stats_months_for_user(0, USER, 12),
         initial_month="2000-01",
     )
@@ -74,8 +74,8 @@ def test_track_stats_pages_every_route_within_embed_limit(tmp_path: Path) -> Non
     db = build_db(tmp_path)
     play_every_route(db)
 
-    async def check(output_mode: str) -> None:
-        view = track_stats_view(db, output_mode)
+    async def check() -> None:
+        view = track_stats_view(db)
         view.kind = ROUTE_KIND
         view.showing_all_time = True
         view.refresh()
@@ -105,8 +105,7 @@ def test_track_stats_pages_every_route_within_embed_limit(tmp_path: Path) -> Non
         assert view.page_next_button not in view.children
         assert view.build_embed().footer.text == "All Time"
 
-    asyncio.run(check("table"))
-    asyncio.run(check("pt"))
+    asyncio.run(check())
 
 
 def test_track_stats_single_page_has_no_page_buttons(tmp_path: Path) -> None:
@@ -160,6 +159,54 @@ def test_delete_all_mogis_only_deletes_after_the_confirm_button(tmp_path: Path) 
         empty = fake_interaction()
         await command.callback(empty)
         assert "view" not in empty.response.send_message.await_args.kwargs
+
+    asyncio.run(check())
+
+
+def test_mogi_stop_cancels_with_an_undo_button(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(mogi_id, "FO", 1)
+    db.add_race_entry(mogi_id, "BC", 2)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        stop = client.tree.get_command("mogi_stop")
+
+        interaction = fake_interaction()
+        await stop.callback(interaction)
+        sent = interaction.response.send_message.await_args
+        assert sent.args[0].startswith(f"Mogi #{mogi_id} cancelled after 2 races.")
+        assert "don't count toward your stats" in sent.args[0]
+        assert db.get_active_mogi(0, USER) is None
+
+        undo = fake_interaction()
+        view = sent.kwargs["view"]
+        await view.undo_button.callback(undo)
+        assert view.is_finished()
+        assert undo.response.edit_message.await_args.kwargs["content"] == (
+            f"Mogi #{mogi_id} resumed. Carry on from race 3."
+        )
+        active = db.get_active_mogi(0, USER)
+        assert active is not None and active.mogi_id == mogi_id
+
+    asyncio.run(check())
+
+
+def test_undo_mogi_stop_refuses_once_another_mogi_started(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    old_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.stop_mogi(old_id)
+    new_id, _ = db.create_mogi_or_get_active(0, USER, 24)
+
+    async def check() -> None:
+        view = UndoMogiStopView(db, USER, old_id, 0)
+        interaction = fake_interaction()
+        await view.undo_button.callback(interaction)
+        assert "can't be resumed" in interaction.response.send_message.await_args.args[0]
+        assert not view.is_finished()
+        assert db.get_active_mogi(0, USER).mogi_id == new_id
 
     asyncio.run(check())
 
@@ -283,7 +330,6 @@ def test_track_stats_view_groups_months_in_the_users_timezone(tmp_path: Path) ->
             guild_id=0,
             user_id=USER,
             gamemode=12,
-            output_mode="table",
             months=db.get_track_stats_months_for_user(0, USER, 12, tz=london),
             initial_month="2026-10",
             tz=london,

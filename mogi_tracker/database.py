@@ -574,6 +574,26 @@ class Database:
 
         return StopMogiResult(race_count=int(race_count), status=next_status)
 
+    def reopen_cancelled_mogi(self, user_id: int, mogi_id: int) -> bool:
+        """Undo /mogi_stop: make a cancelled mogi active again. False if the user has started
+        another mogi since (one active mogi per user) or it's no longer cancelled."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute(
+                "SELECT 1 FROM mogis WHERE user_id = ? AND status = 'ACTIVE' LIMIT 1",
+                (str(user_id),),
+            ).fetchone():
+                return False
+            updated = conn.execute(
+                """
+                UPDATE mogis
+                SET status = 'ACTIVE', stopped_at = NULL
+                WHERE id = ? AND user_id = ? AND status = 'CANCELLED'
+                """,
+                (mogi_id, str(user_id)),
+            ).rowcount
+        return updated == 1
+
     def resolve_track(self, raw_abbr: str) -> tuple[str, str] | None:
         token = raw_abbr.strip()
         alias_key = _normalize_key(raw_abbr)

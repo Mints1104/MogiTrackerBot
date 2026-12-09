@@ -115,13 +115,13 @@ class HelpCommandInfo:
 HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="mogi_start",
-        usage="/mogi_start gamemode:<12|24> [debug:<true|false>]",
+        usage="/mogi_start gamemode:<12|24>",
         use_case="Starts a new mogi session for you. Works in servers and in DMs with the bot.",
     ),
     HelpCommandInfo(
         name="mogi_stop",
         usage="/mogi_stop",
-        use_case="Closes your active mogi. Completed at 12 races, otherwise cancelled.",
+        use_case="Ends your mogi now. With fewer than 12 races it's cancelled and won't count toward your stats; an Undo button lets you carry on if it was a mistake.",
     ),
     HelpCommandInfo(
         name="race",
@@ -160,7 +160,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     ),
     HelpCommandInfo(
         name="track_stats",
-        usage="/track_stats gamemode:<12|24> [formatting:<table|pt>]",
+        usage="/track_stats gamemode:<12|24> ",
         use_case="Shows placement by track, month by month. Buttons page between months, switch to All Time, or flip between Tracks and Routes. Lists over 50 rows get page buttons.",
     ),
     HelpCommandInfo(
@@ -170,7 +170,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     ),
     HelpCommandInfo(
         name="mogi_stats",
-        usage="/mogi_stats gamemode:<12|24> [formatting:<table|pt>]",
+        usage="/mogi_stats gamemode:<12|24> ",
         use_case="Shows per-mogi performance and total points, 30 per page. Opens on your latest mogis; use the buttons to page back.",
     ),
     HelpCommandInfo(
@@ -185,7 +185,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     ),
     HelpCommandInfo(
         name="overlay",
-        usage="/overlay [reset:<true|false>]",
+        usage="/overlay [new_link:<true|false>]",
         use_case="Gives you a private link to a live OBS overlay of your current mogi: track icons, placements, and running points. Also links to a page for customising how it looks.",
     ),
     HelpCommandInfo(
@@ -286,6 +286,34 @@ class DeleteAllMogisView(AuthorOnlyView):
         self.stop()
         await interaction.response.edit_message(
             content="Cancelled. Nothing was deleted.", view=None
+        )
+
+
+class UndoMogiStopView(AuthorOnlyView):
+    """/mogi_stop on an unfinished mogi: an Undo button that makes it active again."""
+
+    def __init__(self, db: Database, author_id: int, mogi_id: int, race_count: int) -> None:
+        super().__init__(author_id)
+        self.db = db
+        self.mogi_id = mogi_id
+        self.race_count = race_count
+
+    @discord.ui.button(label="Undo", style=discord.ButtonStyle.primary)
+    async def undo_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        if self.db.reopen_cancelled_mogi(self.author_id, self.mogi_id):
+            self.stop()
+            await interaction.response.edit_message(
+                content=format_mogi_resumed_message(self.mogi_id, self.race_count), view=None
+            )
+            return
+        await interaction.response.send_message(
+            f"Mogi #{self.mogi_id} can't be resumed: you've started another mogi since, "
+            "or it was deleted.",
+            ephemeral=True,
         )
 
 
@@ -625,7 +653,6 @@ class TrackStatsView(AuthorOnlyView):
         guild_id: int,
         user_id: int,
         gamemode: int,
-        output_mode: str,
         months: list[str],
         initial_month: str,
         tz: tzinfo = timezone.utc,
@@ -636,7 +663,6 @@ class TrackStatsView(AuthorOnlyView):
         self.guild_id = guild_id
         self.user_id = user_id
         self.gamemode = gamemode
-        self.output_mode = output_mode
         self.months = months
         self.month_index = resolve_default_month_index(months, initial_month)
         self.showing_all_time = False
@@ -684,8 +710,6 @@ class TrackStatsView(AuthorOnlyView):
         label = "Route" if self.kind == ROUTE_KIND else "Track"
         if not stats:
             body = f"No {label.lower()} races recorded for this period."
-        elif self.output_mode == "pt":
-            body = "\n".join(format_track_stats_lines_plaintext(stats))
         else:
             body = "```text\n" + "\n".join(format_track_stats_lines(stats, label)) + "\n```"
 
@@ -827,12 +851,10 @@ class MogiTrackerBot(discord.Client):
         @self.tree.command(name="mogi_start", description="Start tracking a new mogi.")
         @app_commands.describe(
             gamemode="Pick either 12 or 24 players",
-            debug="Optional debug diagnostics for this command",
         )
         async def mogi_start(
             interaction: discord.Interaction,
             gamemode: Gamemode,
-            debug: bool = False,
         ) -> None:
             mogi_id, created = self.db.create_mogi_or_get_active(
                 guild_id=interaction.guild_id or DM_GUILD_ID,
@@ -861,18 +883,10 @@ class MogiTrackerBot(discord.Client):
                 lines.extend(["", notice])
             await interaction.response.send_message("\n".join(lines))
 
-            if debug:
-                await interaction.followup.send(
-                    format_start_debug_message(
-                        guild_id=interaction.guild_id or DM_GUILD_ID,
-                        user_id=interaction.user.id,
-                        gamemode=gamemode,
-                        mogi_id=mogi_id,
-                    ),
-                    ephemeral=True,
-                )
-
-        @self.tree.command(name="mogi_stop", description="Stop your active mogi.")
+        @self.tree.command(
+            name="mogi_stop",
+            description="End your mogi now. Under 12 races, it's cancelled and won't count toward stats.",
+        )
         async def mogi_stop(interaction: discord.Interaction) -> None:
             active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
             if active is None:
@@ -891,26 +905,16 @@ class MogiTrackerBot(discord.Client):
 
             if result.status == "COMPLETED":
                 await interaction.response.send_message(
-                    "\n".join(
-                        [
-                            f"Mogi #{active.mogi_id} is now closed as COMPLETED.",
-                                f"Recorded races: {result.race_count}/{MAX_MOGI_RACES}.",
-                            "All races were already saved as you entered them.",
-                            f"Use /mogi_stats gamemode:{active.gamemode} to view completed mogis.",
-                        ]
-                    )
+                    f"Mogi #{active.mogi_id} completed ({result.race_count}/{MAX_MOGI_RACES} races). "
+                    f"See it in /mogi_stats gamemode:{active.gamemode}."
                 )
                 return
 
+            view = UndoMogiStopView(self.db, interaction.user.id, active.mogi_id, result.race_count)
             await interaction.response.send_message(
-                "\n".join(
-                    [
-                        f"Mogi #{active.mogi_id} has been stopped.",
-                        f"Recorded races: {result.race_count}/{MAX_MOGI_RACES}.",
-                        "Start another mogi using /mogi_start.",
-                    ]
-                )
+                format_mogi_cancelled_message(active.mogi_id, result.race_count), view=view
             )
+            view.last_interaction = interaction
 
         @self.tree.command(name="race", description="Record a race in your active mogi.")
         @app_commands.describe(
@@ -1133,18 +1137,10 @@ class MogiTrackerBot(discord.Client):
         @self.tree.command(name="track_stats", description="Show your average, best and worst placement by track.")
         @app_commands.describe(
             gamemode="Choose 12 or 24 player mogi stats",
-            formatting="Output style: table (default) or pt",
-        )
-        @app_commands.choices(
-            formatting=[
-                app_commands.Choice(name="table", value="table"),
-                app_commands.Choice(name="pt", value="pt"),
-            ]
         )
         async def track_stats(
             interaction: discord.Interaction,
             gamemode: Gamemode,
-            formatting: Optional[app_commands.Choice[str]] = None,
         ) -> None:
             tz = self.user_timezone(interaction.user.id)
             months = self.db.get_track_stats_months_for_user(
@@ -1160,14 +1156,12 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            output_mode = formatting.value if formatting is not None else "table"
             view = TrackStatsView(
                 db=self.db,
                 author_id=interaction.user.id,
                 guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
                 gamemode=gamemode,
-                output_mode=output_mode,
                 months=months,
                 initial_month=current_month_key(tz),
                 tz=tz,
@@ -1178,18 +1172,10 @@ class MogiTrackerBot(discord.Client):
         @self.tree.command(name="mogi_stats", description="Show your performance summary for each completed mogi.")
         @app_commands.describe(
             gamemode="Choose 12 or 24 player mogi stats",
-            formatting="Output style: table (default) or pt",
-        )
-        @app_commands.choices(
-            formatting=[
-                app_commands.Choice(name="table", value="table"),
-                app_commands.Choice(name="pt", value="pt"),
-            ]
         )
         async def mogi_stats(
             interaction: discord.Interaction,
             gamemode: Gamemode,
-            formatting: Optional[app_commands.Choice[str]] = None,
         ) -> None:
             stats = self.db.get_mogi_stats_for_user(
                 interaction.guild_id or DM_GUILD_ID,
@@ -1203,8 +1189,7 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            output_mode = formatting.value if formatting is not None else "table"
-            pages = build_mogi_stats_embeds(stats, gamemode, output_mode)
+            pages = build_mogi_stats_embeds(stats, gamemode)
             view = EmbedPaginationView(
                 pages,
                 interaction.user.id,
@@ -1347,10 +1332,10 @@ class MogiTrackerBot(discord.Client):
             name="overlay",
             description="Get your private link for the live mogi OBS overlay.",
         )
-        @app_commands.describe(reset="Replace your link with a new one (the old link stops working)")
-        async def overlay(interaction: discord.Interaction, reset: bool = False) -> None:
+        @app_commands.describe(new_link="Replace your link with a new one (the old link in OBS stops working)")
+        async def overlay(interaction: discord.Interaction, new_link: bool = False) -> None:
             await interaction.response.send_message(
-                self.overlay_link_message(interaction.user.id, reset),
+                self.overlay_link_message(interaction.user.id, new_link),
                 ephemeral=True,
             )
 
@@ -1444,7 +1429,7 @@ class MogiTrackerBot(discord.Client):
             "**Customise:** change the style, opacity and points here:",
             f"<{customise_url(self.overlay, token)}>",
             "",
-            "Use `/overlay reset:true` to get a new link if this one leaks.",
+            "Use `/overlay new_link:true` to get a new link if this one leaks.",
         ]
         return "\n".join(lines)
 
@@ -1619,24 +1604,6 @@ def overlay_customise_notice(db: Database, user_id: int) -> str | None:
     return OVERLAY_CUSTOMISE_NOTICE
 
 
-def format_start_debug_message(
-    guild_id: int,
-    user_id: int,
-    gamemode: int,
-    mogi_id: int,
-) -> str:
-    return "\n".join(
-        [
-            "Debug info for /mogi_start",
-            f"guild_id: {guild_id}",
-            f"user_id: {user_id}",
-            f"gamemode: {gamemode}",
-            f"created_mogi_id: {mogi_id}",
-            "active_mogi_rule: one ACTIVE mogi per user_id",
-        ]
-    )
-
-
 def format_mogi_race_history(mogi_id: int, entries: list[RaceEntry]) -> str:
     lines = [f"Mogi #{mogi_id}", "Races"]
     lines.extend(
@@ -1735,6 +1702,21 @@ def format_mogi_and_race_counts(mogis: int, races: int) -> str:
     return f"{mogis:,} {mogi_word} and {races:,} {race_word}"
 
 
+def format_mogi_cancelled_message(mogi_id: int, race_count: int) -> str:
+    race_word = "race" if race_count == 1 else "races"
+    return "\n".join(
+        [
+            f"Mogi #{mogi_id} cancelled after {race_count} {race_word}. "
+            "Cancelled mogis don't count toward your stats.",
+            "Stopped it by mistake? Click **Undo** to carry on.",
+        ]
+    )
+
+
+def format_mogi_resumed_message(mogi_id: int, race_count: int) -> str:
+    return f"Mogi #{mogi_id} resumed. Carry on from race {race_count + 1}."
+
+
 def format_delete_all_warning(mogis: int, races: int) -> str:
     return "\n".join(
         [
@@ -1775,22 +1757,6 @@ def format_track_stats_lines(stats: list[TrackStatsRow], label: str = "Track") -
     return lines
 
 
-def format_track_stats_lines_plaintext(stats: list[TrackStatsRow]) -> list[str]:
-    lines: list[str] = []
-    for item in stats:
-        lines.append(
-            "{abbr} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Races: {races}".format(
-                abbr=item.track_abbr,
-                avg=item.average_placement,
-                best=item.best_placement,
-                worst=item.worst_placement,
-                races=item.races,
-            )
-        )
-
-    return lines
-
-
 def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
     if not stats:
         return []
@@ -1817,35 +1783,15 @@ def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
     return lines
 
 
-def format_mogi_stats_lines_plaintext(stats: list[MogiStatsRow]) -> list[str]:
-    lines: list[str] = []
-    for item in stats:
-        lines.append(
-            "#{mogi_id} | Avg: {avg:.2f} | Best: {best} | Worst: {worst} | Pts: {points}".format(
-                mogi_id=item.mogi_id,
-                avg=item.average_placement,
-                best=item.best_placement,
-                worst=item.worst_placement,
-                points=item.total_points,
-            )
-        )
-
-    return lines
-
-
 def build_mogi_stats_embeds(
     stats: list[MogiStatsRow],
     gamemode: int,
-    output_mode: str,
 ) -> list[discord.Embed]:
     pages = chunk_items(stats, MOGI_STATS_PAGE_SIZE)
     embeds: list[discord.Embed] = []
 
     for index, page in enumerate(pages):
-        if output_mode == "pt":
-            body = "\n".join(format_mogi_stats_lines_plaintext(page))
-        else:
-            body = "```text\n" + "\n".join(format_mogi_stats_lines(page)) + "\n```"
+        body = "```text\n" + "\n".join(format_mogi_stats_lines(page)) + "\n```"
 
         first = index * MOGI_STATS_PAGE_SIZE + 1
         last = first + len(page) - 1

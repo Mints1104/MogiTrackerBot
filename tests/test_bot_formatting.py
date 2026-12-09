@@ -15,10 +15,8 @@ from bot import (
     format_month_label,
     format_mogi_history_summary,
     format_delete_all_confirmation,
-    format_mogi_stats_lines_plaintext,
     format_mogi_stats_lines,
     format_track_history_summary,
-    format_track_stats_lines_plaintext,
     format_track_stats_lines,
     match_course_choices,
     resolve_default_month_index,
@@ -74,17 +72,6 @@ def test_format_track_stats_lines_contract() -> None:
     assert lines[3] == "BC    |  5.00 |     2 |    4 |     6"
 
 
-def test_format_track_stats_lines_plaintext_contract() -> None:
-    rows = [
-        TrackStatsRow("FO", "Faraway Oasis", 3, 2.3333, 1, 4),
-        TrackStatsRow("BC", "Bowser's Castle", 2, 5.0, 4, 6),
-    ]
-    lines = format_track_stats_lines_plaintext(rows)
-
-    assert lines[0] == "FO | Avg: 2.33 | Best: 1 | Worst: 4 | Races: 3"
-    assert lines[1] == "BC | Avg: 5.00 | Best: 4 | Worst: 6 | Races: 2"
-
-
 def test_format_month_label_renders_full_month_name() -> None:
     assert format_month_label("2026-04") == "April 2026"
 
@@ -117,19 +104,10 @@ def test_format_mogi_stats_lines_contract() -> None:
     assert lines[2] == "  12 |  3.50 |    1 |     8 | 120"
 
 
-def test_format_mogi_stats_lines_plaintext_contract() -> None:
-    rows = [
-        MogiStatsRow(12, 12, 3.5, 1, 8, "2026-03-23T10:00:00+00:00", "2026-03-23T10:30:00+00:00", 120),
-    ]
-    lines = format_mogi_stats_lines_plaintext(rows)
-
-    assert lines[0] == "#12 | Avg: 3.50 | Best: 1 | Worst: 8 | Pts: 120"
-
-
 def test_build_mogi_stats_embeds_splits_into_pages_of_30_oldest_first() -> None:
     rows = [make_mogi_row(mogi_id) for mogi_id in range(1, 66)]
 
-    embeds = build_mogi_stats_embeds(rows, 12, "table")
+    embeds = build_mogi_stats_embeds(rows, 12)
 
     assert len(embeds) == 3
     assert embeds[0].footer.text == "Mogis 1–30 of 65 (oldest → newest)"
@@ -137,14 +115,6 @@ def test_build_mogi_stats_embeds_splits_into_pages_of_30_oldest_first() -> None:
     assert embeds[-1].description.startswith("```text\n")
     assert "  65 |" in embeds[-1].description
     assert "  30 |" not in embeds[-1].description
-
-
-def test_build_mogi_stats_embeds_plaintext_mode() -> None:
-    embeds = build_mogi_stats_embeds([make_mogi_row(7)], 24, "pt")
-
-    assert len(embeds) == 1
-    assert embeds[0].title == "Mogi Stats (24p)"
-    assert embeds[0].description == "#7 | Avg: 5.00 | Best: 1 | Worst: 9 | Pts: 96"
 
 
 def test_format_track_history_summary_reports_recent_trend() -> None:

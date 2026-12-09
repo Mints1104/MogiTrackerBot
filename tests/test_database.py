@@ -310,6 +310,20 @@ def test_resolve_track_accepts_new_retro_tracks_by_abbr_and_full_name(tmp_path: 
         assert by_name == (abbr, full_name)
 
 
+def test_reopen_cancelled_mogi_only_reopens_the_users_cancelled_mogi(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(1, 700, 12)
+    db.add_race_entry(mogi_id, "FO", 1)
+    db.stop_mogi(mogi_id)
+
+    assert not db.reopen_cancelled_mogi(800, mogi_id)
+    assert db.reopen_cancelled_mogi(700, mogi_id)
+    active = db.get_active_mogi(1, 700)
+    assert active is not None and active.mogi_id == mogi_id
+    # Already active again, so a second Undo does nothing.
+    assert not db.reopen_cancelled_mogi(700, mogi_id)
+
+
 def test_reset_user_data_deletes_only_that_users_mogis_and_races(tmp_path: Path) -> None:
     db = build_db(tmp_path)
 
