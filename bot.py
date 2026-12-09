@@ -84,6 +84,10 @@ PROFILE_TRACKS_SHOWN: Final[int] = 5
 PROFILE_MIN_TRACK_RACES: Final[int] = 3
 # Stored as the mogi's guild_id when it is started from a DM; stats are per user, not per guild.
 DM_GUILD_ID: Final[int] = 0
+# Typed messages in command_usage. Slash commands are stored by their own name, which never has a ":".
+TYPED_RACE: Final[str] = "typed:race"
+TYPED_EDIT_RACE: Final[str] = "typed:edit race"
+TYPED_DELETE_RACE: Final[str] = "typed:delete race"
 ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
 # How often the custom status counts are recounted. The presence is only resent when the text
 # changes, so this stays well inside Discord's gateway rate limits.
@@ -1367,6 +1371,20 @@ class MogiTrackerBot(discord.Client):
         self.db.set_user_timezone(user_id, name)
         return f"Your timezone is now {name}. /track_stats groups your mogis by month in this timezone."
 
+    def count_command_use(self, command: str, user_id: int, ok: bool = True) -> None:
+        """Record a use for the dashboard. Never lets a failed write break the command itself."""
+        try:
+            self.db.record_command_use(command, user_id, ok)
+        except Exception:
+            logging.exception("Could not record a use of %s", command)
+
+    async def on_app_command_completion(
+        self,
+        interaction: discord.Interaction,
+        command: app_commands.Command | app_commands.ContextMenu,
+    ) -> None:
+        self.count_command_use(command.qualified_name, interaction.user.id)
+
     async def on_app_command_error(
         self,
         interaction: discord.Interaction,
@@ -1374,6 +1392,8 @@ class MogiTrackerBot(discord.Client):
     ) -> None:
         name = interaction.command.qualified_name if interaction.command is not None else "?"
         logging.error("/%s failed", name, exc_info=error)
+        if interaction.command is not None:
+            self.count_command_use(name, interaction.user.id, ok=False)
         await send_error_notice(interaction)
 
     async def refresh_status(self) -> None:
@@ -1455,6 +1475,7 @@ class MogiTrackerBot(discord.Client):
 
         if delete_match is not None:
             await message.reply(self.remove_race_entry(active, int(delete_match.group(1))))
+            self.count_command_use(TYPED_DELETE_RACE, message.author.id)
             return
 
         # Checked before ENTRY_PATTERN, which "edit 5 3" would also match.
@@ -1464,6 +1485,7 @@ class MogiTrackerBot(discord.Client):
                 active.mogi_id, active.gamemode, int(race_text), int(placement_text), raw_course
             )
             await message.reply(reply)
+            self.count_command_use(TYPED_EDIT_RACE, message.author.id)
             return
 
         if match is None:
@@ -1478,6 +1500,7 @@ class MogiTrackerBot(discord.Client):
         await message.reply(replies[0])
         for extra in replies[1:]:
             await message.channel.send(extra)
+        self.count_command_use(TYPED_RACE, message.author.id)
 
     def record_race_entry(
         self,

@@ -90,6 +90,9 @@ rm -rf .pytest_tmp
   changes. It also sets `self.activity`, because `change_presence` alone is lost on a new gateway session.
 - Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
   `asyncio.to_thread` and pyplot's global state is not thread-safe.
+- Command usage: every slash command (and typed race/edit/delete message) adds a `command_usage` row with only its
+  name, user and time, never its options; rows older than a year are deleted on startup. Recording failures are
+  logged and never break the command.
 - `__pycache__/*.pyc` files are tracked in git for historical reasons; don't stage them.
 - Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
   parameters override saved settings. The customise page previews the real overlay page (`?preview`).

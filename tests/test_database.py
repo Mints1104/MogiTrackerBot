@@ -473,3 +473,20 @@ def test_mogi_summaries_list_active_and_completed_mogis_newest_first(tmp_path: P
     assert summaries[1].total_points == 82
     assert summaries[1].average_placement == 6.5
     assert other_user not in [item.mogi_id for item in summaries]
+
+
+def test_command_usage_is_recorded_and_old_rows_pruned_on_startup(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    db.record_command_use("profile", 700)
+    db.record_command_use("race", 700, ok=False)
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO command_usage (command, user_id, used_at) VALUES ('help', '700', ?)",
+            ("2020-01-01T00:00:00+00:00",),
+        )
+
+    db.initialize()
+
+    with db.connect() as conn:
+        rows = [tuple(row) for row in conn.execute("SELECT command, user_id, ok FROM command_usage ORDER BY id")]
+    assert rows == [("profile", "700", 1), ("race", "700", 0)]

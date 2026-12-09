@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from discord import app_commands
 
 from bot import DM_GUILD_ID, MogiTrackerBot
 from mogi_tracker.database import MAX_MOGI_RACES, ActiveMogi, Database
@@ -293,3 +295,45 @@ def test_refresh_status_only_resends_a_changed_status(bot: MogiTrackerBot, monke
     assert change_presence.await_args.kwargs["activity"].name == "Tracked 1 mogi · 0 servers · 1 user"
     # Kept on the client so a new gateway session starts with it.
     assert bot.activity.name == "Tracked 1 mogi · 0 servers · 1 user"
+
+
+def command_uses(bot: MogiTrackerBot) -> list[tuple[str, str, int]]:
+    with bot.db.connect() as conn:
+        return [tuple(row) for row in conn.execute("SELECT command, user_id, ok FROM command_usage ORDER BY id")]
+
+
+def test_typed_entries_are_counted_but_chat_is_not(bot: MogiTrackerBot) -> None:
+    start_mogi(bot)
+    for content in ("i got 5", "FO 3", "edit 1 4", "delete race 1", "gg 2"):
+        asyncio.run(bot.on_message(chat_message(content)))
+
+    assert command_uses(bot) == [
+        ("typed:race", "42", 1),
+        ("typed:edit race", "42", 1),
+        ("typed:delete race", "42", 1),
+    ]
+
+
+def test_slash_commands_are_counted_with_failures(bot: MogiTrackerBot) -> None:
+    bot.register_commands()
+    interaction = MagicMock()
+    interaction.user.id = 42
+    interaction.response.is_done.return_value = False
+    interaction.response.send_message = AsyncMock()
+
+    asyncio.run(bot.on_app_command_completion(interaction, bot.tree.get_command("profile")))
+    interaction.command = bot.tree.get_command("race")
+    asyncio.run(bot.on_app_command_error(interaction, app_commands.AppCommandError("boom")))
+
+    assert command_uses(bot) == [("profile", "42", 1), ("race", "42", 0)]
+
+
+def test_a_failed_usage_write_never_breaks_the_command(bot: MogiTrackerBot, monkeypatch) -> None:
+    def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(bot.db, "record_command_use", broken)
+    start_mogi(bot)
+    msg = chat_message("FO 3")
+    asyncio.run(bot.on_message(msg))
+    msg.reply.assert_awaited_once()

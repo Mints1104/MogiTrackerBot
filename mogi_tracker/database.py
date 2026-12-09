@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 import logging
 import re
@@ -75,6 +75,8 @@ TRACK_ALIASES: dict[str, str] = {}
 
 # Indexes from earlier versions that no query needs any more: idx_race_entries_mogi duplicated
 # the unique (mogi_id, race_number) index, and idx_mogis_user_status led with guild_id.
+# Command usage rows are deleted after this long (on startup), so the table doesn't grow forever.
+COMMAND_USAGE_KEEP_DAYS = 365
 OBSOLETE_INDEXES = ("idx_race_entries_mogi", "idx_mogis_user_status")
 
 _RACE_ENTRY_SELECT = """
@@ -270,6 +272,17 @@ class Database:
                     opacity INTEGER,
                     show_points INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS command_usage (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    command TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    used_at TEXT NOT NULL,
+                    ok INTEGER NOT NULL DEFAULT 1
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_command_usage_used_at
+                    ON command_usage(used_at);
                 """
             )
             self._migrate_legacy_statuses(conn)
@@ -277,6 +290,20 @@ class Database:
             self._migrate_track_kind(conn)
             self._drop_obsolete_indexes(conn)
             self._seed_tracks(conn)
+            self._prune_command_usage(conn)
+
+    def _prune_command_usage(self, conn: sqlite3.Connection) -> None:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=COMMAND_USAGE_KEEP_DAYS)
+        conn.execute("DELETE FROM command_usage WHERE used_at < ?", (cutoff.isoformat(),))
+
+    def record_command_use(self, command: str, user_id: int, ok: bool = True) -> None:
+        """Count one use of a command for the local dashboard (scripts/dashboard.py). Stores only
+        the command's name, who ran it and when: never its options."""
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO command_usage (command, user_id, used_at, ok) VALUES (?, ?, ?, ?)",
+                (command, str(user_id), _utc_now(), int(ok)),
+            )
 
     def _drop_obsolete_indexes(self, conn: sqlite3.Connection) -> None:
         for name in OBSOLETE_INDEXES:
