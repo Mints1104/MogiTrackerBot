@@ -15,6 +15,7 @@ from bot import (
     find_timezone,
     match_timezones,
     TRACK_STATS_PAGE_SIZE,
+    DeleteAllMogisView,
     EmbedPaginationView,
     MogiPickerView,
     MogiTrackerBot,
@@ -50,6 +51,7 @@ def fake_interaction(user_id: int = USER, done: bool = False) -> MagicMock:
     interaction.user.id = user_id
     interaction.response.is_done.return_value = done
     interaction.response.send_message = AsyncMock()
+    interaction.response.edit_message = AsyncMock()
     interaction.followup.send = AsyncMock()
     interaction.edit_original_response = AsyncMock()
     return interaction
@@ -118,6 +120,46 @@ def test_track_stats_single_page_has_no_page_buttons(tmp_path: Path) -> None:
         view = track_stats_view(db)
         assert view.page_prev_button not in view.children
         assert "FO" in view.build_embed().description
+
+    asyncio.run(check())
+
+
+def test_delete_all_mogis_only_deletes_after_the_confirm_button(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(mogi_id, "FO", 1)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        assert client.tree.get_command("mogi_reset") is None
+        command = client.tree.get_command("delete_all_mogis")
+
+        interaction = fake_interaction()
+        await command.callback(interaction)
+        sent = interaction.response.send_message.await_args
+        assert "1 mogi and 1 race" in sent.args[0]
+        assert "/mogi_stop" in sent.args[0]
+        assert sent.kwargs["ephemeral"]
+        assert db.count_user_data(USER) == (1, 1)
+
+        cancel = fake_interaction()
+        view = sent.kwargs["view"]
+        await view.cancel_button.callback(cancel)
+        assert view.is_finished()
+        assert db.count_user_data(USER) == (1, 1)
+        assert cancel.response.edit_message.await_args.kwargs["view"] is None
+
+        confirm = fake_interaction()
+        view = DeleteAllMogisView(db, USER)
+        await view.delete_button.callback(confirm)
+        assert view.is_finished()
+        assert db.count_user_data(USER) == (0, 0)
+        assert confirm.response.edit_message.await_args.kwargs["content"] == "Deleted 1 mogi and 1 race."
+
+        empty = fake_interaction()
+        await command.callback(empty)
+        assert "view" not in empty.response.send_message.await_args.kwargs
 
     asyncio.run(check())
 

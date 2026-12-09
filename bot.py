@@ -144,9 +144,9 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         use_case="Deletes one of your mogis by ID.",
     ),
     HelpCommandInfo(
-        name="mogi_reset",
-        usage="/mogi_reset confirm:<true|false>",
-        use_case="Permanently deletes ALL of your mogis and race history. Irreversible.",
+        name="delete_all_mogis",
+        usage="/delete_all_mogis",
+        use_case="Permanently deletes ALL of your mogis and race history, after asking you to confirm. To end your current mogi, use /mogi_stop.",
     ),
     HelpCommandInfo(
         name="mogi_edit_race",
@@ -256,6 +256,37 @@ class AuthorOnlyView(discord.ui.View):
     ) -> None:
         logging.error("Button %s failed in %s", item, type(self).__name__, exc_info=error)
         await send_error_notice(interaction)
+
+
+class DeleteAllMogisView(AuthorOnlyView):
+    """/delete_all_mogis: nothing is deleted until the user clicks "Delete everything"."""
+
+    def __init__(self, db: Database, author_id: int) -> None:
+        super().__init__(author_id)
+        self.db = db
+
+    @discord.ui.button(label="Delete everything", style=discord.ButtonStyle.danger)
+    async def delete_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        result = self.db.reset_user_data(self.author_id)
+        self.stop()
+        await interaction.response.edit_message(
+            content=format_delete_all_confirmation(result), view=None
+        )
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel_button(
+        self,
+        interaction: discord.Interaction,
+        _: discord.ui.Button,
+    ) -> None:
+        self.stop()
+        await interaction.response.edit_message(
+            content="Cancelled. Nothing was deleted.", view=None
+        )
 
 
 class EmbedPaginationView(AuthorOnlyView):
@@ -816,12 +847,14 @@ class MogiTrackerBot(discord.Client):
                 return
 
             lines = [
-                f"Started mogi #{mogi_id} ({gamemode} players).",
-                "Send entries e.g. FO 3 or Faraway Oasis 3.",
-                "If the bot doesn't reply (e.g. it's only installed on your account), use /race instead.",
-                "Each race will be tracked and the mogi will be auto-submitted after the 12th race is entered.",
-                "Made a mistake? Send `edit race 5 3` to change race 5's placement to 3, "
-                "or `delete race 5` to remove race 5 (or use /edit_race and /delete_race).",
+                f"**Started mogi #{mogi_id} ({gamemode} players)**",
+                "",
+                "**Add a race:** `FO 3` or `Faraway Oasis 3`",
+                "**Fix a race:** `edit race 5 3` changes race 5's placement to 3",
+                "**Remove a race:** `delete race 5`",
+                "",
+                f"Your mogi saves automatically after race {MAX_MOGI_RACES}. To end it early, use `/mogi_stop`.",
+                "*Bot not replying? Use `/race`, `/edit_race` and `/delete_race` instead.*",
             ]
             notice = overlay_customise_notice(self.db, interaction.user.id)
             if self.overlay is not None and notice is not None:
@@ -997,23 +1030,22 @@ class MogiTrackerBot(discord.Client):
             )
 
         @self.tree.command(
-            name="mogi_reset",
-            description="Permanently delete ALL of your tracked mogi data.",
+            name="delete_all_mogis",
+            description="Permanently delete ALL of your mogis and race history.",
         )
-        @app_commands.describe(
-            confirm="Set to true to confirm this irreversible action.",
-        )
-        async def mogi_reset(interaction: discord.Interaction, confirm: bool) -> None:
-            if not confirm:
+        async def delete_all_mogis(interaction: discord.Interaction) -> None:
+            mogis, races = self.db.count_user_data(interaction.user.id)
+            if mogis == 0:
                 await interaction.response.send_message(
-                    "This permanently deletes ALL your mogis and race history across every server. "
-                    "Run /mogi_reset confirm:true to proceed.",
-                    ephemeral=True,
+                    "You have no mogis to delete.", ephemeral=True
                 )
                 return
 
-            result = self.db.reset_user_data(interaction.user.id)
-            await interaction.response.send_message(format_mogi_reset_confirmation(result))
+            view = DeleteAllMogisView(self.db, interaction.user.id)
+            await interaction.response.send_message(
+                format_delete_all_warning(mogis, races), view=view, ephemeral=True
+            )
+            view.last_interaction = interaction
 
         @self.tree.command(name="mogi_edit_race", description="Edit placement (and optional track) for a race.")
         @app_commands.describe(
@@ -1697,15 +1729,24 @@ def format_race_edit_confirmation(mogi_id: int, result: RaceEntry) -> str:
     )
 
 
-def format_mogi_reset_confirmation(result: ResetUserDataResult) -> str:
-    race_word = "race" if result.races_deleted == 1 else "races"
-    mogi_word = "mogi" if result.mogis_deleted == 1 else "mogis"
+def format_mogi_and_race_counts(mogis: int, races: int) -> str:
+    mogi_word = "mogi" if mogis == 1 else "mogis"
+    race_word = "race" if races == 1 else "races"
+    return f"{mogis:,} {mogi_word} and {races:,} {race_word}"
+
+
+def format_delete_all_warning(mogis: int, races: int) -> str:
     return "\n".join(
         [
-            "Your mogi data has been reset.",
-            f"Deleted {result.mogis_deleted} {mogi_word} and {result.races_deleted} {race_word}.",
+            "⚠️ This permanently deletes **everything you've tracked, not just your current mogi**: "
+            f"{format_mogi_and_race_counts(mogis, races)}. It can't be undone.",
+            "To end your current mogi, use /mogi_stop instead.",
         ]
     )
+
+
+def format_delete_all_confirmation(result: ResetUserDataResult) -> str:
+    return f"Deleted {format_mogi_and_race_counts(result.mogis_deleted, result.races_deleted)}."
 
 
 def format_track_stats_lines(stats: list[TrackStatsRow], label: str = "Track") -> list[str]:

@@ -688,6 +688,20 @@ class Database:
             )
             return result.rowcount > 0
 
+    def count_user_data(self, user_id: int) -> tuple[int, int]:
+        """How many mogis and races reset_user_data would delete."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(DISTINCT m.id), COUNT(re.id)
+                FROM mogis m
+                LEFT JOIN race_entries re ON re.mogi_id = m.id
+                WHERE m.user_id = ?
+                """,
+                (str(user_id),),
+            ).fetchone()
+        return int(row[0]), int(row[1])
+
     def reset_user_data(self, user_id: int) -> ResetUserDataResult:
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")

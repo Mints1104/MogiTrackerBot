@@ -14,7 +14,7 @@ from bot import (
     format_status,
     format_month_label,
     format_mogi_history_summary,
-    format_mogi_reset_confirmation,
+    format_delete_all_confirmation,
     format_mogi_stats_lines_plaintext,
     format_mogi_stats_lines,
     format_track_history_summary,
@@ -229,12 +229,12 @@ def test_format_track_stats_lines_uses_route_label() -> None:
     assert lines[2] == "WS→rKTB |  4.00 |     3 |    2 |     6"
 
 
-def test_format_mogi_reset_confirmation_pluralizes_counts() -> None:
-    plural = format_mogi_reset_confirmation(ResetUserDataResult(mogis_deleted=3, races_deleted=20))
-    singular = format_mogi_reset_confirmation(ResetUserDataResult(mogis_deleted=1, races_deleted=1))
+def test_format_delete_all_confirmation_pluralizes_counts() -> None:
+    plural = format_delete_all_confirmation(ResetUserDataResult(mogis_deleted=3, races_deleted=20))
+    singular = format_delete_all_confirmation(ResetUserDataResult(mogis_deleted=1, races_deleted=1))
 
-    assert plural == "Your mogi data has been reset.\nDeleted 3 mogis and 20 races."
-    assert singular == "Your mogi data has been reset.\nDeleted 1 mogi and 1 race."
+    assert plural == "Deleted 3 mogis and 20 races."
+    assert singular == "Deleted 1 mogi and 1 race."
 
 
 def test_chunk_items_splits_expected_sizes() -> None:

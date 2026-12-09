@@ -324,8 +324,11 @@ def test_reset_user_data_deletes_only_that_users_mogis_and_races(tmp_path: Path)
     other_user_id, _ = db.create_mogi_or_get_active(1, 800, 12)
     db.add_race_entry(other_user_id, "PS", 1)
 
+    assert db.count_user_data(700) == (2, 3)
+
     result = db.reset_user_data(700)
 
+    assert db.count_user_data(700) == (0, 0)
     assert result.mogis_deleted == 2
     assert result.races_deleted == 3
     assert db.get_active_mogi(1, 700) is None
