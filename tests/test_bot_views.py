@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timezone
+from datetime import timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
@@ -16,6 +16,7 @@ from bot import (
     match_timezones,
     TRACK_STATS_PAGE_SIZE,
     DeleteAllMogisView,
+    UndoMogiStopButton,
     UndoMogiStopView,
     EmbedPaginationView,
     MogiPickerView,
@@ -163,6 +164,12 @@ def test_delete_all_mogis_only_deletes_after_the_confirm_button(tmp_path: Path) 
     asyncio.run(check())
 
 
+def click(user_id: int = USER, age_seconds: float = 0) -> MagicMock:
+    interaction = fake_interaction(user_id)
+    interaction.message.created_at = discord.utils.utcnow() - timedelta(seconds=age_seconds)
+    return interaction
+
+
 def test_mogi_stop_cancels_with_an_undo_button(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
@@ -181,10 +188,15 @@ def test_mogi_stop_cancels_with_an_undo_button(tmp_path: Path) -> None:
         assert "don't count toward your stats" in sent.args[0]
         assert db.get_active_mogi(0, USER) is None
 
-        undo = fake_interaction()
         view = sent.kwargs["view"]
-        await view.undo_button.callback(undo)
+        [button] = view.children
+        assert button.item.custom_id == f"undo-stop:{USER}:{mogi_id}"
+
+        undo = click()
+        undo.client = client
+        await button.callback(undo)
         assert view.is_finished()
+        assert mogi_id not in client.undo_views
         assert undo.response.edit_message.await_args.kwargs["content"] == (
             f"Mogi #{mogi_id} resumed. Carry on from race 3."
         )
@@ -194,19 +206,59 @@ def test_mogi_stop_cancels_with_an_undo_button(tmp_path: Path) -> None:
     asyncio.run(check())
 
 
+def test_undo_still_works_after_a_restart_within_five_minutes(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(mogi_id, "FO", 1)
+    db.stop_mogi(mogi_id)
+    restarted = MogiTrackerBot(db, None)
+
+    async def check() -> None:
+        # What discord.py does with a click on a message sent before the restart.
+        match = UndoMogiStopButton.__discord_ui_compiled_template__.fullmatch(f"undo-stop:{USER}:{mogi_id}")
+        button = await UndoMogiStopButton.from_custom_id(click(), None, match)
+
+        stranger = click(USER + 1)
+        assert not await button.interaction_check(stranger)
+
+        late = click(age_seconds=301)
+        late.client = restarted
+        await button.callback(late)
+        assert "too late to undo" in late.response.send_message.await_args.args[0]
+        assert db.get_active_mogi(0, USER) is None
+
+        undo = click(age_seconds=240)
+        undo.client = restarted
+        await button.callback(undo)
+        assert undo.response.edit_message.await_args.kwargs["content"] == (
+            f"Mogi #{mogi_id} resumed. Carry on from race 2."
+        )
+        assert db.get_active_mogi(0, USER).mogi_id == mogi_id
+
+    asyncio.run(check())
+
+
 def test_undo_mogi_stop_refuses_once_another_mogi_started(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     old_id, _ = db.create_mogi_or_get_active(0, USER, 12)
     db.stop_mogi(old_id)
     new_id, _ = db.create_mogi_or_get_active(0, USER, 24)
+    client = MogiTrackerBot(db, None)
 
     async def check() -> None:
-        view = UndoMogiStopView(db, USER, old_id, 0)
-        interaction = fake_interaction()
-        await view.undo_button.callback(interaction)
+        view = UndoMogiStopView(USER, old_id, client.undo_views)
+        interaction = click()
+        interaction.client = client
+        await view.children[0].callback(interaction)
         assert "can't be resumed" in interaction.response.send_message.await_args.args[0]
         assert not view.is_finished()
         assert db.get_active_mogi(0, USER).mogi_id == new_id
+
+        # The timeout greys the button out and forgets the view.
+        view.last_interaction = interaction
+        await view.on_timeout()
+        assert view.children[0].item.disabled
+        assert old_id not in client.undo_views
 
     asyncio.run(check())
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from functools import lru_cache
 import io
 import logging
@@ -88,6 +88,8 @@ DM_GUILD_ID: Final[int] = 0
 TYPED_RACE: Final[str] = "typed:race"
 TYPED_EDIT_RACE: Final[str] = "typed:edit race"
 TYPED_DELETE_RACE: Final[str] = "typed:delete race"
+# How long button views stay usable. The /mogi_stop Undo button also enforces it after a restart.
+BUTTON_TIMEOUT_SECONDS: Final[int] = 300
 ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
 # How often the custom status counts are recounted. The presence is only resent when the text
 # changes, so this stays well inside Discord's gateway rate limits.
@@ -224,7 +226,7 @@ class AuthorOnlyView(discord.ui.View):
     """Buttons only the command's author can use, greyed out once the view times out."""
 
     def __init__(self, author_id: int) -> None:
-        super().__init__(timeout=300)
+        super().__init__(timeout=BUTTON_TIMEOUT_SECONDS)
         self.author_id = author_id
         # The latest interaction on this message. Its token lets on_timeout edit the message even
         # where the bot can't see the channel (user installs) or the reply is ephemeral.
@@ -242,6 +244,8 @@ class AuthorOnlyView(discord.ui.View):
 
     async def on_timeout(self) -> None:
         for item in self.children:
+            if isinstance(item, discord.ui.DynamicItem):
+                item = item.item
             if isinstance(item, (discord.ui.Button, discord.ui.Select)):
                 item.disabled = True
         if self.last_interaction is None:
@@ -293,32 +297,66 @@ class DeleteAllMogisView(AuthorOnlyView):
         )
 
 
-class UndoMogiStopView(AuthorOnlyView):
-    """/mogi_stop on an unfinished mogi: an Undo button that makes it active again."""
+class UndoMogiStopButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"undo-stop:(?P<user_id>[0-9]+):(?P<mogi_id>[0-9]+)",
+):
+    """/mogi_stop's Undo button. The user and mogi are in its custom_id and the bot registers this
+    class at startup, so a click still works after a restart (an ordinary view is lost)."""
 
-    def __init__(self, db: Database, author_id: int, mogi_id: int, race_count: int) -> None:
-        super().__init__(author_id)
-        self.db = db
-        self.mogi_id = mogi_id
-        self.race_count = race_count
-
-    @discord.ui.button(label="Undo", style=discord.ButtonStyle.primary)
-    async def undo_button(
-        self,
-        interaction: discord.Interaction,
-        _: discord.ui.Button,
-    ) -> None:
-        if self.db.reopen_cancelled_mogi(self.author_id, self.mogi_id):
-            self.stop()
-            await interaction.response.edit_message(
-                content=format_mogi_resumed_message(self.mogi_id, self.race_count), view=None
+    def __init__(self, user_id: int, mogi_id: int) -> None:
+        super().__init__(
+            discord.ui.Button(
+                label="Undo",
+                style=discord.ButtonStyle.primary,
+                custom_id=f"undo-stop:{user_id}:{mogi_id}",
             )
-            return
-        await interaction.response.send_message(
-            f"Mogi #{self.mogi_id} can't be resumed: you've started another mogi since, "
-            "or it was deleted.",
-            ephemeral=True,
         )
+        self.user_id = user_id
+        self.mogi_id = mogi_id
+
+    @classmethod
+    async def from_custom_id(
+        cls,
+        interaction: discord.Interaction,
+        item: discord.ui.Button,
+        match: re.Match[str],
+    ) -> UndoMogiStopButton:
+        return cls(int(match["user_id"]), int(match["mogi_id"]))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "Only the user who ran this command can use these buttons.", ephemeral=True
+            )
+            return False
+        return True
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        # discord.py only logs errors from these buttons, so reply here like the other views do.
+        try:
+            await interaction.client.undo_mogi_stop(interaction, self.user_id, self.mogi_id)
+        except Exception:
+            logging.exception("Undo failed for mogi #%s", self.mogi_id)
+            await send_error_notice(interaction)
+
+
+class UndoMogiStopView(AuthorOnlyView):
+    """Holds the Undo button so it greys out after BUTTON_TIMEOUT_SECONDS. Clicks go to
+    UndoMogiStopButton, which also works once a restart has lost this view."""
+
+    def __init__(self, author_id: int, mogi_id: int, views: dict[int, UndoMogiStopView]) -> None:
+        super().__init__(author_id)
+        self.mogi_id = mogi_id
+        # The bot's open Undo views by mogi ID, so a successful Undo can stop this one: otherwise
+        # its timeout would put a greyed button back on the "resumed" message.
+        self.views = views
+        views[mogi_id] = self
+        self.add_item(UndoMogiStopButton(author_id, mogi_id))
+
+    async def on_timeout(self) -> None:
+        self.views.pop(self.mogi_id, None)
+        await super().on_timeout()
 
 
 class EmbedPaginationView(AuthorOnlyView):
@@ -822,6 +860,8 @@ class MogiTrackerBot(discord.Client):
         self.overlay = overlay
         self.overlay_runner: web.AppRunner | None = None
         self.status_text: str | None = None
+        self.undo_views: dict[int, UndoMogiStopView] = {}
+        self.add_dynamic_items(UndoMogiStopButton)
 
     async def setup_hook(self) -> None:
         self.register_commands()
@@ -914,7 +954,7 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            view = UndoMogiStopView(self.db, interaction.user.id, active.mogi_id, result.race_count)
+            view = UndoMogiStopView(interaction.user.id, active.mogi_id, self.undo_views)
             await interaction.response.send_message(
                 format_mogi_cancelled_message(active.mogi_id, result.race_count), view=view
             )
@@ -1370,6 +1410,35 @@ class MogiTrackerBot(discord.Client):
 
         self.db.set_user_timezone(user_id, name)
         return f"Your timezone is now {name}. /track_stats groups your mogis by month in this timezone."
+
+    async def undo_mogi_stop(self, interaction: discord.Interaction, user_id: int, mogi_id: int) -> None:
+        message = interaction.message
+        if message is not None and discord.utils.utcnow() - message.created_at > timedelta(
+            seconds=BUTTON_TIMEOUT_SECONDS
+        ):
+            await interaction.response.send_message(
+                f"It's too late to undo: mogi #{mogi_id} was stopped more than "
+                f"{BUTTON_TIMEOUT_SECONDS // 60} minutes ago. Start a new one with /mogi_start.",
+                ephemeral=True,
+            )
+            return
+
+        if not self.db.reopen_cancelled_mogi(user_id, mogi_id):
+            await interaction.response.send_message(
+                f"Mogi #{mogi_id} can't be resumed: you've started another mogi since, "
+                "or it was deleted.",
+                ephemeral=True,
+            )
+            return
+
+        view = self.undo_views.pop(mogi_id, None)
+        if view is not None:
+            view.stop()
+        race_count = len(self.db.list_entries(mogi_id))
+        await interaction.response.edit_message(
+            content=format_mogi_resumed_message(mogi_id, race_count), view=None
+        )
+        self.count_command_use("button:undo stop", user_id)
 
     def count_command_use(self, command: str, user_id: int, ok: bool = True) -> None:
         """Record a use for the dashboard. Never lets a failed write break the command itself."""
