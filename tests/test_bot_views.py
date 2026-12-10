@@ -64,7 +64,6 @@ def track_stats_view(db: Database) -> TrackStatsView:
         db=db,
         author_id=USER,
         guild_id=0,
-        user_id=USER,
         gamemode=12,
         months=db.get_track_stats_months_for_user(0, USER, 12),
         initial_month="2000-01",
@@ -380,7 +379,6 @@ def test_track_stats_view_groups_months_in_the_users_timezone(tmp_path: Path) ->
             db=db,
             author_id=USER,
             guild_id=0,
-            user_id=USER,
             gamemode=12,
             months=db.get_track_stats_months_for_user(0, USER, 12, tz=london),
             initial_month="2026-10",
@@ -515,5 +513,142 @@ def test_delete_mogi_lists_only_finished_mogis(tmp_path: Path) -> None:
         deleted = fake_interaction()
         await command.callback(deleted, done_id)
         assert deleted.response.send_message.await_args.args[0].startswith(f"Deleted mogi #{done_id}.")
+
+    asyncio.run(check())
+
+
+def test_race_commands_need_an_active_mogi(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        for name, args, expected in [
+            ("race", ("FO", 1), bot_module.NO_ACTIVE_MOGI_MESSAGE),
+            ("delete_race", (1,), bot_module.NO_ACTIVE_MOGI_MESSAGE),
+            ("edit_race", (1, 1), "You have no active mogi. To fix a finished one, use /mogi_edit_race."),
+            ("mogi_stop", (), "You have no active mogi to stop."),
+        ]:
+            interaction = fake_interaction()
+            await client.tree.get_command(name).callback(interaction, *args)
+            sent = interaction.response.send_message.await_args
+            assert sent.args[0] == expected, name
+            assert sent.kwargs["ephemeral"], name
+
+    asyncio.run(check())
+
+
+def test_stats_commands_explain_when_no_mogi_is_completed(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(mogi_id, "FO", 1)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        for name in ("mogi_stats", "mogi_history", "profile"):
+            interaction = fake_interaction()
+            await client.tree.get_command(name).callback(interaction, 12)
+            sent = interaction.response.send_message.await_args
+            assert sent.args[0] == (
+                f"No completed 12p mogis found yet. Finish one first, then try /{name}."
+            )
+            assert sent.kwargs["ephemeral"]
+
+    asyncio.run(check())
+
+
+def test_mogi_stop_completes_a_full_mogi_without_undo(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    # Added straight to the database, so the mogi stays open after race 12 (/race would close it).
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(mogi_id, "FO", 1)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        interaction = fake_interaction()
+        await client.tree.get_command("mogi_stop").callback(interaction)
+        sent = interaction.response.send_message.await_args
+        assert sent.args[0] == (
+            f"Mogi #{mogi_id} completed ({MAX_MOGI_RACES}/{MAX_MOGI_RACES} races). "
+            "See it in /mogi_stats gamemode:12."
+        )
+        assert "view" not in sent.kwargs
+        assert db.get_active_mogi(0, USER) is None
+
+    asyncio.run(check())
+
+
+def test_track_stats_buttons_switch_period_kind_and_page(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    play_every_route(db)
+    # Another user's races must never show up in this user's stats.
+    other_id, _ = db.create_mogi_or_get_active(0, USER + 1, 12)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(other_id, "rMC1", 1)
+    db.stop_mogi(other_id)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        interaction = fake_interaction()
+        await client.tree.get_command("track_stats").callback(interaction, 12)
+        view = interaction.response.send_message.await_args.kwargs["view"]
+
+        async def press(button: discord.ui.Button) -> discord.Embed:
+            clicked = fake_interaction()
+            await button.callback(clicked)
+            edited = clicked.response.edit_message.await_args.kwargs
+            assert edited["view"] is view
+            return edited["embed"]
+
+        embed = await press(view.all_time_button)
+        assert embed.footer.text == "All Time"
+        assert view.prev_button.disabled and view.next_button.disabled
+        assert "FO" in embed.description and "rMC1" not in embed.description
+
+        embed = await press(view.kind_button)
+        assert embed.title == "Route Stats (12p)"
+        assert "\u2192" in embed.description
+        assert "\nFO " not in embed.description  # no plain track rows (routes like PS\u2192FO are fine)
+        route_pages = len(view.pages)
+        assert route_pages > 1
+        assert embed.footer.text == f"All Time · Page 1/{route_pages}"
+
+        embed = await press(view.page_next_button)
+        assert embed.footer.text == f"All Time · Page 2/{route_pages}"
+        embed = await press(view.page_prev_button)
+        assert embed.footer.text == f"All Time · Page 1/{route_pages}"
+
+        embed = await press(view.kind_button)
+        assert embed.title == "Track Stats (12p)"
+        assert "\u2192" not in embed.description
+        assert not (await press(view.all_time_button)).footer.text.startswith("All Time")
+
+    asyncio.run(check())
+
+
+def test_pagination_buttons_stop_at_the_first_and_last_page() -> None:
+    pages = [discord.Embed(title=str(number)) for number in range(4)]
+
+    async def check() -> None:
+        view = EmbedPaginationView(pages, USER)
+        assert view.first_button.disabled and view.prev_button.disabled
+        titles = []
+        for button in (
+            view.last_button,
+            view.next_button,
+            view.first_button,
+            view.prev_button,
+            view.next_button,
+        ):
+            clicked = fake_interaction()
+            await button.callback(clicked)
+            titles.append(clicked.response.edit_message.await_args.kwargs["embed"].title)
+        assert titles == ["3", "3", "0", "0", "1"]
+        assert view.page_button.label == "2/4"
+        assert not view.prev_button.disabled and not view.next_button.disabled
 
     asyncio.run(check())

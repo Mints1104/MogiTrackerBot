@@ -15,6 +15,12 @@ MAX_MOGI_RACES = 12
 TRACK_KIND = "track"
 ROUTE_KIND = "route"
 
+# Mogi statuses. SQL queries spell them out as literals; only COMPLETED mogis count toward stats.
+STATUS_ACTIVE = "ACTIVE"
+STATUS_COMPLETED = "COMPLETED"
+STATUS_CANCELLED = "CANCELLED"
+STATUS_DELETED = "DELETED"
+
 
 TRACK_SEED = [
     ("FO", "Faraway Oasis"),
@@ -71,12 +77,10 @@ TRACK_SEED = [
 
 TRACK_NAMES: dict[str, str] = dict(TRACK_SEED)
 
-TRACK_ALIASES: dict[str, str] = {}
-
-# Indexes from earlier versions that no query needs any more: idx_race_entries_mogi duplicated
-# the unique (mogi_id, race_number) index, and idx_mogis_user_status led with guild_id.
 # Command usage rows are deleted after this long (on startup), so the table doesn't grow forever.
 COMMAND_USAGE_KEEP_DAYS = 365
+# Indexes from earlier versions that no query needs any more: idx_race_entries_mogi duplicated
+# the unique (mogi_id, race_number) index, and idx_mogis_user_status led with guild_id.
 OBSOLETE_INDEXES = ("idx_race_entries_mogi", "idx_mogis_user_status")
 
 _RACE_ENTRY_SELECT = """
@@ -162,7 +166,7 @@ class MogiStatsRow:
     worst_placement: int
     created_at: str
     stopped_at: str | None
-    total_points: int = 0
+    total_points: int
 
 
 @dataclass(frozen=True)
@@ -381,25 +385,23 @@ class Database:
             [(abbr, name, TRACK_KIND) for abbr, name in TRACK_SEED] + route_rows,
         )
 
-        generated_aliases = self._build_generated_aliases()
-        merged_aliases = dict(generated_aliases)
-        merged_aliases.update(TRACK_ALIASES)
+        aliases = self._build_generated_aliases()
 
         conn.execute("DELETE FROM track_aliases")
 
         conn.executemany(
             "INSERT INTO track_aliases (alias, abbr) VALUES (?, ?)",
-            [(alias, abbr) for alias, abbr in merged_aliases.items()],
+            [(alias, abbr) for alias, abbr in aliases.items()],
         )
 
     def _build_generated_aliases(self) -> dict[str, str]:
         aliases: dict[str, str] = {}
         for abbr, full_name in TRACK_SEED:
-            canonical_abbr = _normalize_key(abbr)
+            canonical_abbr = normalize_key(abbr)
             if canonical_abbr:
                 aliases.setdefault(canonical_abbr, abbr)
 
-            canonical_name = _normalize_key(full_name)
+            canonical_name = normalize_key(full_name)
             if canonical_name:
                 aliases.setdefault(canonical_name, abbr)
         return aliases
@@ -409,7 +411,7 @@ class Database:
         duplicate_abbr: set[str] = set()
 
         for abbr, _ in TRACK_SEED:
-            key = _normalize_key(abbr)
+            key = normalize_key(abbr)
             if key in seen_abbr:
                 duplicate_abbr.add(key)
                 continue
@@ -588,7 +590,7 @@ class Database:
                 "SELECT COUNT(*) AS total FROM race_entries WHERE mogi_id = ?",
                 (mogi_id,),
             ).fetchone()["total"]
-            next_status = "COMPLETED" if int(race_count) >= MAX_MOGI_RACES else "CANCELLED"
+            next_status = STATUS_COMPLETED if int(race_count) >= MAX_MOGI_RACES else STATUS_CANCELLED
 
             conn.execute(
                 """
@@ -623,7 +625,7 @@ class Database:
 
     def resolve_track(self, raw_abbr: str) -> tuple[str, str] | None:
         token = raw_abbr.strip()
-        alias_key = _normalize_key(raw_abbr)
+        alias_key = normalize_key(raw_abbr)
 
         with self.connect() as conn:
             row = conn.execute(
@@ -662,7 +664,7 @@ class Database:
             ).fetchone()
             if mogi_row is None:
                 return AddRaceResult(entry=None, reason="missing")
-            if mogi_row["status"] != "ACTIVE":
+            if mogi_row["status"] != STATUS_ACTIVE:
                 return AddRaceResult(entry=None, reason="closed")
 
             race_max = conn.execute(
@@ -1092,5 +1094,6 @@ def _month_bounds_utc(month: str, tz: tzinfo) -> tuple[str, str]:
     )
 
 
-def _normalize_key(value: str) -> str:
+def normalize_key(value: str) -> str:
+    """Uppercase letters and digits only, the form stored in track_aliases ("rMC1" -> "RMC1")."""
     return re.sub(r"[^A-Z0-9]", "", value.upper())

@@ -89,7 +89,6 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 
 - Tracks are seeded from `TRACK_SEED` in `mogi_tracker/database.py`.
 - Aliases are generated automatically from both abbreviation and full name forms.
-- Manual alias overrides can be defined in `TRACK_ALIASES`.
 - Routes are defined in `mogi_tracker/routes.py` (sourced from [mariowiki.com/Route](https://www.mariowiki.com/Route))
   and seeded into the same `tracks` table with `kind = 'route'`.
 

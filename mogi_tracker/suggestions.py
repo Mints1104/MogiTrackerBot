@@ -6,7 +6,7 @@ import difflib
 import re
 from typing import Final
 
-from mogi_tracker.database import TRACK_ALIASES, TRACK_SEED
+from mogi_tracker.database import TRACK_SEED, normalize_key
 
 # Typed chat messages only get a suggestion at or above STRONG_MATCH, so ordinary chat like
 # "gg 2" stays unanswered. Slash commands (clearly meant as entries) go down to WEAK_MATCH.
@@ -20,19 +20,12 @@ MAX_SUGGESTIONS: Final[int] = 3
 MIN_ABBR_TYPO_LENGTH: Final[int] = 3
 
 
-def _key(value: str) -> str:
-    # Same normalisation as the track_aliases table.
-    return re.sub(r"[^A-Z0-9]", "", value.upper())
-
-
 def _build_keys() -> tuple[dict[str, str], dict[str, str]]:
     abbr_keys: dict[str, str] = {}
     name_keys: dict[str, str] = {}
     for abbr, full_name in TRACK_SEED:
-        abbr_keys.setdefault(_key(abbr), abbr)
-        name_keys.setdefault(_key(full_name), abbr)
-    for alias, abbr in TRACK_ALIASES.items():
-        abbr_keys.setdefault(_key(alias), abbr)
+        abbr_keys.setdefault(normalize_key(abbr), abbr)
+        name_keys.setdefault(normalize_key(full_name), abbr)
     return abbr_keys, name_keys
 
 
@@ -69,7 +62,7 @@ def _digits(value: str) -> str:
 
 def suggest_tracks(raw: str, strong_only: bool = False) -> list[str]:
     """Track abbreviations the text probably meant, best first (at most MAX_SUGGESTIONS)."""
-    key = _key(raw)
+    key = normalize_key(raw)
     if not key:
         return []
 

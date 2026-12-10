@@ -9,7 +9,13 @@ from aiohttp import web
 
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.customise import CUSTOMISE_PAGE
-from mogi_tracker.database import MAX_MOGI_RACES, TRACK_SEED, Database, OverlayLook
+from mogi_tracker.database import (
+    MAX_MOGI_RACES,
+    STATUS_ACTIVE,
+    TRACK_SEED,
+    Database,
+    OverlayLook,
+)
 from mogi_tracker.points import placement_points
 from mogi_tracker.routes import ROUTE_ARROW
 
@@ -67,7 +73,7 @@ def build_overlay_state(db: Database, user_id: int) -> dict[str, Any]:
         "mogi": {
             "id": mogi.mogi_id,
             "gamemode": mogi.gamemode,
-            "active": mogi.status == "ACTIVE",
+            "active": mogi.status == STATUS_ACTIVE,
             "races": races,
             "max_races": MAX_MOGI_RACES,
             "total_points": sum(race["points"] for race in races),

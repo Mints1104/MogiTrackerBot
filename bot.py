@@ -23,6 +23,10 @@ from mogi_tracker.database import (
     Database,
     MAX_MOGI_RACES,
     ROUTE_KIND,
+    STATUS_ACTIVE,
+    STATUS_CANCELLED,
+    STATUS_COMPLETED,
+    STATUS_DELETED,
     TRACK_KIND,
     TRACK_NAMES,
     TRACK_SEED,
@@ -70,12 +74,17 @@ MOGI_STATS_PAGE_SIZE: Final[int] = 30
 # 4096-char embed description limit (there are 202 routes).
 TRACK_STATS_PAGE_SIZE: Final[int] = 50
 AUTOCOMPLETE_LIMIT: Final[int] = 25
+# Every track and route as (abbreviation, full name), built once rather than on each autocomplete keystroke.
+ALL_COURSES: Final[list[tuple[str, str]]] = list(TRACK_SEED) + [
+    (route_abbr(origin, destination), route_full_name(origin, destination))
+    for origin, destination in ROUTES
+]
 # Discord caps a select menu at 25 options, so /view_mogi lists mogis 25 at a time.
 MOGI_PICKER_PAGE_SIZE: Final[int] = 25
 MOGI_STATUS_LABELS: Final[dict[str, str]] = {
-    "ACTIVE": "In progress",
-    "COMPLETED": "Completed",
-    "CANCELLED": "Cancelled",
+    STATUS_ACTIVE: "In progress",
+    STATUS_COMPLETED: "Completed",
+    STATUS_CANCELLED: "Cancelled",
 }
 RECENT_RACES_WINDOW: Final[int] = 10
 RECENT_MOGIS_WINDOW: Final[int] = 10
@@ -91,6 +100,8 @@ TYPED_DELETE_RACE: Final[str] = "typed:delete race"
 # How long button views stay usable. The /mogi_stop Undo button also enforces it after a restart.
 BUTTON_TIMEOUT_SECONDS: Final[int] = 300
 ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
+NOT_YOUR_BUTTONS_MESSAGE: Final[str] = "Only the user who ran this command can use these buttons."
+NO_ACTIVE_MOGI_MESSAGE: Final[str] = "You have no active mogi. Start one with /mogi_start."
 # How often the custom status counts are recounted. The presence is only resent when the text
 # changes, so this stays well inside Discord's gateway rate limits.
 STATUS_REFRESH_MINUTES: Final[int] = 1
@@ -234,10 +245,7 @@ class AuthorOnlyView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
-                "Only the user who ran this command can use these buttons.",
-                ephemeral=True, # indicates whether the message can only be seen by the one who used the command.
-            )
+            await interaction.response.send_message(NOT_YOUR_BUTTONS_MESSAGE, ephemeral=True)
             return False
         self.last_interaction = interaction
         return True
@@ -326,9 +334,7 @@ class UndoMogiStopButton(
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message(
-                "Only the user who ran this command can use these buttons.", ephemeral=True
-            )
+            await interaction.response.send_message(NOT_YOUR_BUTTONS_MESSAGE, ephemeral=True)
             return False
         return True
 
@@ -382,15 +388,18 @@ class EmbedPaginationView(AuthorOnlyView):
         self.last_button.disabled = at_end
         self.page_button.label = f"{self.page_index + 1}/{total}"
 
+    async def _show_page(self, interaction: discord.Interaction, index: int) -> None:
+        self.page_index = max(0, min(len(self.pages) - 1, index))
+        self._update_buttons()
+        await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+
     @discord.ui.button(label="<<", style=discord.ButtonStyle.blurple)
     async def first_button(
         self,
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        self.page_index = 0
-        self._update_buttons()
-        await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+        await self._show_page(interaction, 0)
 
     @discord.ui.button(label="<", style=discord.ButtonStyle.secondary)
     async def prev_button(
@@ -398,9 +407,7 @@ class EmbedPaginationView(AuthorOnlyView):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        self.page_index = max(0, self.page_index - 1)
-        self._update_buttons()
-        await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+        await self._show_page(interaction, self.page_index - 1)
 
     @discord.ui.button(label="1/1", style=discord.ButtonStyle.secondary, disabled=True)
     async def page_button(
@@ -416,9 +423,7 @@ class EmbedPaginationView(AuthorOnlyView):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        self.page_index = min(len(self.pages) - 1, self.page_index + 1)
-        self._update_buttons()
-        await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+        await self._show_page(interaction, self.page_index + 1)
 
     @discord.ui.button(label=">>", style=discord.ButtonStyle.blurple)
     async def last_button(
@@ -426,9 +431,7 @@ class EmbedPaginationView(AuthorOnlyView):
         interaction: discord.Interaction,
         _: discord.ui.Button,
     ) -> None:
-        self.page_index = len(self.pages) - 1
-        self._update_buttons()
-        await interaction.response.edit_message(embed=self.pages[self.page_index], view=self)
+        await self._show_page(interaction, len(self.pages) - 1)
 
 
 class MogiPickerView(AuthorOnlyView):
@@ -507,17 +510,19 @@ class MogiPickerView(AuthorOnlyView):
                 description="Start one with /mogi_start.",
                 color=discord.Color.blurple(),
             )
-        mogi_word = "mogi" if total == 1 else "mogis"
-        description = f"{total} {mogi_word} tracked."
+        description = f"{plural(total, 'mogi')} tracked."
         if len(self.pages) > 1:
             first = self.page_index * MOGI_PICKER_PAGE_SIZE + 1
             last = first + len(self.pages[self.page_index]) - 1
-            description = f"{total} {mogi_word} tracked · showing {first}–{last}, newest first."
+            description = f"{plural(total, 'mogi')} tracked · showing {first}–{last}, newest first."
         return discord.Embed(
             title="Pick a mogi to view",
             description=description,
             color=discord.Color.blurple(),
         )
+
+    async def _redraw(self, interaction: discord.Interaction) -> None:
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     async def on_select(self, interaction: discord.Interaction) -> None:
         mogi_id = int(self.select.values[0])
@@ -525,30 +530,30 @@ class MogiPickerView(AuthorOnlyView):
         mogi = next((item for item in self.mogis if item.mogi_id == mogi_id), None)
         if mogi is None:
             self.show_list()
-            await interaction.response.edit_message(embed=self.build_embed(), view=self)
+            await self._redraw(interaction)
             await interaction.followup.send(
                 f"Mogi #{mogi_id} has been deleted, so it's no longer in the list.", ephemeral=True
             )
             return
         self.show_mogi(mogi)
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
     async def on_newer(self, interaction: discord.Interaction) -> None:
         self.reload()
         self.page_index = max(0, self.page_index - 1)
         self.show_list()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
     async def on_older(self, interaction: discord.Interaction) -> None:
         self.reload()
         self.page_index = min(len(self.pages) - 1, self.page_index + 1)
         self.show_list()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
     async def on_back(self, interaction: discord.Interaction) -> None:
         self.reload()
         self.show_list()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
 
 async def send_error_notice(interaction: discord.Interaction) -> None:
@@ -693,7 +698,6 @@ class TrackStatsView(AuthorOnlyView):
         db: Database,
         author_id: int,
         guild_id: int,
-        user_id: int,
         gamemode: int,
         months: list[str],
         initial_month: str,
@@ -703,7 +707,6 @@ class TrackStatsView(AuthorOnlyView):
         self.tz = tz
         self.db = db
         self.guild_id = guild_id
-        self.user_id = user_id
         self.gamemode = gamemode
         self.months = months
         self.month_index = resolve_default_month_index(months, initial_month)
@@ -717,7 +720,7 @@ class TrackStatsView(AuthorOnlyView):
         """Reload the stats for the shown period and kind, starting again from the first page."""
         stats = self.db.get_track_stats_for_user(
             self.guild_id,
-            self.user_id,
+            self.author_id,
             self.gamemode,
             self.kind,
             month=None if self.showing_all_time else self.months[self.month_index],
@@ -770,6 +773,9 @@ class TrackStatsView(AuthorOnlyView):
         embed.set_footer(text=footer)
         return embed
 
+    async def _redraw(self, interaction: discord.Interaction) -> None:
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
     @discord.ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary)
     async def prev_button(
         self,
@@ -778,7 +784,7 @@ class TrackStatsView(AuthorOnlyView):
     ) -> None:
         self.month_index = max(0, self.month_index - 1)
         self.refresh()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
     @discord.ui.button(label="All Time", style=discord.ButtonStyle.blurple)
     async def all_time_button(
@@ -788,7 +794,7 @@ class TrackStatsView(AuthorOnlyView):
     ) -> None:
         self.showing_all_time = not self.showing_all_time
         self.refresh()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
     @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
     async def next_button(
@@ -798,7 +804,7 @@ class TrackStatsView(AuthorOnlyView):
     ) -> None:
         self.month_index = min(len(self.months) - 1, self.month_index + 1)
         self.refresh()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
     @discord.ui.button(label="Routes", style=discord.ButtonStyle.secondary)
     async def kind_button(
@@ -808,7 +814,7 @@ class TrackStatsView(AuthorOnlyView):
     ) -> None:
         self.kind = TRACK_KIND if self.kind == ROUTE_KIND else ROUTE_KIND
         self.refresh()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
     @discord.ui.button(label="◀ Page", style=discord.ButtonStyle.secondary, row=1)
     async def page_prev_button(
@@ -818,7 +824,7 @@ class TrackStatsView(AuthorOnlyView):
     ) -> None:
         self.page_index = max(0, self.page_index - 1)
         self._update_buttons()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
     @discord.ui.button(label="Page ▶", style=discord.ButtonStyle.secondary, row=1)
     async def page_next_button(
@@ -828,7 +834,7 @@ class TrackStatsView(AuthorOnlyView):
     ) -> None:
         self.page_index = min(len(self.pages) - 1, self.page_index + 1)
         self._update_buttons()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await self._redraw(interaction)
 
 
 class MogiTrackerBot(discord.Client):
@@ -932,11 +938,8 @@ class MogiTrackerBot(discord.Client):
             description="End your mogi now. Under 12 races, it's cancelled and won't count toward stats.",
         )
         async def mogi_stop(interaction: discord.Interaction) -> None:
-            active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
+            active = await self.active_mogi_or_reply(interaction, "You have no active mogi to stop.")
             if active is None:
-                await interaction.response.send_message(
-                    "You have no active mogi to stop.", ephemeral=True
-                )
                 return
 
             result = self.db.stop_mogi(active.mogi_id)
@@ -947,7 +950,7 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            if result.status == "COMPLETED":
+            if result.status == STATUS_COMPLETED:
                 await interaction.response.send_message(
                     f"Mogi #{active.mogi_id} completed ({result.race_count}/{MAX_MOGI_RACES} races). "
                     f"See it in /mogi_stats gamemode:{active.gamemode}."
@@ -971,11 +974,8 @@ class MogiTrackerBot(discord.Client):
             track: str,
             placement: Placement,
         ) -> None:
-            active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
+            active = await self.active_mogi_or_reply(interaction)
             if active is None:
-                await interaction.response.send_message(
-                    "You have no active mogi. Start one with /mogi_start.", ephemeral=True
-                )
                 return
 
             replies = self.record_race_entry(active, track, placement)
@@ -989,11 +989,8 @@ class MogiTrackerBot(discord.Client):
         )
         @app_commands.describe(race_number="The race number to delete")
         async def delete_race(interaction: discord.Interaction, race_number: RaceNumber) -> None:
-            active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
+            active = await self.active_mogi_or_reply(interaction)
             if active is None:
-                await interaction.response.send_message(
-                    "You have no active mogi. Start one with /mogi_start.", ephemeral=True
-                )
                 return
 
             await interaction.response.send_message(self.remove_race_entry(active, race_number))
@@ -1014,12 +1011,10 @@ class MogiTrackerBot(discord.Client):
             placement: Placement,
             track: Optional[str] = None,
         ) -> None:
-            active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
+            active = await self.active_mogi_or_reply(
+                interaction, "You have no active mogi. To fix a finished one, use /mogi_edit_race."
+            )
             if active is None:
-                await interaction.response.send_message(
-                    "You have no active mogi. To fix a finished one, use /mogi_edit_race.",
-                    ephemeral=True,
-                )
                 return
 
             edited, reply = self.edit_race_entry(
@@ -1039,7 +1034,7 @@ class MogiTrackerBot(discord.Client):
                     value=mogi.mogi_id,
                 )
                 for mogi in self.db.list_mogi_summaries_for_user(interaction.user.id)
-                if needle in str(mogi.mogi_id) and (include_active or mogi.status != "ACTIVE")
+                if needle in str(mogi.mogi_id) and (include_active or mogi.status != STATUS_ACTIVE)
             ][:AUTOCOMPLETE_LIMIT]
 
         async def mogi_id_autocomplete(
@@ -1071,14 +1066,14 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            if record.status == "DELETED":
+            if record.status == STATUS_DELETED:
                 await interaction.response.send_message(
                     f"Mogi #{mogi_id} is already deleted.",
                     ephemeral=True,
                 )
                 return
 
-            if record.status == "ACTIVE":
+            if record.status == STATUS_ACTIVE:
                 await interaction.response.send_message(
                     f"Mogi #{mogi_id} is still in progress. Run /mogi_stop to end it instead.",
                     ephemeral=True,
@@ -1147,7 +1142,7 @@ class MogiTrackerBot(discord.Client):
                 user_id=interaction.user.id,
                 mogi_id=mogi_id,
             )
-            if mogi is None or mogi.status == "DELETED":
+            if mogi is None or mogi.status == STATUS_DELETED:
                 await interaction.response.send_message(
                     f"I could not find mogi #{mogi_id} for your account.",
                     ephemeral=True,
@@ -1185,7 +1180,7 @@ class MogiTrackerBot(discord.Client):
                     )
                     reason = (
                         f"Mogi #{mogi_id} was cancelled, so it isn't shown."
-                        if record is not None and record.status == "CANCELLED"
+                        if record is not None and record.status == STATUS_CANCELLED
                         else f"I could not find mogi #{mogi_id} for your account."
                     )
                     await interaction.response.send_message(reason, ephemeral=True)
@@ -1221,7 +1216,6 @@ class MogiTrackerBot(discord.Client):
                 db=self.db,
                 author_id=interaction.user.id,
                 guild_id=interaction.guild_id or DM_GUILD_ID,
-                user_id=interaction.user.id,
                 gamemode=gamemode,
                 months=months,
                 initial_month=current_month_key(tz),
@@ -1245,7 +1239,7 @@ class MogiTrackerBot(discord.Client):
             )
             if not stats:
                 await interaction.response.send_message(
-                    f"No completed {gamemode}p mogis found yet. Finish one first, then try /mogi_stats.",
+                    no_completed_mogis_message(gamemode, "mogi_stats"),
                     ephemeral=True,
                 )
                 return
@@ -1324,7 +1318,7 @@ class MogiTrackerBot(discord.Client):
             )
             if not stats:
                 await interaction.response.send_message(
-                    f"No completed {gamemode}p mogis found yet. Finish one first, then try /mogi_history.",
+                    no_completed_mogis_message(gamemode, "mogi_history"),
                     ephemeral=True,
                 )
                 return
@@ -1358,7 +1352,7 @@ class MogiTrackerBot(discord.Client):
             mogis = self.db.get_mogi_stats_for_user(guild_id, interaction.user.id, gamemode)
             if not mogis:
                 await interaction.response.send_message(
-                    f"No completed {gamemode}p mogis found yet. Finish one first, then try /profile.",
+                    no_completed_mogis_message(gamemode, "profile"),
                     ephemeral=True,
                 )
                 return
@@ -1574,9 +1568,6 @@ class MogiTrackerBot(discord.Client):
             self.count_command_use(TYPED_EDIT_RACE, message.author.id)
             return
 
-        if match is None:
-            return
-
         raw_course, placement_text = match.groups()
         replies = self.record_race_entry(
             active, raw_course, int(placement_text), ignore_unknown=True
@@ -1587,6 +1578,15 @@ class MogiTrackerBot(discord.Client):
         for extra in replies[1:]:
             await message.channel.send(extra)
         self.count_command_use(TYPED_RACE, message.author.id)
+
+    async def active_mogi_or_reply(
+        self, interaction: discord.Interaction, no_mogi_message: str = NO_ACTIVE_MOGI_MESSAGE
+    ) -> ActiveMogi | None:
+        """The user's active mogi. When there is none, replies with no_mogi_message and returns None."""
+        active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
+        if active is None:
+            await interaction.response.send_message(no_mogi_message, ephemeral=True)
+        return active
 
     def record_race_entry(
         self,
@@ -1615,19 +1615,19 @@ class MogiTrackerBot(discord.Client):
         add_result = self.db.add_race_entry(active.mogi_id, track_abbr, placement)
         if add_result.entry is None:
             if add_result.reason == "limit":
-                return ["This mogi already has 12 races recorded. No additional races can be added."]
+                return [
+                    f"This mogi already has {MAX_MOGI_RACES} races recorded. "
+                    "No additional races can be added."
+                ]
             if add_result.reason == "closed":
                 return ["This mogi is already closed. Start a new one with /mogi_start."]
             return ["Could not record this race. Please try again."]
 
         entry = add_result.entry
-        replies = [
-            format_entry_confirmation(entry, self.db.list_entries(active.mogi_id), active.gamemode)
-        ]
+        entries = self.db.list_entries(active.mogi_id)
+        replies = [format_entry_confirmation(entry, entries, active.gamemode)]
         if entry.race_number == MAX_MOGI_RACES:
-            entries = self.db.list_entries(active.mogi_id)
             total = total_points(active.gamemode, [item.placement for item in entries])
-
             self.db.stop_mogi(active.mogi_id)
             replies.append(
                 "\n".join(
@@ -1697,11 +1697,13 @@ def format_entry_confirmation(entry: RaceEntry, entries: list[RaceEntry], gamemo
         "",
         "Races",
     ]
-
-    lines.extend(
-        f"{item.race_number}: {ordinal(item.placement)} ({item.track_abbr})" for item in entries
-    )
+    lines.extend(format_race_lines(entries))
     return "\n".join(lines)
+
+
+def format_race_lines(entries: list[RaceEntry]) -> list[str]:
+    """One "3: 1st (rMC1)" line per race."""
+    return [f"{item.race_number}: {ordinal(item.placement)} ({item.track_abbr})" for item in entries]
 
 
 def overlay_customise_notice(db: Database, user_id: int) -> str | None:
@@ -1715,9 +1717,7 @@ def overlay_customise_notice(db: Database, user_id: int) -> str | None:
 
 def format_mogi_race_history(mogi_id: int, entries: list[RaceEntry]) -> str:
     lines = [f"Mogi #{mogi_id}", "Races"]
-    lines.extend(
-        f"{item.race_number}: {ordinal(item.placement)} ({item.track_abbr})" for item in entries
-    )
+    lines.extend(format_race_lines(entries))
     return "\n".join(lines)
 
 
@@ -1805,17 +1805,24 @@ def format_race_edit_confirmation(mogi_id: int, result: RaceEntry) -> str:
     )
 
 
+def plural(count: int, noun: str) -> str:
+    """A count with its noun, e.g. "1 race" or "1,234 mogis"."""
+    return f"{count:,} {noun}" if count == 1 else f"{count:,} {noun}s"
+
+
+def no_completed_mogis_message(gamemode: int, command: str) -> str:
+    """The reply for a stats command when the user has no completed mogis in that gamemode."""
+    return f"No completed {gamemode}p mogis found yet. Finish one first, then try /{command}."
+
+
 def format_mogi_and_race_counts(mogis: int, races: int) -> str:
-    mogi_word = "mogi" if mogis == 1 else "mogis"
-    race_word = "race" if races == 1 else "races"
-    return f"{mogis:,} {mogi_word} and {races:,} {race_word}"
+    return f"{plural(mogis, 'mogi')} and {plural(races, 'race')}"
 
 
 def format_mogi_cancelled_message(mogi_id: int, race_count: int) -> str:
-    race_word = "race" if race_count == 1 else "races"
     return "\n".join(
         [
-            f"Mogi #{mogi_id} cancelled after {race_count} {race_word}. "
+            f"Mogi #{mogi_id} cancelled after {plural(race_count, 'race')}. "
             "Cancelled mogis don't count toward your stats.",
             "Stopped it by mistake? Click **Undo** to carry on.",
         ]
@@ -1845,7 +1852,7 @@ def format_track_stats_lines(stats: list[TrackStatsRow], label: str = "Track") -
         return []
 
     track_width = max(len(label), max(len(item.track_abbr) for item in stats))
-    avg_width = max(len("Avg"), 5)
+    avg_width = 5  # fits "12.00"
     count_width = max(len("Count"), max(len(str(item.races)) for item in stats))
     best_width = max(len("Best"), max(len(str(item.best_placement)) for item in stats))
     worst_width = max(len("Worst"), max(len(str(item.worst_placement)) for item in stats))
@@ -1871,7 +1878,7 @@ def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
         return []
 
     mogi_width = max(len("Mogi"), max(len(str(item.mogi_id)) for item in stats))
-    avg_width = max(len("Avg"), 5)
+    avg_width = 5  # fits "12.00"
     best_width = max(len("Best"), max(len(str(item.best_placement)) for item in stats))
     worst_width = max(len("Worst"), max(len(str(item.worst_placement)) for item in stats))
     points_width = max(len("Pts"), max(len(str(item.total_points)) for item in stats))
@@ -1927,13 +1934,8 @@ def format_track_history_summary(points: list[TrackHistoryPoint]) -> str:
     if len(placements) > RECENT_RACES_WINDOW:
         recent = placements[-RECENT_RACES_WINDOW:]
         recent_avg = sum(recent) / len(recent)
-        delta = round(overall - recent_avg, 2)
-        if delta > 0:
-            trend = f"{delta:.2f} better than overall"
-        elif delta < 0:
-            trend = f"{-delta:.2f} worse than overall"
-        else:
-            trend = "same as overall"
+        # A lower placement is better.
+        trend = format_trend(overall - recent_avg, decimals=2)
         lines.append(f"Last {RECENT_RACES_WINDOW} average: {recent_avg:.2f} ({trend})")
 
     lines.append(f"Played: {points[0].played_at[:10]} → {points[-1].played_at[:10]}")
@@ -1970,14 +1972,18 @@ def format_recent_points_trend(points: list[int]) -> str | None:
     recent = points[-RECENT_MOGIS_WINDOW:]
     recent_avg = sum(recent) / len(recent)
     # Unlike placements, more points is better.
-    delta = round(recent_avg - overall, 1)
-    if delta > 0:
-        trend = f"{delta:.1f} better than overall"
-    elif delta < 0:
-        trend = f"{-delta:.1f} worse than overall"
-    else:
-        trend = "same as overall"
+    trend = format_trend(recent_avg - overall, decimals=1)
     return f"Last {RECENT_MOGIS_WINDOW} average: {recent_avg:.1f} pts ({trend})"
+
+
+def format_trend(improvement: float, decimals: int) -> str:
+    """How a recent average compares with the overall one. A positive improvement is better."""
+    delta = round(improvement, decimals)
+    if delta > 0:
+        return f"{delta:.{decimals}f} better than overall"
+    if delta < 0:
+        return f"{-delta:.{decimals}f} worse than overall"
+    return "same as overall"
 
 
 def discord_date(timestamp: str, style: str = "d") -> str:
@@ -2073,13 +2079,9 @@ def match_course_choices(query: str, limit: int = AUTOCOMPLETE_LIMIT) -> list[tu
         ]
 
     needle = query.strip().lower()
-    courses = list(TRACK_SEED) + [
-        (route_abbr(origin, destination), route_full_name(origin, destination))
-        for origin, destination in ROUTES
-    ]
     matches = [
         (abbr, name)
-        for abbr, name in courses
+        for abbr, name in ALL_COURSES
         if needle in abbr.lower() or needle in name.lower()
     ]
     matches.sort(
@@ -2128,11 +2130,7 @@ def build_help_embeds() -> list[discord.Embed]:
 
 def format_status(mogis: int, servers: int, users: int) -> str:
     """The bot's custom status, e.g. "Tracked 1,234 mogis · 12 servers · 40 users"."""
-
-    def count(value: int, noun: str) -> str:
-        return f"{value:,} {noun}" if value == 1 else f"{value:,} {noun}s"
-
-    return f"Tracked {count(mogis, 'mogi')} · {count(servers, 'server')} · {count(users, 'user')}"
+    return f"Tracked {plural(mogis, 'mogi')} · {plural(servers, 'server')} · {plural(users, 'user')}"
 
 
 def chunk_items(items: list[T], page_size: int) -> list[list[T]]:

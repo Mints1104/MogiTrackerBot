@@ -11,7 +11,10 @@ from bot import (
     chunk_items,
     current_month_key,
     discord_date,
+    format_mogi_and_race_counts,
+    format_mogi_cancelled_message,
     format_status,
+    format_trend,
     format_month_label,
     format_mogi_history_summary,
     format_delete_all_confirmation,
@@ -19,6 +22,7 @@ from bot import (
     format_track_history_summary,
     format_track_stats_lines,
     match_course_choices,
+    plural,
     resolve_default_month_index,
 )
 from mogi_tracker.database import (
@@ -307,3 +311,21 @@ def test_format_status_counts_with_separators_and_singulars() -> None:
     assert format_status(1234, 12, 40) == "Tracked 1,234 mogis · 12 servers · 40 users"
     assert format_status(1, 1, 1) == "Tracked 1 mogi · 1 server · 1 user"
     assert format_status(0, 0, 0) == "Tracked 0 mogis · 0 servers · 0 users"
+
+
+def test_plural_adds_s_and_thousands_separators() -> None:
+    assert plural(0, "race") == "0 races"
+    assert plural(1, "race") == "1 race"
+    assert plural(1234, "mogi") == "1,234 mogis"
+    assert format_mogi_and_race_counts(1, 2) == "1 mogi and 2 races"
+    assert format_mogi_cancelled_message(5, 1).startswith("Mogi #5 cancelled after 1 race. ")
+
+
+def test_format_trend_rounds_before_choosing_the_wording() -> None:
+    assert format_trend(1.5, decimals=2) == "1.50 better than overall"
+    assert format_trend(-0.25, decimals=1) == "0.2 worse than overall"
+    # Rounds to 0.0 at one decimal, so no "0.0 worse"; at two decimals the same gap shows.
+    assert format_trend(-0.04, decimals=1) == "same as overall"
+    assert format_trend(-0.04, decimals=2) == "0.04 worse than overall"
+    # Too small to show at this precision, so it reads as no change rather than "0.00 better".
+    assert format_trend(0.004, decimals=2) == "same as overall"
