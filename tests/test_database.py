@@ -3,7 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from mogi_tracker.database import Database, MAX_MOGI_RACES
+from mogi_tracker.database import (
+    MAX_MOGI_RACES,
+    TRACK_SEED,
+    Database,
+    generated_aliases,
+    normalize_key,
+)
 
 
 def build_db(tmp_path: Path, name: str = "test.db") -> Database:
@@ -68,6 +74,34 @@ def test_delete_race_entry_renumbers_following_races(tmp_path: Path) -> None:
 
     assert deleted is True
     assert [(e.race_number, e.track_abbr) for e in entries] == [(1, "rMC"), (2, "BC")]
+
+
+def test_delete_race_entry_reports_a_missing_race_and_changes_nothing(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(1, 31, 12)
+    db.add_race_entry(mogi_id, "rMC", 3)
+    db.add_race_entry(mogi_id, "PS", 5)
+
+    assert db.delete_race_entry(mogi_id, 3) is False
+    assert [(e.race_number, e.track_abbr) for e in db.list_entries(mogi_id)] == [
+        (1, "rMC"),
+        (2, "PS"),
+    ]
+
+
+def test_track_seed_keys_never_point_at_two_tracks() -> None:
+    """Each normalised abbreviation and full name must name one track, or an alias would
+    silently resolve to whichever track came first in TRACK_SEED."""
+    abbrs = [abbr for abbr, _ in TRACK_SEED]
+    # The same abbreviation listed twice would quietly keep only the last full name.
+    assert len(abbrs) == len(set(abbrs))
+    owners: dict[str, set[str]] = {}
+    for abbr, full_name in TRACK_SEED:
+        for key in {normalize_key(abbr), normalize_key(full_name)}:
+            if key:  # generated_aliases() skips empty keys too
+                owners.setdefault(key, set()).add(abbr)
+    assert {key: owner for key, owner in owners.items() if len(owner) > 1} == {}
+    assert set(generated_aliases()) == set(owners)
 
 
 def test_track_stats_uses_completed_mogis_only(tmp_path: Path) -> None:

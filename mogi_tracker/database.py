@@ -4,7 +4,6 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
-import logging
 import re
 import secrets
 
@@ -370,8 +369,6 @@ class Database:
         )
 
     def _seed_tracks(self, conn: sqlite3.Connection) -> None:
-        self._warn_on_problematic_seeds()
-
         route_rows = [
             (route_abbr(origin, destination), route_full_name(origin, destination), ROUTE_KIND)
             for origin, destination in ROUTES
@@ -385,57 +382,15 @@ class Database:
             [(abbr, name, TRACK_KIND) for abbr, name in TRACK_SEED] + route_rows,
         )
 
-        aliases = self._build_generated_aliases()
-
         conn.execute("DELETE FROM track_aliases")
-
         conn.executemany(
             "INSERT INTO track_aliases (alias, abbr) VALUES (?, ?)",
-            [(alias, abbr) for alias, abbr in aliases.items()],
+            list(generated_aliases().items()),
         )
-
-    def _build_generated_aliases(self) -> dict[str, str]:
-        aliases: dict[str, str] = {}
-        for abbr, full_name in TRACK_SEED:
-            canonical_abbr = normalize_key(abbr)
-            if canonical_abbr:
-                aliases.setdefault(canonical_abbr, abbr)
-
-            canonical_name = normalize_key(full_name)
-            if canonical_name:
-                aliases.setdefault(canonical_name, abbr)
-        return aliases
-
-    def _warn_on_problematic_seeds(self) -> None:
-        seen_abbr: set[str] = set()
-        duplicate_abbr: set[str] = set()
-
-        for abbr, _ in TRACK_SEED:
-            key = normalize_key(abbr)
-            if key in seen_abbr:
-                duplicate_abbr.add(key)
-                continue
-            seen_abbr.add(key)
-
-        if duplicate_abbr:
-            logging.warning(
-                "Duplicate normalized track abbreviations detected in TRACK_SEED: %s",
-                ", ".join(sorted(duplicate_abbr)),
-            )
 
     def get_active_mogi(self, guild_id: int, user_id: int) -> ActiveMogi | None:
         with self.connect() as conn:
-            row = conn.execute(
-                """
-                SELECT id, gamemode
-                FROM mogis
-                WHERE user_id = ?
-                  AND status = 'ACTIVE'
-                ORDER BY id DESC
-                LIMIT 1
-                """,
-                (str(user_id),),
-            ).fetchone()
+            row = _active_mogi_row(conn, user_id)
         if row is None:
             return None
         return ActiveMogi(mogi_id=row["id"], gamemode=row["gamemode"])
@@ -544,18 +499,7 @@ class Database:
     ) -> tuple[int, bool]:
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            active = conn.execute(
-                """
-                SELECT id
-                FROM mogis
-                WHERE user_id = ?
-                  AND status = 'ACTIVE'
-                ORDER BY id DESC
-                LIMIT 1
-                """,
-                (str(user_id),),
-            ).fetchone()
-
+            active = _active_mogi_row(conn, user_id)
             if active is not None:
                 return int(active["id"]), False
 
@@ -608,10 +552,7 @@ class Database:
         another mogi since (one active mogi per user) or it's no longer cancelled."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            if conn.execute(
-                "SELECT 1 FROM mogis WHERE user_id = ? AND status = 'ACTIVE' LIMIT 1",
-                (str(user_id),),
-            ).fetchone():
+            if _active_mogi_row(conn, user_id) is not None:
                 return False
             updated = conn.execute(
                 """
@@ -632,17 +573,17 @@ class Database:
                 "SELECT abbr, full_name FROM tracks WHERE UPPER(abbr) = UPPER(?)", (token,)
             ).fetchone()
             if row is None:
-                alias_row = conn.execute(
-                    "SELECT abbr FROM track_aliases WHERE alias = ?", (alias_key,)
-                ).fetchone()
-                if alias_row is None:
-                    return None
                 row = conn.execute(
-                    "SELECT abbr, full_name FROM tracks WHERE abbr = ?",
-                    (alias_row["abbr"],),
+                    """
+                    SELECT tracks.abbr, tracks.full_name
+                    FROM track_aliases
+                    JOIN tracks ON tracks.abbr = track_aliases.abbr
+                    WHERE track_aliases.alias = ?
+                    """,
+                    (alias_key,),
                 ).fetchone()
-                if row is None:
-                    return None
+        if row is None:
+            return None
         return row["abbr"], row["full_name"]
 
     def add_race_entry(
@@ -774,27 +715,17 @@ class Database:
     def delete_race_entry(self, mogi_id: int, race_number: int) -> bool:
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            existing = conn.execute(
-                """
-                SELECT id
-                FROM race_entries
-                WHERE mogi_id = ?
-                  AND race_number = ?
-                LIMIT 1
-                """,
-                (mogi_id, race_number),
-            ).fetchone()
-            if existing is None:
-                return False
-
-            conn.execute(
+            deleted = conn.execute(
                 """
                 DELETE FROM race_entries
                 WHERE mogi_id = ?
                   AND race_number = ?
                 """,
                 (mogi_id, race_number),
-            )
+            ).rowcount
+            if deleted == 0:
+                return False
+
             conn.execute(
                 """
                 UPDATE race_entries
@@ -1092,6 +1023,32 @@ def _month_bounds_utc(month: str, tz: tzinfo) -> tuple[str, str]:
         start.astimezone(timezone.utc).isoformat(),
         end.astimezone(timezone.utc).isoformat(),
     )
+
+
+def _active_mogi_row(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row | None:
+    """The user's active mogi (id, gamemode), if any. There is at most one per user."""
+    return conn.execute(
+        """
+        SELECT id, gamemode
+        FROM mogis
+        WHERE user_id = ?
+          AND status = 'ACTIVE'
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (str(user_id),),
+    ).fetchone()
+
+
+def generated_aliases() -> dict[str, str]:
+    """Every track's abbreviation and full name, normalised, mapped to its abbreviation.
+    tests/test_database.py checks that no two tracks share a key."""
+    aliases: dict[str, str] = {}
+    for abbr, full_name in TRACK_SEED:
+        for key in (normalize_key(abbr), normalize_key(full_name)):
+            if key:
+                aliases.setdefault(key, abbr)
+    return aliases
 
 
 def normalize_key(value: str) -> str:

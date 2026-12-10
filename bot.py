@@ -907,7 +907,7 @@ class MogiTrackerBot(discord.Client):
             gamemode: Gamemode,
         ) -> None:
             mogi_id, created = self.db.create_mogi_or_get_active(
-                guild_id=interaction.guild_id or DM_GUILD_ID,
+                guild_id=guild_or_dm(interaction),
                 user_id=interaction.user.id,
                 gamemode=gamemode,
             )
@@ -1055,7 +1055,7 @@ class MogiTrackerBot(discord.Client):
         async def delete_mogi(interaction: discord.Interaction, mogi: int) -> None:
             mogi_id = mogi
             record = self.db.get_mogi_for_user(
-                guild_id=interaction.guild_id or DM_GUILD_ID,
+                guild_id=guild_or_dm(interaction),
                 user_id=interaction.user.id,
                 mogi_id=mogi_id,
             )
@@ -1081,7 +1081,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             deleted = self.db.soft_delete_mogi_for_user(
-                guild_id=interaction.guild_id or DM_GUILD_ID,
+                guild_id=guild_or_dm(interaction),
                 user_id=interaction.user.id,
                 mogi_id=mogi_id,
             )
@@ -1138,7 +1138,7 @@ class MogiTrackerBot(discord.Client):
             track: Optional[str] = None,
         ) -> None:
             mogi = self.db.get_mogi_for_user(
-                guild_id=interaction.guild_id or DM_GUILD_ID,
+                guild_id=guild_or_dm(interaction),
                 user_id=interaction.user.id,
                 mogi_id=mogi_id,
             )
@@ -1176,7 +1176,7 @@ class MogiTrackerBot(discord.Client):
                 mogi = next((item for item in mogis if item.mogi_id == mogi_id), None)
                 if mogi is None:
                     record = self.db.get_mogi_for_user(
-                        interaction.guild_id or DM_GUILD_ID, interaction.user.id, mogi_id
+                        guild_or_dm(interaction), interaction.user.id, mogi_id
                     )
                     reason = (
                         f"Mogi #{mogi_id} was cancelled, so it isn't shown."
@@ -1200,7 +1200,7 @@ class MogiTrackerBot(discord.Client):
         ) -> None:
             tz = self.user_timezone(interaction.user.id)
             months = self.db.get_track_stats_months_for_user(
-                interaction.guild_id or DM_GUILD_ID,
+                guild_or_dm(interaction),
                 interaction.user.id,
                 gamemode,
                 tz=tz,
@@ -1215,7 +1215,7 @@ class MogiTrackerBot(discord.Client):
             view = TrackStatsView(
                 db=self.db,
                 author_id=interaction.user.id,
-                guild_id=interaction.guild_id or DM_GUILD_ID,
+                guild_id=guild_or_dm(interaction),
                 gamemode=gamemode,
                 months=months,
                 initial_month=current_month_key(tz),
@@ -1233,7 +1233,7 @@ class MogiTrackerBot(discord.Client):
             gamemode: Gamemode,
         ) -> None:
             stats = self.db.get_mogi_stats_for_user(
-                interaction.guild_id or DM_GUILD_ID,
+                guild_or_dm(interaction),
                 interaction.user.id,
                 gamemode,
             )
@@ -1274,7 +1274,7 @@ class MogiTrackerBot(discord.Client):
                 return
 
             points = self.db.get_track_history_for_user(
-                interaction.guild_id or DM_GUILD_ID,
+                guild_or_dm(interaction),
                 interaction.user.id,
                 gamemode,
                 track_abbr,
@@ -1312,7 +1312,7 @@ class MogiTrackerBot(discord.Client):
             gamemode: Gamemode,
         ) -> None:
             stats = self.db.get_mogi_stats_for_user(
-                interaction.guild_id or DM_GUILD_ID,
+                guild_or_dm(interaction),
                 interaction.user.id,
                 gamemode,
             )
@@ -1348,7 +1348,7 @@ class MogiTrackerBot(discord.Client):
             interaction: discord.Interaction,
             gamemode: Gamemode,
         ) -> None:
-            guild_id = interaction.guild_id or DM_GUILD_ID
+            guild_id = guild_or_dm(interaction)
             mogis = self.db.get_mogi_stats_for_user(guild_id, interaction.user.id, gamemode)
             if not mogis:
                 await interaction.response.send_message(
@@ -1583,7 +1583,7 @@ class MogiTrackerBot(discord.Client):
         self, interaction: discord.Interaction, no_mogi_message: str = NO_ACTIVE_MOGI_MESSAGE
     ) -> ActiveMogi | None:
         """The user's active mogi. When there is none, replies with no_mogi_message and returns None."""
-        active = self.db.get_active_mogi(interaction.guild_id or DM_GUILD_ID, interaction.user.id)
+        active = self.db.get_active_mogi(guild_or_dm(interaction), interaction.user.id)
         if active is None:
             await interaction.response.send_message(no_mogi_message, ephemeral=True)
         return active
@@ -1803,6 +1803,11 @@ def format_race_edit_confirmation(mogi_id: int, result: RaceEntry) -> str:
             f"Stored as: {result.track_abbr}",
         ]
     )
+
+
+def guild_or_dm(interaction: discord.Interaction) -> int:
+    """The guild ID the database methods take: the interaction's server, or DM_GUILD_ID in DMs."""
+    return interaction.guild_id or DM_GUILD_ID
 
 
 def plural(count: int, noun: str) -> str:

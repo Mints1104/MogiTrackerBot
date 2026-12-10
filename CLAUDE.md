@@ -53,7 +53,7 @@ rm -rf .pytest_tmp
   3.9 (e.g. matplotlib 3.9.4 is the last release for 3.9).
 - Users are scoped globally by `user_id`; the `guild_id` parameters on DB methods are kept for API shape
   but not used in queries. One active mogi per user. In DMs there is no guild, so callers pass
-  `interaction.guild_id or DM_GUILD_ID` (0).
+  `guild_or_dm(interaction)` (`DM_GUILD_ID`, 0, in DMs).
 - The bot works in guilds, DMs, and as a user-installed app (commands allow those contexts in global
   sync mode only; Discord rejects contexts on guild-scoped commands). User-installed apps never receive
   channel messages, so every typed interaction needs a slash-command equivalent (`/race`, `/edit_race`,

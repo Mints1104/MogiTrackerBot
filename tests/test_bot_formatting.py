@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from bot import (
     ENTRY_PATTERN,
@@ -21,6 +22,7 @@ from bot import (
     format_mogi_stats_lines,
     format_track_history_summary,
     format_track_stats_lines,
+    guild_or_dm,
     match_course_choices,
     plural,
     resolve_default_month_index,
@@ -329,3 +331,8 @@ def test_format_trend_rounds_before_choosing_the_wording() -> None:
     assert format_trend(-0.04, decimals=2) == "0.04 worse than overall"
     # Too small to show at this precision, so it reads as no change rather than "0.00 better".
     assert format_trend(0.004, decimals=2) == "same as overall"
+
+
+def test_guild_or_dm_uses_zero_outside_servers() -> None:
+    assert guild_or_dm(SimpleNamespace(guild_id=None)) == 0
+    assert guild_or_dm(SimpleNamespace(guild_id=1234)) == 1234

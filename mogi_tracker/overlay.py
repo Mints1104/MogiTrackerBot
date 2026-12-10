@@ -250,9 +250,9 @@ OVERLAY_PAGE = """<!doctype html>
 </div>
 <script>
 const params = new URLSearchParams(location.search);
-const hideIdle = params.get("idle") === "hide" && !params.has("preview");
 // ?preview is the customise page's iframe: sample races, styled by that page instead of the bot.
 const preview = params.has("preview");
+const hideIdle = params.get("idle") === "hide" && !preview;
 const DEFAULT_LOOK = { style: "classic", opacity: null, show_points: true };
 
 // Applies the saved settings. Anything set in the URL wins over them: ?newui, ?points, ?opacity.
