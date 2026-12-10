@@ -13,9 +13,9 @@ Website: [mogitracker.com](https://mogitracker.com)
 - Confirmation output with race points, the mogi's running points total, and accumulated race history
 - `/mogi_stop` — ends your mogi; under 12 races it's cancelled (not counted), with an Undo button
 - `/race`, `/edit_race` and `/delete_race` — slash-command race entry that works anywhere the app can be used
-- `/mogi_delete`
+- `/delete_mogi` — pick a finished mogi from a list (date, score, average) to delete it
 - `/delete_all_mogis` (irreversible: deletes all of your mogis and race history, after asking you to confirm)
-- `/mogi_edit_race`
+- `/mogi_edit_race` — fix a race in a finished mogi (`/edit_race` is for your current one)
 - `/view_mogi` — pick a mogi from a menu (date, score, average; newest first, 25 per page; cancelled mogis
   are left out) to see its races, points per race, and best and worst finish; `mogi_id` (with autocomplete)
   jumps straight to one

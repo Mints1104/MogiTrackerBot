@@ -488,3 +488,32 @@ def test_mogi_picker_reloads_mogis_changed_while_the_menu_is_open(tmp_path: Path
         interaction.followup.send.assert_awaited_once()
 
     asyncio.run(check())
+
+
+def test_delete_mogi_lists_only_finished_mogis(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    done_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(done_id, "FO", 1)
+    db.stop_mogi(done_id)
+    active_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        assert client.tree.get_command("mogi_delete") is None
+        command = client.tree.get_command("delete_mogi")
+        autocomplete = command._params["mogi"].autocomplete
+
+        choices = await autocomplete(fake_interaction(), "")
+        assert [choice.value for choice in choices] == [done_id]
+
+        refused = fake_interaction()
+        await command.callback(refused, active_id)
+        assert "/mogi_stop" in refused.response.send_message.await_args.args[0]
+
+        deleted = fake_interaction()
+        await command.callback(deleted, done_id)
+        assert deleted.response.send_message.await_args.args[0].startswith(f"Deleted mogi #{done_id}.")
+
+    asyncio.run(check())

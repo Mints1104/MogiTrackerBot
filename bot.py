@@ -122,102 +122,102 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="mogi_start",
         usage="/mogi_start gamemode:<12|24>",
-        use_case="Starts a new mogi session for you. Works in servers and in DMs with the bot.",
+        use_case="Starts tracking a new mogi. Works in servers and in DMs with the bot.",
     ),
     HelpCommandInfo(
         name="mogi_stop",
         usage="/mogi_stop",
-        use_case="Ends your mogi now. With fewer than 12 races it's cancelled and won't count toward your stats; an Undo button lets you carry on if it was a mistake.",
+        use_case="Ends your mogi. Under 12 races it's cancelled and won't count toward your stats, with an Undo button in case it was a mistake.",
     ),
     HelpCommandInfo(
         name="race",
         usage="/race track:<track|route> placement:<p>",
-        use_case="Records a race in your active mogi. Works anywhere, including servers where the bot is only installed on your account.",
+        use_case="Adds a race to your current mogi. Use it wherever typing a race gets no reply.",
     ),
     HelpCommandInfo(
         name="delete_race",
         usage="/delete_race race_number:<n>",
-        use_case="Removes a race from your active mogi and renumbers the races after it.",
+        use_case="Removes a race from your current mogi. Later races move up a number.",
     ),
     HelpCommandInfo(
         name="edit_race",
         usage="/edit_race race_number:<n> placement:<p> [track:<track|route>]",
-        use_case="Fixes a race in your active mogi: changes its placement, and its track if you give one.",
+        use_case="Fixes a race in your current mogi: its placement, and its track if you give one.",
     ),
     HelpCommandInfo(
-        name="mogi_delete",
-        usage="/mogi_delete mogi_id:<id>",
-        use_case="Deletes one of your mogis by ID.",
+        name="delete_mogi",
+        usage="/delete_mogi mogi:<pick from list>",
+        use_case="Deletes a finished mogi, picked from a list, so it no longer counts toward your stats.",
     ),
     HelpCommandInfo(
         name="delete_all_mogis",
         usage="/delete_all_mogis",
-        use_case="Permanently deletes ALL of your mogis and race history, after asking you to confirm. To end your current mogi, use /mogi_stop.",
+        use_case="Permanently deletes ALL your mogis and races, after asking you to confirm. To end your current mogi, use /mogi_stop instead.",
     ),
     HelpCommandInfo(
         name="mogi_edit_race",
         usage="/mogi_edit_race mogi_id:<id> race_number:<n> placement:<p> [track:<track|route>]",
-        use_case="Edits a specific race entry in one of your mogis. The track can also be a route, e.g. WS -> rKTB.",
+        use_case="Fixes a race in a finished mogi. For your current mogi, use /edit_race.",
     ),
     HelpCommandInfo(
         name="view_mogi",
         usage="/view_mogi [mogi_id:<id>]",
-        use_case="Opens a menu of your active and completed mogis (newest first, 25 per page) with each one's date, score and average. Pick one to see its races, points and best and worst finish. mogi_id jumps straight to one.",
+        use_case="Pick one of your mogis from a list to see its races, points, and best and worst finish.",
     ),
     HelpCommandInfo(
         name="track_stats",
-        usage="/track_stats gamemode:<12|24> ",
-        use_case="Shows placement by track, month by month. Buttons page between months, switch to All Time, or flip between Tracks and Routes. Lists over 50 rows get page buttons.",
+        usage="/track_stats gamemode:<12|24>",
+        use_case="Your average, best and worst placement on each track, by month or all time. Buttons switch between tracks and routes.",
     ),
     HelpCommandInfo(
         name="track_history",
         usage="/track_history track:<track|route> gamemode:<12|24>",
-        use_case="Graphs your placements on one track or route over time, with a 5-race moving average.",
+        use_case="A graph of your placements on one track or route over time.",
     ),
     HelpCommandInfo(
         name="mogi_stats",
-        usage="/mogi_stats gamemode:<12|24> ",
-        use_case="Shows per-mogi performance and total points, 30 per page. Opens on your latest mogis; use the buttons to page back.",
+        usage="/mogi_stats gamemode:<12|24>",
+        use_case="Your points and placements in each completed mogi, starting with the latest.",
     ),
     HelpCommandInfo(
         name="mogi_history",
         usage="/mogi_history gamemode:<12|24>",
-        use_case="Graphs your points per mogi over time, with a 5-mogi moving average.",
+        use_case="A graph of your points per mogi over time.",
     ),
     HelpCommandInfo(
         name="profile",
         usage="/profile gamemode:<12|24>",
-        use_case="Sums up your completed mogis: average points and placement, best mogi, recent results, and your best and worst tracks (3+ races).",
+        use_case="A summary of your completed mogis: average points, best mogi, recent results, and your best and worst tracks.",
     ),
     HelpCommandInfo(
         name="overlay",
         usage="/overlay [new_link:<true|false>]",
-        use_case="Gives you a private link to a live OBS overlay of your current mogi: track icons, placements, and running points. Also links to a page for customising how it looks.",
+        use_case="Your private link to a live OBS overlay of your current mogi, plus a page to change how it looks.",
     ),
     HelpCommandInfo(
         name="timezone",
         usage="/timezone [zone:<name>]",
-        use_case="Sets the timezone /track_stats uses to group mogis by month, e.g. Europe/London. Without a zone, shows your current one (UTC by default).",
+        use_case="Sets your timezone, so /track_stats months start at your midnight. Leave it out to see your current one (UTC by default).",
     ),
     HelpCommandInfo(
         name="race entry",
         usage="<track> <placement>  e.g.  rMC 3",
-        use_case="During active mogi, records a race result immediately and shows the points earned plus the mogi's running total. Works in servers the bot is added to and in DMs with the bot; elsewhere use /race. Messages that name no known track are ignored.",
+        use_case="Type this in chat to add a race to your current mogi. Works in servers with the bot and in DMs; elsewhere, use /race.",
     ),
     HelpCommandInfo(
         name="route entry",
         usage="<start> -> <end> <placement>  e.g.  WS -> rKTB 3",
-        use_case="Records a route (connector) race. Also accepts 'to', '>' or '→', e.g. Whistlestop Summit to Koopa Troopa Beach 3.",
+        use_case="Adds a route (connector) race. 'to', '>' or '→' also work, e.g. Whistlestop Summit to Koopa Troopa Beach 3.",
     ),
     HelpCommandInfo(
         name="delete race",
         usage="delete race <number>  e.g.  delete race 5",
-        use_case="During active mogi, removes that race and renumbers later races.",
+        use_case="Type this in chat to remove a race from your current mogi.",
     ),
     HelpCommandInfo(
         name="edit race",
         usage="edit <race> <placement>  e.g.  edit 5 3  or  edit 5 FO 3",
-        use_case="During active mogi, changes that race's placement, and its track if you name one. 'edit race 5 3' also works.",
+        use_case="Type this in chat to fix a race in your current mogi. Name a track to change it too: edit 5 FO 3.",
     ),
 ]
 
@@ -1027,31 +1027,60 @@ class MogiTrackerBot(discord.Client):
             )
             await interaction.response.send_message(reply, ephemeral=not edited)
 
-        @self.tree.command(name="mogi_delete", description="Delete one of your mogis by ID.")
-        @app_commands.describe(mogi_id="The mogi ID shown in /mogi_stats")
-        async def mogi_delete(interaction: discord.Interaction, mogi_id: int) -> None:
-            mogi = self.db.get_mogi_for_user(
+        def mogi_choices(
+            interaction: discord.Interaction, current: str, include_active: bool = True
+        ) -> list[app_commands.Choice[int]]:
+            """The user's mogis as autocomplete choices (date, score, average), matched by ID."""
+            tz = self.user_timezone(interaction.user.id)
+            needle = current.strip().lstrip("#")
+            return [
+                app_commands.Choice(
+                    name=f"{format_mogi_option_label(mogi)} · {format_mogi_option_description(mogi, tz)}"[:100],
+                    value=mogi.mogi_id,
+                )
+                for mogi in self.db.list_mogi_summaries_for_user(interaction.user.id)
+                if needle in str(mogi.mogi_id) and (include_active or mogi.status != "ACTIVE")
+            ][:AUTOCOMPLETE_LIMIT]
+
+        async def mogi_id_autocomplete(
+            interaction: discord.Interaction,
+            current: str,
+        ) -> list[app_commands.Choice[int]]:
+            return mogi_choices(interaction, current)
+
+        async def finished_mogi_autocomplete(
+            interaction: discord.Interaction,
+            current: str,
+        ) -> list[app_commands.Choice[int]]:
+            return mogi_choices(interaction, current, include_active=False)
+
+        @self.tree.command(name="delete_mogi", description="Delete one of your finished mogis.")
+        @app_commands.describe(mogi="Pick the mogi to delete (date, score and average are shown)")
+        @app_commands.autocomplete(mogi=finished_mogi_autocomplete)
+        async def delete_mogi(interaction: discord.Interaction, mogi: int) -> None:
+            mogi_id = mogi
+            record = self.db.get_mogi_for_user(
                 guild_id=interaction.guild_id or DM_GUILD_ID,
                 user_id=interaction.user.id,
                 mogi_id=mogi_id,
             )
-            if mogi is None:
+            if record is None:
                 await interaction.response.send_message(
                     f"I could not find mogi #{mogi_id} for your account.",
                     ephemeral=True,
                 )
                 return
 
-            if mogi.status == "DELETED":
+            if record.status == "DELETED":
                 await interaction.response.send_message(
                     f"Mogi #{mogi_id} is already deleted.",
                     ephemeral=True,
                 )
                 return
 
-            if mogi.status == "ACTIVE":
+            if record.status == "ACTIVE":
                 await interaction.response.send_message(
-                    f"Mogi #{mogi_id} is active. Run /mogi_stop first, then /mogi_delete {mogi_id}.",
+                    f"Mogi #{mogi_id} is still in progress. Run /mogi_stop to end it instead.",
                     ephemeral=True,
                 )
                 return
@@ -1095,11 +1124,14 @@ class MogiTrackerBot(discord.Client):
             )
             view.last_interaction = interaction
 
-        @self.tree.command(name="mogi_edit_race", description="Edit placement (and optional track) for a race.")
+        @self.tree.command(
+            name="mogi_edit_race",
+            description="Fix a race in a finished mogi. For your current mogi, use /edit_race.",
+        )
         @app_commands.describe(
-            mogi_id="The mogi ID to edit",
+            mogi_id="The finished mogi's ID (shown in /view_mogi and /mogi_stats)",
             race_number="The race number inside the mogi",
-            placement="New placement value",
+            placement="The corrected finishing position",
             track="Optional new track or route, e.g. rMC or WS -> rKTB",
         )
         @app_commands.autocomplete(track=course_autocomplete)
@@ -1126,21 +1158,6 @@ class MogiTrackerBot(discord.Client):
                 mogi_id, mogi.gamemode, race_number, placement, track
             )
             await interaction.response.send_message(reply, ephemeral=not edited)
-
-        async def mogi_id_autocomplete(
-            interaction: discord.Interaction,
-            current: str,
-        ) -> list[app_commands.Choice[int]]:
-            tz = self.user_timezone(interaction.user.id)
-            needle = current.strip().lstrip("#")
-            return [
-                app_commands.Choice(
-                    name=f"{format_mogi_option_label(mogi)} · {format_mogi_option_description(mogi, tz)}"[:100],
-                    value=mogi.mogi_id,
-                )
-                for mogi in self.db.list_mogi_summaries_for_user(interaction.user.id)
-                if needle in str(mogi.mogi_id)
-            ][:AUTOCOMPLETE_LIMIT]
 
         @self.tree.command(name="view_mogi", description="Pick one of your mogis and see its races and score.")
         @app_commands.describe(mogi_id="Optional: jump straight to this mogi ID")
