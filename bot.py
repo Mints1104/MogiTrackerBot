@@ -152,8 +152,8 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     ),
     HelpCommandInfo(
         name="edit_race",
-        usage="/edit_race race_number:<n> placement:<p> [track:<track|route>]",
-        use_case="Fixes a race in your current mogi: its placement, and its track if you give one.",
+        usage="/edit_race race_number:<n> placement:<p> [track:<track|route>] [mogi_id:<id>]",
+        use_case="Fixes a race's placement, and its track if you give one. To fix an earlier mogi instead of your current one, pick it in mogi_id.",
     ),
     HelpCommandInfo(
         name="delete_mogi",
@@ -164,11 +164,6 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         name="delete_all_mogis",
         usage="/delete_all_mogis",
         use_case="Permanently deletes ALL your mogis and races, after asking you to confirm. To end your current mogi, use /mogi_stop instead.",
-    ),
-    HelpCommandInfo(
-        name="mogi_edit_race",
-        usage="/mogi_edit_race mogi_id:<id> race_number:<n> placement:<p> [track:<track|route>]",
-        use_case="Fixes a race in a finished mogi. For your current mogi, use /edit_race.",
     ),
     HelpCommandInfo(
         name="view_mogi",
@@ -995,33 +990,6 @@ class MogiTrackerBot(discord.Client):
 
             await interaction.response.send_message(self.remove_race_entry(active, race_number))
 
-        @self.tree.command(
-            name="edit_race",
-            description="Change the placement (and optionally the track) of a race in your active mogi.",
-        )
-        @app_commands.describe(
-            race_number="The race number to change",
-            placement="The corrected finishing position",
-            track="Optional corrected track or route, e.g. rMC or WS -> rKTB",
-        )
-        @app_commands.autocomplete(track=course_autocomplete)
-        async def edit_race(
-            interaction: discord.Interaction,
-            race_number: RaceNumber,
-            placement: Placement,
-            track: Optional[str] = None,
-        ) -> None:
-            active = await self.active_mogi_or_reply(
-                interaction, "You have no active mogi. To fix a finished one, use /mogi_edit_race."
-            )
-            if active is None:
-                return
-
-            edited, reply = self.edit_race_entry(
-                active.mogi_id, active.gamemode, race_number, placement, track
-            )
-            await interaction.response.send_message(reply, ephemeral=not edited)
-
         def mogi_choices(
             interaction: discord.Interaction, current: str, include_active: bool = True
         ) -> list[app_commands.Choice[int]]:
@@ -1120,37 +1088,45 @@ class MogiTrackerBot(discord.Client):
             view.last_interaction = interaction
 
         @self.tree.command(
-            name="mogi_edit_race",
-            description="Fix a race in a finished mogi. For your current mogi, use /edit_race.",
+            name="edit_race",
+            description="Fix a race's placement or track, in your current mogi or an earlier one.",
         )
         @app_commands.describe(
-            mogi_id="The finished mogi's ID (shown in /view_mogi and /mogi_stats)",
-            race_number="The race number inside the mogi",
+            race_number="The race number to change",
             placement="The corrected finishing position",
-            track="Optional new track or route, e.g. rMC or WS -> rKTB",
+            track="Optional corrected track or route, e.g. rMC or WS -> rKTB",
+            mogi_id="Optional: an earlier mogi to fix. Leave it out for your current one.",
         )
-        @app_commands.autocomplete(track=course_autocomplete)
-        async def mogi_edit_race(
+        @app_commands.autocomplete(track=course_autocomplete, mogi_id=mogi_id_autocomplete)
+        async def edit_race(
             interaction: discord.Interaction,
-            mogi_id: int,
             race_number: RaceNumber,
             placement: Placement,
             track: Optional[str] = None,
+            mogi_id: Optional[int] = None,
         ) -> None:
-            mogi = self.db.get_mogi_for_user(
-                guild_id=guild_or_dm(interaction),
-                user_id=interaction.user.id,
-                mogi_id=mogi_id,
-            )
-            if mogi is None or mogi.status == STATUS_DELETED:
-                await interaction.response.send_message(
-                    f"I could not find mogi #{mogi_id} for your account.",
-                    ephemeral=True,
+            if mogi_id is None:
+                mogi = await self.active_mogi_or_reply(
+                    interaction,
+                    "You have no active mogi. To fix an earlier one, pick it in the mogi_id option.",
                 )
-                return
+                if mogi is None:
+                    return
+            else:
+                mogi = self.db.get_mogi_for_user(
+                    guild_id=guild_or_dm(interaction),
+                    user_id=interaction.user.id,
+                    mogi_id=mogi_id,
+                )
+                if mogi is None or mogi.status == STATUS_DELETED:
+                    await interaction.response.send_message(
+                        f"I could not find mogi #{mogi_id} for your account.",
+                        ephemeral=True,
+                    )
+                    return
 
             edited, reply = self.edit_race_entry(
-                mogi_id, mogi.gamemode, race_number, placement, track
+                mogi.mogi_id, mogi.gamemode, race_number, placement, track
             )
             await interaction.response.send_message(reply, ephemeral=not edited)
 
@@ -1634,6 +1610,7 @@ class MogiTrackerBot(discord.Client):
                     [
                         f"Mogi #{active.mogi_id} has been saved successfully. Total: {total}pts",
                         f"Use /mogi_stats gamemode:{active.gamemode} to view your mogi history.",
+                        f"Use /edit_race mogi_id:{active.mogi_id} to fix a race in this mogi.",
                     ]
                 )
             )

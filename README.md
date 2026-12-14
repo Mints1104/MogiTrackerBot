@@ -13,9 +13,9 @@ Website: [mogitracker.com](https://mogitracker.com)
 - Confirmation output with race points, the mogi's running points total, and accumulated race history
 - `/mogi_stop` — ends your mogi; under 12 races it's cancelled (not counted), with an Undo button
 - `/race`, `/edit_race` and `/delete_race` — slash-command race entry that works anywhere the app can be used
+  (`/edit_race` can also fix an earlier mogi: pick it in `mogi_id`)
 - `/delete_mogi` — pick a finished mogi from a list (date, score, average) to delete it
 - `/delete_all_mogis` (irreversible: deletes all of your mogis and race history, after asking you to confirm)
-- `/mogi_edit_race` — fix a race in a finished mogi (`/edit_race` is for your current one)
 - `/view_mogi` — pick a mogi from a menu (date, score, average; newest first, 25 per page; cancelled mogis
   are left out) to see its races, points per race, and best and worst finish; `mogi_id` (with autocomplete)
   jumps straight to one
@@ -81,7 +81,7 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - Every race entry is saved immediately when you send it.
 - While active, you can remove a wrong entry by sending `delete race <number>`.
 - To fix one instead, send `edit <race> <placement>` (e.g. `edit 5 3`), or name a course to change the track
-  too: `edit 5 FO 3`. `edit race 5 3` also works. To fix a finished mogi, use `/mogi_edit_race`.
+  too: `edit 5 FO 3`. `edit race 5 3` also works. To fix an earlier mogi, use `/edit_race` with its `mogi_id`.
 - A mogi has a hard limit of 12 races.
 - After race 12 is recorded, the bot automatically closes and saves the mogi.
 

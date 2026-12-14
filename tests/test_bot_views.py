@@ -59,6 +59,14 @@ def fake_interaction(user_id: int = USER, done: bool = False) -> MagicMock:
     return interaction
 
 
+def shown_embed(interaction: MagicMock, view: discord.ui.View) -> discord.Embed:
+    """The embed a button click put on the message, which must have been edited exactly once."""
+    interaction.response.edit_message.assert_awaited_once()
+    edited = interaction.response.edit_message.await_args.kwargs
+    assert edited["view"] is view
+    return edited["embed"]
+
+
 def track_stats_view(db: Database) -> TrackStatsView:
     return TrackStatsView(
         db=db,
@@ -267,8 +275,17 @@ def test_views_reject_other_users() -> None:
         view = EmbedPaginationView([discord.Embed(title="a")], USER)
         stranger = fake_interaction(user_id=USER + 1)
         assert not await view.interaction_check(stranger)
-        stranger.response.send_message.assert_awaited_once()
+        stranger.response.send_message.assert_awaited_once_with(
+            bot_module.NOT_YOUR_BUTTONS_MESSAGE, ephemeral=True
+        )
         assert view.last_interaction is None
+
+        undo = UndoMogiStopButton(USER, 1)
+        stranger = fake_interaction(user_id=USER + 1)
+        assert not await undo.interaction_check(stranger)
+        stranger.response.send_message.assert_awaited_once_with(
+            bot_module.NOT_YOUR_BUTTONS_MESSAGE, ephemeral=True
+        )
 
         author = fake_interaction()
         assert await view.interaction_check(author)
@@ -412,15 +429,22 @@ def test_mogi_picker_pages_25_at_a_time_and_opens_a_mogi(tmp_path: Path) -> None
         assert "avg 6.5 · completed" in view.select.options[0].description
         assert view.newer_button.disabled and not view.older_button.disabled
 
-        interaction = fake_interaction()
-        interaction.response.edit_message = AsyncMock()
-        await view.on_older(interaction)
+        older = fake_interaction()
+        await view.on_older(older)
         assert len(view.select.options) == 5
-        assert "26–30" in view.build_embed().description
+        assert shown_embed(older, view).description == (
+            "30 mogis tracked · showing 26–30, newest first."
+        )
+
+        newer = fake_interaction()
+        await view.on_newer(newer)
+        assert "showing 1–25" in shown_embed(newer, view).description
+        await view.on_older(fake_interaction())
 
         view.select._values = [view.select.options[0].value]
-        await view.on_select(interaction)
-        embed = view.build_embed()
+        picked = fake_interaction()
+        await view.on_select(picked)
+        embed = shown_embed(picked, view)
         assert embed.title == f"Mogi #{mogis[25].mogi_id} · 12p"
         fields = {field.name: field.value for field in embed.fields}
         assert fields["Score"] == "82 pts"
@@ -428,8 +452,10 @@ def test_mogi_picker_pages_25_at_a_time_and_opens_a_mogi(tmp_path: Path) -> None
         assert "FO" in fields["Races"] and "12th" in fields["Races"]
         assert view.children == [view.back_button]
 
-        await view.on_back(interaction)
+        back = fake_interaction()
+        await view.on_back(back)
         assert view.page_index == 1 and view.select in view.children
+        assert "showing 26–30" in shown_embed(back, view).description
 
     asyncio.run(check())
 
@@ -480,10 +506,11 @@ def test_mogi_picker_reloads_mogis_changed_while_the_menu_is_open(tmp_path: Path
 
         view.select._values = [str(newest)]
         db.soft_delete_mogi_for_user(0, USER, newest)
-        await view.on_select(interaction)
+        gone = fake_interaction()
+        await view.on_select(gone)
         assert view.selected is None
-        assert view.build_embed().title == "No mogis left to view"
-        interaction.followup.send.assert_awaited_once()
+        assert shown_embed(gone, view).title == "No mogis left to view"
+        gone.followup.send.assert_awaited_once()
 
     asyncio.run(check())
 
@@ -514,6 +541,12 @@ def test_delete_mogi_lists_only_finished_mogis(tmp_path: Path) -> None:
         await command.callback(deleted, done_id)
         assert deleted.response.send_message.await_args.args[0].startswith(f"Deleted mogi #{done_id}.")
 
+        again = fake_interaction()
+        await command.callback(again, done_id)
+        again.response.send_message.assert_awaited_once_with(
+            f"Mogi #{done_id} is already deleted.", ephemeral=True
+        )
+
     asyncio.run(check())
 
 
@@ -526,7 +559,11 @@ def test_race_commands_need_an_active_mogi(tmp_path: Path) -> None:
         for name, args, expected in [
             ("race", ("FO", 1), bot_module.NO_ACTIVE_MOGI_MESSAGE),
             ("delete_race", (1,), bot_module.NO_ACTIVE_MOGI_MESSAGE),
-            ("edit_race", (1, 1), "You have no active mogi. To fix a finished one, use /mogi_edit_race."),
+            (
+                "edit_race",
+                (1, 1),
+                "You have no active mogi. To fix an earlier one, pick it in the mogi_id option.",
+            ),
             ("mogi_stop", (), "You have no active mogi to stop."),
         ]:
             interaction = fake_interaction()
@@ -600,9 +637,7 @@ def test_track_stats_buttons_switch_period_kind_and_page(tmp_path: Path) -> None
         async def press(button: discord.ui.Button) -> discord.Embed:
             clicked = fake_interaction()
             await button.callback(clicked)
-            edited = clicked.response.edit_message.await_args.kwargs
-            assert edited["view"] is view
-            return edited["embed"]
+            return shown_embed(clicked, view)
 
         embed = await press(view.all_time_button)
         assert embed.footer.text == "All Time"
@@ -650,5 +685,141 @@ def test_pagination_buttons_stop_at_the_first_and_last_page() -> None:
         assert titles == ["3", "3", "0", "0", "1"]
         assert view.page_button.label == "2/4"
         assert not view.prev_button.disabled and not view.next_button.disabled
+
+    asyncio.run(check())
+
+
+def test_track_stats_month_buttons_show_that_months_races(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    for month, track in (("2026-08", "FO"), ("2026-09", "BC")):
+        mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+        for _ in range(MAX_MOGI_RACES):
+            db.add_race_entry(mogi_id, track, 1)
+        db.stop_mogi(mogi_id)
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE mogis SET created_at = ? WHERE id = ?", (f"{month}-15T12:00:00+00:00", mogi_id)
+            )
+
+    async def check() -> None:
+        view = TrackStatsView(
+            db=db,
+            author_id=USER,
+            guild_id=0,
+            gamemode=12,
+            months=db.get_track_stats_months_for_user(0, USER, 12),
+            initial_month="2026-09",
+        )
+        assert view.build_embed().footer.text == "September 2026"
+        assert view.next_button.disabled and not view.prev_button.disabled
+
+        clicked = fake_interaction()
+        await view.prev_button.callback(clicked)
+        embed = shown_embed(clicked, view)
+        assert embed.footer.text == "August 2026"
+        assert "FO" in embed.description and "BC" not in embed.description
+        assert view.prev_button.disabled and not view.next_button.disabled
+
+        clicked = fake_interaction()
+        await view.next_button.callback(clicked)
+        embed = shown_embed(clicked, view)
+        assert embed.footer.text == "September 2026"
+        assert "BC" in embed.description and "FO" not in embed.description
+
+    asyncio.run(check())
+
+
+def test_edit_race_with_a_mogi_id_fixes_only_your_own_undeleted_mogis(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    for _ in range(MAX_MOGI_RACES):
+        db.add_race_entry(mogi_id, "FO", 5)
+    db.stop_mogi(mogi_id)
+    # A 24p mogi in progress, which an edit with another mogi's ID must leave alone.
+    active_id, _ = db.create_mogi_or_get_active(0, USER, 24)
+    for _ in range(4):
+        db.add_race_entry(active_id, "PS", 20)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        assert client.tree.get_command("mogi_edit_race") is None
+        command = client.tree.get_command("edit_race")
+        choices = await command._params["mogi_id"].autocomplete(fake_interaction(), "")
+        assert [choice.value for choice in choices] == [active_id, mogi_id]
+        not_found = f"I could not find mogi #{mogi_id} for your account."
+
+        edited = fake_interaction()
+        await command.callback(edited, 3, 1, mogi_id=mogi_id)
+        assert not edited.response.send_message.await_args.kwargs["ephemeral"]
+        assert [entry.placement for entry in db.list_entries(mogi_id)][:4] == [5, 5, 1, 5]
+
+        await command.callback(fake_interaction(), 4, 2, "BC", mogi_id)
+        fourth = db.list_entries(mogi_id)[3]
+        assert (fourth.track_abbr, fourth.placement) == ("BC", 2)
+
+        # Discord allows up to 24, so the 12p limit has to come from the mogi itself.
+        too_high = fake_interaction()
+        await command.callback(too_high, 3, 20, mogi_id=mogi_id)
+        too_high.response.send_message.assert_awaited_once_with(
+            f"Placement must be between 1 and 12 for mogi #{mogi_id}.", ephemeral=True
+        )
+
+        stranger = fake_interaction(user_id=USER + 1)
+        await command.callback(stranger, 3, 12, mogi_id=mogi_id)
+        stranger.response.send_message.assert_awaited_once_with(not_found, ephemeral=True)
+
+        db.soft_delete_mogi_for_user(0, USER, mogi_id)
+        deleted = fake_interaction()
+        await command.callback(deleted, 3, 12, mogi_id=mogi_id)
+        deleted.response.send_message.assert_awaited_once_with(not_found, ephemeral=True)
+        assert db.list_entries(mogi_id)[2].placement == 1
+
+        assert [entry.placement for entry in db.list_entries(active_id)] == [20] * 4
+        await command.callback(fake_interaction(), 3, 18)
+        assert [entry.placement for entry in db.list_entries(active_id)] == [20, 20, 18, 20]
+
+    asyncio.run(check())
+
+
+def test_race_commands_record_edit_delete_and_finish_a_mogi(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+
+        async def run(name: str, *args: object) -> MagicMock:
+            interaction = fake_interaction()
+            await client.tree.get_command(name).callback(interaction, *args)
+            return interaction
+
+        def reply(interaction: MagicMock) -> str:
+            return interaction.response.send_message.await_args.args[0]
+
+        def races() -> list[tuple[str, int]]:
+            return [(entry.track_abbr, entry.placement) for entry in db.list_entries(mogi_id)]
+
+        first = await run("race", "FO", 3)
+        assert reply(first).startswith("Race 1\n")
+        first.followup.send.assert_not_awaited()
+        await run("race", "BC", 4)
+        assert races() == [("FO", 3), ("BC", 4)]
+
+        await run("edit_race", 1, 2, "PS")
+        assert races() == [("PS", 2), ("BC", 4)]
+
+        assert reply(await run("delete_race", 1)).startswith("Deleted race 1.")
+        assert races() == [("BC", 4)]
+
+        for _ in range(MAX_MOGI_RACES - 2):
+            await run("race", "FO", 5)
+        last = await run("race", "FO", 1)
+        assert reply(last).startswith("Race 12\n")
+        last.followup.send.assert_awaited_once()
+        saved = last.followup.send.await_args.args[0]
+        assert "saved successfully" in saved
+        assert f"/edit_race mogi_id:{mogi_id}" in saved
 
     asyncio.run(check())

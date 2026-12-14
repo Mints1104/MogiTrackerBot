@@ -154,6 +154,13 @@ def test_match_course_choices_ranks_prefix_matches_first() -> None:
     assert abbrs[:2] == ["BC", "BCi"]
 
 
+def test_match_course_choices_lists_routes_for_a_plain_track_name() -> None:
+    abbrs = [abbr for abbr, _ in match_course_choices("rKTB")]
+
+    assert abbrs[0] == "rKTB"
+    assert "WS→rKTB" in abbrs
+
+
 def test_match_course_choices_caps_empty_query_at_discord_limit() -> None:
     assert len(match_course_choices("")) == 25
 

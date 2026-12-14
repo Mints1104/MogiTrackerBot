@@ -79,8 +79,32 @@ def test_record_race_entry_saves_mogi_after_final_race(bot: MogiTrackerBot) -> N
     replies = bot.record_race_entry(active, "FO", 1)
 
     assert len(replies) == 2
-    assert replies[1].startswith(f"Mogi #{active.mogi_id} has been saved successfully.")
+    # 11 x 5th (8 points each) + 1st (15 points)
+    assert replies[1].splitlines() == [
+        f"Mogi #{active.mogi_id} has been saved successfully. Total: 103pts",
+        "Use /mogi_stats gamemode:12 to view your mogi history.",
+        f"Use /edit_race mogi_id:{active.mogi_id} to fix a race in this mogi.",
+    ]
     assert bot.db.get_active_mogi(DM_GUILD_ID, 42) is None
+
+
+def test_record_race_entry_refuses_full_and_closed_mogis(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+    # Added straight to the database, so the mogi stays open after race 12.
+    for _ in range(MAX_MOGI_RACES):
+        bot.db.add_race_entry(active.mogi_id, "FO", 5)
+    assert bot.record_race_entry(active, "FO", 1) == [
+        "This mogi already has 12 races recorded. No additional races can be added."
+    ]
+    assert len(bot.db.list_entries(active.mogi_id)) == MAX_MOGI_RACES
+
+    bot.db.stop_mogi(active.mogi_id)
+    closed = start_mogi(bot)
+    bot.db.stop_mogi(closed.mogi_id)
+    assert bot.record_race_entry(closed, "FO", 1) == [
+        "This mogi is already closed. Start a new one with /mogi_start."
+    ]
+    assert bot.db.list_entries(closed.mogi_id) == []
 
 
 def test_remove_race_entry_renumbers_and_reports(bot: MogiTrackerBot) -> None:
@@ -236,7 +260,7 @@ def test_edit_race_entry_reports_what_was_wrong(bot: MogiTrackerBot) -> None:
     assert [item.placement for item in bot.db.list_entries(active.mogi_id)] == [2]
 
 
-def test_on_message_handles_typed_edits(bot: MogiTrackerBot) -> None:
+def test_on_message_handles_typed_edits_and_deletes(bot: MogiTrackerBot) -> None:
     active = start_mogi(bot)
     bot.record_race_entry(active, "FO", 2)
     bot.record_race_entry(active, "BC", 4)
@@ -253,9 +277,29 @@ def test_on_message_handles_typed_edits(bot: MogiTrackerBot) -> None:
         ("FO", 1),
     ]
 
+    deleted = chat_message("delete race 1")
+    asyncio.run(bot.on_message(deleted))
+    assert deleted.reply.await_args.args[0].startswith("Deleted race 1.")
+    assert [item.placement for item in bot.db.list_entries(active.mogi_id)] == [1]
+
     missing = chat_message("edit 9 3")
     asyncio.run(bot.on_message(missing))
     assert missing.reply.await_args.args[0] == f"Race 9 was not found in mogi #{active.mogi_id}."
+
+
+def test_typing_the_last_race_sends_the_saved_message(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+    for _ in range(MAX_MOGI_RACES - 1):
+        bot.record_race_entry(active, "FO", 5)
+
+    last = chat_message("FO 1")
+    asyncio.run(bot.on_message(last))
+
+    assert last.reply.await_args.args[0].startswith("Race 12")
+    last.channel.send.assert_awaited_once()
+    saved = last.channel.send.await_args.args[0]
+    assert "saved successfully" in saved
+    assert f"/edit_race mogi_id:{active.mogi_id}" in saved
 
 
 def test_slash_commands_let_discord_validate_inputs(bot: MogiTrackerBot) -> None:
@@ -269,10 +313,10 @@ def test_slash_commands_let_discord_validate_inputs(bot: MogiTrackerBot) -> None
     for command in ("mogi_start", "track_stats", "mogi_stats", "track_history", "mogi_history", "profile"):
         assert [choice.value for choice in option(command, "gamemode").choices] == [12, 24]
 
-    for command in ("race", "edit_race", "mogi_edit_race"):
+    for command in ("race", "edit_race"):
         placement = option(command, "placement")
         assert (placement.min_value, placement.max_value) == (1, 24)
-    for command in ("delete_race", "edit_race", "mogi_edit_race"):
+    for command in ("delete_race", "edit_race"):
         race_number = option(command, "race_number")
         assert (race_number.min_value, race_number.max_value) == (1, MAX_MOGI_RACES)
 
