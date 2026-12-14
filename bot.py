@@ -101,7 +101,7 @@ TYPED_DELETE_RACE: Final[str] = "typed:delete race"
 BUTTON_TIMEOUT_SECONDS: Final[int] = 300
 ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
 NOT_YOUR_BUTTONS_MESSAGE: Final[str] = "Only the user who ran this command can use these buttons."
-NO_ACTIVE_MOGI_MESSAGE: Final[str] = "You have no active mogi. Start one with /mogi_start."
+NO_ACTIVE_MOGI_MESSAGE: Final[str] = "You have no active mogi. Start one with `/mogi_start`."
 # How often the custom status counts are recounted. The presence is only resent when the text
 # changes, so this stays well inside Discord's gateway rate limits.
 STATUS_REFRESH_MINUTES: Final[int] = 1
@@ -502,7 +502,7 @@ class MogiPickerView(AuthorOnlyView):
         if total == 0:
             return discord.Embed(
                 title="No mogis left to view",
-                description="Start one with /mogi_start.",
+                description="Start one with `/mogi_start`.",
                 color=discord.Color.blurple(),
             )
         description = f"{plural(total, 'mogi')} tracked."
@@ -908,7 +908,7 @@ class MogiTrackerBot(discord.Client):
             )
             if not created:
                 await interaction.response.send_message(
-                    f"You already have an active mogi (ID: {mogi_id}). Use /mogi_stop first.",
+                    f"You already have an active mogi (ID: {mogi_id}). Use `/mogi_stop` first.",
                     ephemeral=True,
                 )
                 return
@@ -947,8 +947,8 @@ class MogiTrackerBot(discord.Client):
 
             if result.status == STATUS_COMPLETED:
                 await interaction.response.send_message(
-                    f"Mogi #{active.mogi_id} completed ({result.race_count}/{MAX_MOGI_RACES} races). "
-                    f"See it in /mogi_stats gamemode:{active.gamemode}."
+                    f"**Mogi #{active.mogi_id} completed ({result.race_count}/{MAX_MOGI_RACES} races).** "
+                    f"See it in `/mogi_stats gamemode:{active.gamemode}`."
                 )
                 return
 
@@ -1043,7 +1043,7 @@ class MogiTrackerBot(discord.Client):
 
             if record.status == STATUS_ACTIVE:
                 await interaction.response.send_message(
-                    f"Mogi #{mogi_id} is still in progress. Run /mogi_stop to end it instead.",
+                    f"Mogi #{mogi_id} is still in progress. Run `/mogi_stop` to end it instead.",
                     ephemeral=True,
                 )
                 return
@@ -1108,7 +1108,7 @@ class MogiTrackerBot(discord.Client):
             if mogi_id is None:
                 mogi = await self.active_mogi_or_reply(
                     interaction,
-                    "You have no active mogi. To fix an earlier one, pick it in the mogi_id option.",
+                    "You have no active mogi. To fix an earlier one, pick it in the `mogi_id` option.",
                 )
                 if mogi is None:
                     return
@@ -1137,7 +1137,7 @@ class MogiTrackerBot(discord.Client):
             mogis = self.db.list_mogi_summaries_for_user(interaction.user.id)
             if not mogis:
                 await interaction.response.send_message(
-                    "You have no mogis to view yet. Start one with /mogi_start.",
+                    "You have no mogis to view yet. Start one with `/mogi_start`.",
                     ephemeral=True,
                 )
                 return
@@ -1183,7 +1183,7 @@ class MogiTrackerBot(discord.Client):
             )
             if not months:
                 await interaction.response.send_message(
-                    f"No completed {gamemode}p mogi races found yet. Finish one first, then try /track_stats.",
+                    f"No completed {gamemode}p mogi races found yet. Finish one first, then try `/track_stats`.",
                     ephemeral=True,
                 )
                 return
@@ -1396,7 +1396,7 @@ class MogiTrackerBot(discord.Client):
             )
 
         self.db.set_user_timezone(user_id, name)
-        return f"Your timezone is now {name}. /track_stats groups your mogis by month in this timezone."
+        return f"Your timezone is now {name}. `/track_stats` groups your mogis by month in this timezone."
 
     async def undo_mogi_stop(self, interaction: discord.Interaction, user_id: int, mogi_id: int) -> None:
         message = interaction.message
@@ -1405,7 +1405,7 @@ class MogiTrackerBot(discord.Client):
         ):
             await interaction.response.send_message(
                 f"It's too late to undo: mogi #{mogi_id} was stopped more than "
-                f"{BUTTON_TIMEOUT_SECONDS // 60} minutes ago. Start a new one with /mogi_start.",
+                f"{BUTTON_TIMEOUT_SECONDS // 60} minutes ago. Start a new one with `/mogi_start`.",
                 ephemeral=True,
             )
             return
@@ -1596,7 +1596,7 @@ class MogiTrackerBot(discord.Client):
                     "No additional races can be added."
                 ]
             if add_result.reason == "closed":
-                return ["This mogi is already closed. Start a new one with /mogi_start."]
+                return ["This mogi is already closed. Start a new one with `/mogi_start`."]
             return ["Could not record this race. Please try again."]
 
         entry = add_result.entry
@@ -1608,9 +1608,10 @@ class MogiTrackerBot(discord.Client):
             replies.append(
                 "\n".join(
                     [
-                        f"Mogi #{active.mogi_id} has been saved successfully. Total: {total}pts",
-                        f"Use /mogi_stats gamemode:{active.gamemode} to view your mogi history.",
-                        f"Use /edit_race mogi_id:{active.mogi_id} to fix a race in this mogi.",
+                        f"**Mogi #{active.mogi_id} has been saved successfully. Total: {total} pts**",
+                        "",
+                        f"**View your mogi history:** `/mogi_stats gamemode:{active.gamemode}`",
+                        f"**Fix a race in this mogi:** `/edit_race mogi_id:{active.mogi_id}`",
                     ]
                 )
             )
@@ -1794,7 +1795,7 @@ def plural(count: int, noun: str) -> str:
 
 def no_completed_mogis_message(gamemode: int, command: str) -> str:
     """The reply for a stats command when the user has no completed mogis in that gamemode."""
-    return f"No completed {gamemode}p mogis found yet. Finish one first, then try /{command}."
+    return f"No completed {gamemode}p mogis found yet. Finish one first, then try `/{command}`."
 
 
 def format_mogi_and_race_counts(mogis: int, races: int) -> str:
@@ -1804,7 +1805,7 @@ def format_mogi_and_race_counts(mogis: int, races: int) -> str:
 def format_mogi_cancelled_message(mogi_id: int, race_count: int) -> str:
     return "\n".join(
         [
-            f"Mogi #{mogi_id} cancelled after {plural(race_count, 'race')}. "
+            f"**Mogi #{mogi_id} cancelled after {plural(race_count, 'race')}.** "
             "Cancelled mogis don't count toward your stats.",
             "Stopped it by mistake? Click **Undo** to carry on.",
         ]
@@ -1812,7 +1813,7 @@ def format_mogi_cancelled_message(mogi_id: int, race_count: int) -> str:
 
 
 def format_mogi_resumed_message(mogi_id: int, race_count: int) -> str:
-    return f"Mogi #{mogi_id} resumed. Carry on from race {race_count + 1}."
+    return f"**Mogi #{mogi_id} resumed.** Carry on from race {race_count + 1}."
 
 
 def format_delete_all_warning(mogis: int, races: int) -> str:
@@ -1820,7 +1821,7 @@ def format_delete_all_warning(mogis: int, races: int) -> str:
         [
             "⚠️ This permanently deletes **everything you've tracked, not just your current mogi**: "
             f"{format_mogi_and_race_counts(mogis, races)}. It can't be undone.",
-            "To end your current mogi, use /mogi_stop instead.",
+            "To end your current mogi, use `/mogi_stop` instead.",
         ]
     )
 

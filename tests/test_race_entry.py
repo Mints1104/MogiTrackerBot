@@ -81,9 +81,10 @@ def test_record_race_entry_saves_mogi_after_final_race(bot: MogiTrackerBot) -> N
     assert len(replies) == 2
     # 11 x 5th (8 points each) + 1st (15 points)
     assert replies[1].splitlines() == [
-        f"Mogi #{active.mogi_id} has been saved successfully. Total: 103pts",
-        "Use /mogi_stats gamemode:12 to view your mogi history.",
-        f"Use /edit_race mogi_id:{active.mogi_id} to fix a race in this mogi.",
+        f"**Mogi #{active.mogi_id} has been saved successfully. Total: 103 pts**",
+        "",
+        "**View your mogi history:** `/mogi_stats gamemode:12`",
+        f"**Fix a race in this mogi:** `/edit_race mogi_id:{active.mogi_id}`",
     ]
     assert bot.db.get_active_mogi(DM_GUILD_ID, 42) is None
 
@@ -102,7 +103,7 @@ def test_record_race_entry_refuses_full_and_closed_mogis(bot: MogiTrackerBot) ->
     closed = start_mogi(bot)
     bot.db.stop_mogi(closed.mogi_id)
     assert bot.record_race_entry(closed, "FO", 1) == [
-        "This mogi is already closed. Start a new one with /mogi_start."
+        "This mogi is already closed. Start a new one with `/mogi_start`."
     ]
     assert bot.db.list_entries(closed.mogi_id) == []
 

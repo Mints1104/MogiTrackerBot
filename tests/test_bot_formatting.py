@@ -327,7 +327,7 @@ def test_plural_adds_s_and_thousands_separators() -> None:
     assert plural(1, "race") == "1 race"
     assert plural(1234, "mogi") == "1,234 mogis"
     assert format_mogi_and_race_counts(1, 2) == "1 mogi and 2 races"
-    assert format_mogi_cancelled_message(5, 1).startswith("Mogi #5 cancelled after 1 race. ")
+    assert format_mogi_cancelled_message(5, 1).startswith("**Mogi #5 cancelled after 1 race.** ")
 
 
 def test_format_trend_rounds_before_choosing_the_wording() -> None:

@@ -191,7 +191,7 @@ def test_mogi_stop_cancels_with_an_undo_button(tmp_path: Path) -> None:
         interaction = fake_interaction()
         await stop.callback(interaction)
         sent = interaction.response.send_message.await_args
-        assert sent.args[0].startswith(f"Mogi #{mogi_id} cancelled after 2 races.")
+        assert sent.args[0].startswith(f"**Mogi #{mogi_id} cancelled after 2 races.**")
         assert "don't count toward your stats" in sent.args[0]
         assert db.get_active_mogi(0, USER) is None
 
@@ -205,7 +205,7 @@ def test_mogi_stop_cancels_with_an_undo_button(tmp_path: Path) -> None:
         assert view.is_finished()
         assert mogi_id not in client.undo_views
         assert undo.response.edit_message.await_args.kwargs["content"] == (
-            f"Mogi #{mogi_id} resumed. Carry on from race 3."
+            f"**Mogi #{mogi_id} resumed.** Carry on from race 3."
         )
         active = db.get_active_mogi(0, USER)
         assert active is not None and active.mogi_id == mogi_id
@@ -238,7 +238,7 @@ def test_undo_still_works_after_a_restart_within_five_minutes(tmp_path: Path) ->
         undo.client = restarted
         await button.callback(undo)
         assert undo.response.edit_message.await_args.kwargs["content"] == (
-            f"Mogi #{mogi_id} resumed. Carry on from race 2."
+            f"**Mogi #{mogi_id} resumed.** Carry on from race 2."
         )
         assert db.get_active_mogi(0, USER).mogi_id == mogi_id
 
@@ -562,7 +562,7 @@ def test_race_commands_need_an_active_mogi(tmp_path: Path) -> None:
             (
                 "edit_race",
                 (1, 1),
-                "You have no active mogi. To fix an earlier one, pick it in the mogi_id option.",
+                "You have no active mogi. To fix an earlier one, pick it in the `mogi_id` option.",
             ),
             ("mogi_stop", (), "You have no active mogi to stop."),
         ]:
@@ -588,7 +588,7 @@ def test_stats_commands_explain_when_no_mogi_is_completed(tmp_path: Path) -> Non
             await client.tree.get_command(name).callback(interaction, 12)
             sent = interaction.response.send_message.await_args
             assert sent.args[0] == (
-                f"No completed 12p mogis found yet. Finish one first, then try /{name}."
+                f"No completed 12p mogis found yet. Finish one first, then try `/{name}`."
             )
             assert sent.kwargs["ephemeral"]
 
@@ -609,8 +609,8 @@ def test_mogi_stop_completes_a_full_mogi_without_undo(tmp_path: Path) -> None:
         await client.tree.get_command("mogi_stop").callback(interaction)
         sent = interaction.response.send_message.await_args
         assert sent.args[0] == (
-            f"Mogi #{mogi_id} completed ({MAX_MOGI_RACES}/{MAX_MOGI_RACES} races). "
-            "See it in /mogi_stats gamemode:12."
+            f"**Mogi #{mogi_id} completed ({MAX_MOGI_RACES}/{MAX_MOGI_RACES} races).** "
+            "See it in `/mogi_stats gamemode:12`."
         )
         assert "view" not in sent.kwargs
         assert db.get_active_mogi(0, USER) is None
