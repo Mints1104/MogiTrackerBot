@@ -1,0 +1,31 @@
+# Publishes site/ to mogitracker.com (the Cloudflare Pages project "mogitracker") when it changes on main.
+# Needs the CLOUDFLARE_API_TOKEN repository secret: a token with only "Cloudflare Pages: Edit".
+name: Deploy site
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site
+
+jobs:
+  deploy:
+    # A manual run from another branch would only make a preview.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npx --yes wrangler@4.175.0 pages deploy site --project-name=mogitracker --branch=main
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: c2585ce264687d5ef639d45668be7fb3

@@ -130,8 +130,8 @@ The overlay listens on `OVERLAY_PORT` (8080). `overlay.mogitracker.com` reaches 
 Tunnel (the `cloudflared` service). Older `http://<ip>:8080` links need the port open in both the OCI subnet's
 security list and the VM's firewalld.
 
-`site/` is the Cloudflare Pages project `mogitracker`, which isn't linked to GitHub: after editing it, upload
-the folder as a new deployment in the Cloudflare dashboard. After adding a track, re-run
+`site/` is the Cloudflare Pages project `mogitracker`. Pushing a change to it on `main` publishes it, through
+`.github/workflows/deploy-site.yml` (uses the `CLOUDFLARE_API_TOKEN` repository secret). After adding a track, re-run
 `./.venv/bin/python scripts/fetch_track_icons.py` on the VM to fetch its icon.
 
 Slash commands sync globally unless `COMMAND_GUILD_ID` is set, so new commands can take up to an hour
