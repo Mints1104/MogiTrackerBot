@@ -31,7 +31,8 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   in `.claude/launch.json`).
 - `deploy/` — server setup: `oracle_setup.sh`, and the bot's systemd sandbox (`hardening.conf`) with its test
   (`check_hardening.sh`).
-- `site/index.html` — the landing page at mogitracker.com.
+- `site/` — mogitracker.com: `index.html` (landing page, with a static copy of the HUD overlay), `docs/index.html`
+  (user docs) and the shared `style.css`. Preview with `site-preview` in `.claude/launch.json`.
 - `tests/` — pytest; DB tests use a fresh SQLite file per test.
 
 ## Commands
@@ -81,7 +82,8 @@ rm -rf .pytest_tmp
   asserts the wiki's published figures (202 routes, per-destination counts, the 10 one-way routes); update
   both together if a game update adds routes. The SNES courses (rMC1-3, rGV1-3, rCI1-2, rVL1, rKB1) and the 1.9.0 sub-courses
   (MBC2, rDH2, rSGB2, rWS2, rAF2, rDKP2, rKTB2, SSS2) have none.
-- When adding or changing a command or entry format, update `HELP_COMMANDS` in `bot.py` and the README.
+- When adding or changing a command or entry format, update `HELP_COMMANDS` in `bot.py`, the README and
+  `site/docs/index.html`. The docs also list every track and the points tables.
 - Stats views render into embeds (description limit 4096 chars); `/mogi_stats` pages 30 mogis at a time and
   `/track_stats` 50 rows (`TRACK_STATS_PAGE_SIZE`; all 202 routes would not fit one embed). Button views
   subclass `AuthorOnlyView` (author check, error reply, buttons disabled on timeout); set
