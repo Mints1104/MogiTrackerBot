@@ -6,3 +6,4 @@
 /scripts/list_users.py
 /scripts/dashboard.py
 /scripts/dashboard.html
+__pycache__/

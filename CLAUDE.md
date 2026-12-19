@@ -97,7 +97,6 @@ rm -rf .pytest_tmp
   logged and never break the command. The /mogi_stop Undo button counts as `button:undo stop`.
 - Button views live in memory and die on restart, except /mogi_stop's Undo: `UndoMogiStopButton` is a
   `DynamicItem` (user and mogi in its custom_id, registered in `__init__`) and checks the message's age itself.
-- `__pycache__/*.pyc` files are tracked in git for historical reasons; don't stage them.
 - Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
   parameters override saved settings. The customise page previews the real overlay page (`?preview`).
 - Overlay: each user gets a secret token (`overlay_tokens` table) that is the only access control on
