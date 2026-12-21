@@ -6,7 +6,8 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 ## Layout
 
 - `bot.py` — Discord client. Slash commands live in `MogiTrackerBot.register_commands`; free-text
-  race entry is parsed in `on_message` (`ENTRY_PATTERN`, `DELETE_RACE_PATTERN`). Also holds the button
+  race entry is parsed in `on_message` (`ENTRY_PATTERN`,
+  `EDIT_RACE_PATTERN`, `DELETE_RACE_PATTERN`). Also holds the button
   views (`EmbedPaginationView`, `TrackStatsView`), `resolve_course` (track-or-route lookup), autocomplete,
   formatting helpers, and `HELP_COMMANDS` (the `/help` content).
 - `mogi_tracker/database.py` — schema, startup migrations (`Database.initialize`), `TRACK_SEED`, all queries.
@@ -46,19 +47,33 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 .venv/Scripts/python.exe -m pytest -q --basetemp=.pytest_tmp
 rm -rf .pytest_tmp
 
-# run locally (needs .env with DISCORD_TOKEN)
+# overlay, customise page and web dashboard with example data (no token needed)
+.venv/Scripts/python.exe scripts/preview_overlay.py
+
+# the bot itself (needs .env with a test bot's DISCORD_TOKEN)
 .venv/Scripts/python.exe bot.py
 ```
 
+Never run `bot.py` locally with the production token: the live bot is already connected, so both would answer the
+same messages, each with its own database.
+
 ## Rules and gotchas
+
+### General
 
 - **Production runs Python 3.9.** discord.py evaluates slash-command parameter annotations at runtime, so
   command signatures must use `Optional[X]`, not `X | None`. Elsewhere `X | None` is fine thanks to
   `from __future__ import annotations`. No `match` statements. Pin dependencies to versions that support
   3.9 (e.g. matplotlib 3.9.4 and aiohttp 3.13.5 are the last releases for 3.9).
-- Users are scoped globally by `user_id`; the `guild_id` parameters on DB methods are kept for API shape
-  but not used in queries. One active mogi per user. In DMs there is no guild, so callers pass
-  `guild_or_dm(interaction)` (`DM_GUILD_ID`, 0, in DMs).
+  The local `.venv` is Python 3.13, so passing tests don't prove a change works on 3.9. `deploy.py` only checks
+  syntax there before restarting, so check that any newer standard-library feature exists in 3.9.
+- When adding or changing a command or entry format, update `HELP_COMMANDS` in `bot.py`, the README and
+  `site/docs/index.html`. The docs also list every track and the points tables.
+- Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
+  `asyncio.to_thread` and pyplot's global state is not thread-safe.
+
+### Commands and typed entries
+
 - The bot works in guilds, DMs, and as a user-installed app (commands allow those contexts in global
   sync mode only; Discord rejects contexts on guild-scoped commands). User-installed apps never receive
   channel messages, so every typed interaction needs a slash-command equivalent (`/race`, `/edit_race`,
@@ -71,48 +86,51 @@ rm -rf .pytest_tmp
 - Let Discord validate slash-command inputs: `gamemode` is typed `Gamemode` (`Literal[12, 24]`, a picker),
   placements `Placement` and race numbers `RaceNumber` (`app_commands.Range`). Placement still has to be
   checked against the mogi's own gamemode, since a 12p mogi caps it at 12.
+- Replies can repeat what a user typed, so the client's `allowed_mentions` stops their text pinging anyone, and
+  `unknown_track_message` cuts it short (Discord's limit is 2,000 characters).
+- Stats views render into embeds (description limit 4096 chars); `/mogi_stats` pages 30 mogis at a time and
+  `/track_stats` 50 rows (`TRACK_STATS_PAGE_SIZE`; all 202 routes would not fit one embed). Button views
+  subclass `AuthorOnlyView` (author check, error reply, buttons disabled on timeout); set
+  `view.last_interaction = interaction` after sending so the timeout can edit the message.
+- Button views live in memory and die on restart, except /mogi_stop's: `UndoMogiStopButton` and
+  `DeleteStoppedMogiButton` are `DynamicItem`s (user and mogi in the custom_id, registered in `__init__`). Undo checks
+  the message's age itself.
+- Command usage: every slash command (and typed race/edit/delete message) adds a `command_usage` row with only its
+  name, user and time, never its options; rows older than a year are deleted on startup. Recording failures are
+  logged and never break the command. The /mogi_stop Undo button counts as `button:undo stop`, and its
+  Delete button as `button:delete stopped`.
+- The custom status (`refresh_status`, run by `status_loop` every minute) is only resent when its text
+  changes. It also sets `self.activity`, because `change_presence` alone is lost on a new gateway session.
+
+### Stats and database
+
+- Users are scoped globally by `user_id`; the `guild_id` parameters on DB methods are kept for API shape
+  but not used in queries. One active mogi per user. In DMs there is no guild, so callers pass
+  `guild_or_dm(interaction)` (`DM_GUILD_ID`, 0, in DMs).
 - `COMPLETED` mogis (12 races) count toward every stat. `PARTIAL` ones (stopped early with at least one race) count
-  toward per-track stats only (`/track_stats`, `/track_history`, best/worst tracks), never per-mogi scores.
-  The overlay shows them between mogis, like completed ones.
+  toward per-track stats only (`/track_stats`, `/track_history`, best/worst tracks, and their dashboard
+  equivalents), never per-mogi scores. The overlay shows them between mogis, like completed ones.
   `CANCELLED` (no races, or stopped before `PARTIAL` existed) and `DELETED` are excluded.
-- Timestamps are stored as UTC ISO strings. `/track_stats` months use the user's `/timezone`
+- Timestamps are stored as UTC ISO strings. `/track_stats` and dashboard months use the user's `/timezone`
   (`user_settings` table, UTC when unset), so month queries take a `tz` and compare with `julianday()`.
 - Points are never stored: they're derived from `placement` and the mogi's `gamemode` via
   `mogi_tracker/points.py`, so changing a table re-scores every saved mogi.
-- Tracks and routes share the `tracks` table, distinguished by `kind` (`'track'` / `'route'`). Route
-  abbreviations look like `WS→rKTB`. Stats queries take a `kind` argument so the two never mix.
 - Schema changes need an idempotent `_migrate_*` step in `Database.initialize`; the production DB is
   long-lived and there is no migration tool.
+
+### Tracks and routes
+
+- Tracks and routes share the `tracks` table, distinguished by `kind` (`'track'` / `'route'`). Route
+  abbreviations look like `WS→rKTB`. Stats queries take a `kind` argument so the two never mix.
 - Adding a track: append to `TRACK_SEED` (aliases are generated from abbr and full name). Renaming an
   abbreviation: add a `_migrate_*` step that moves existing race entries over.
 - Routes: `ROUTES_BY_DESTINATION` mirrors the table on https://www.mariowiki.com/Route. `tests/test_routes.py`
   asserts the wiki's published figures (202 routes, per-destination counts, the 10 one-way routes); update
   both together if a game update adds routes. The SNES courses (rMC1-3, rGV1-3, rCI1-2, rVL1, rKB1) and the 1.9.0 sub-courses
   (MBC2, rDH2, rSGB2, rWS2, rAF2, rDKP2, rKTB2, SSS2) have none.
-- When adding or changing a command or entry format, update `HELP_COMMANDS` in `bot.py`, the README and
-  `site/docs/index.html`. The docs also list every track and the points tables.
-- Stats views render into embeds (description limit 4096 chars); `/mogi_stats` pages 30 mogis at a time and
-  `/track_stats` 50 rows (`TRACK_STATS_PAGE_SIZE`; all 202 routes would not fit one embed). Button views
-  subclass `AuthorOnlyView` (author check, error reply, buttons disabled on timeout); set
-  `view.last_interaction = interaction` after sending so the timeout can edit the message.
-- The custom status (`refresh_status`, run by `status_loop` every minute) is only resent when its text
-  changes. It also sets `self.activity`, because `change_presence` alone is lost on a new gateway session.
-- Replies can repeat what a user typed, so the client's `allowed_mentions` stops their text pinging anyone, and
-  `unknown_track_message` cuts it short (Discord's limit is 2,000 characters).
-- Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
-  `asyncio.to_thread` and pyplot's global state is not thread-safe.
-- Command usage: every slash command (and typed race/edit/delete message) adds a `command_usage` row with only its
-  name, user and time, never its options; rows older than a year are deleted on startup. Recording failures are
-  logged and never break the command. The /mogi_stop Undo button counts as `button:undo stop`, and its
-  Delete button as `button:delete stopped`.
-- Button views live in memory and die on restart, except /mogi_stop's: `UndoMogiStopButton` and
-  `DeleteStoppedMogiButton` are `DynamicItem`s (user and mogi in the custom_id, registered in `__init__`). Undo checks
-  the message's age itself.
-- Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
-  parameters override saved settings. The customise page previews the real overlay page (`?preview`).
-- Dashboard: the session cookie (`mt_session`, path `/dashboard`, HttpOnly, SameSite=Lax) is the only access
-  control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`. The page
-  builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
+
+### Overlay and dashboard
+
 - Overlay: each user gets a secret token (`overlay_tokens` table) that is the only access control on
   their overlay URL, so never log or display it outside the ephemeral `/overlay` reply. Course icons
   are Nintendo artwork: `overlay_icons/` is gitignored and must never be committed. When adding a
@@ -122,7 +140,11 @@ rm -rf .pytest_tmp
   (`clear_outside_frame`), then trims every icon's transparent padding (`trim_padding`) so the art
   fills its slot; the page draws wide icons (the SNES and sub-course tiles) smaller to even out their weight. After
   changing that processing, re-run it with `--force` on the VM.
-
+- Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
+  parameters override saved settings. The customise page previews the real overlay page (`?preview`).
+- Dashboard: the session cookie (`mt_session`, path `/dashboard`, HttpOnly, SameSite=Lax) is the only access
+  control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`. The page
+  builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
 - Temporary overlay notices (added 2026-12-08, for a month or two): the comment above `OVERLAY_MOVED_AT` in
   `bot.py` lists what to remove. Ask first.
 
@@ -147,5 +169,5 @@ security list and the VM's firewalld.
 `.github/workflows/deploy-site.yml` (uses the `CLOUDFLARE_API_TOKEN` repository secret). After adding a track, re-run
 `./.venv/bin/python scripts/fetch_track_icons.py` on the VM to fetch its icon.
 
-Slash commands sync globally unless `COMMAND_GUILD_ID` is set, so new commands can take up to an hour
-to appear in Discord. Host, user and key path are in `CLAUDE.local.md` (not committed).
+Slash commands sync on startup, globally unless `COMMAND_GUILD_ID` is set. If a new command doesn't show up in
+Discord, reload the Discord client. Host, user and key path are in `CLAUDE.local.md` (not committed).

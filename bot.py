@@ -111,8 +111,9 @@ NO_ACTIVE_MOGI_MESSAGE: Final[str] = "You have no active mogi. Start one with `/
 STATUS_REFRESH_MINUTES: Final[int] = 1
 # Temporary: tell users whose overlay link predates the move to overlay.mogitracker.com about the move
 # (in /overlay) and the customise page (once, on their first /mogi_start from OVERLAY_NOTICE_SINCE).
-# Once these have run their course, remove these constants, `overlay_customise_notice`, the notice in
-# `overlay_link_message`, and the two Database methods they use.
+# Once these have run their course, remove these constants, `overlay_customise_notice` and its use in
+# /mogi_start, the notice in `overlay_link_message`, the two Database methods they use
+# (`had_overlay_link_before`, `count_mogis_started_since`), and tests/test_overlay_notices.py.
 OVERLAY_MOVED_AT: Final[str] = "2026-12-08T12:46:35+00:00"
 OVERLAY_NOTICE_SINCE: Final[str] = "2026-12-08T13:30:00+00:00"
 OVERLAY_CUSTOMISE_NOTICE: Final[str] = (

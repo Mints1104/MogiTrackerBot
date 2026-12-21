@@ -25,7 +25,8 @@ Website: [mogitracker.com](https://mogitracker.com)
 - `/mogi_history` (with gamemode: 12 or 24) — graph of your points per mogi over time
 - `/profile` (with gamemode: 12 or 24) — summary of your completed mogis: average points and placement,
   best mogi, last 5 results, and your best and worst 5 tracks (tracks with 3+ races)
-- `/timezone` — set the timezone `/track_stats` uses to group mogis by month (UTC until you set one)
+- `/timezone` — set the timezone `/track_stats` and the web dashboard use to group mogis by month (UTC until you
+  set one)
 - `/overlay` — private link to a live OBS overlay of your current mogi (see [Stream overlay](#stream-overlay))
 - Route (connector) races, e.g. `WS -> rKTB 3`
 - Custom status showing live totals, e.g. `Tracking 1,234 mogis · 12 servers · 40 users` (completed mogis,
