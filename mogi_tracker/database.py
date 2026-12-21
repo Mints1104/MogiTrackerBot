@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -78,6 +79,8 @@ TRACK_NAMES: dict[str, str] = dict(TRACK_SEED)
 
 # Command usage rows are deleted after this long (on startup), so the table doesn't grow forever.
 COMMAND_USAGE_KEEP_DAYS = 365
+# How long a web dashboard login lasts.
+WEB_SESSION_DAYS = 30
 # Indexes from earlier versions that no query needs any more: idx_race_entries_mogi duplicated
 # the unique (mogi_id, race_number) index, and idx_mogis_user_status led with guild_id.
 OBSOLETE_INDEXES = ("idx_race_entries_mogi", "idx_mogis_user_status")
@@ -176,6 +179,15 @@ class OverlayLook:
     # 0-100, or None for the style's own default.
     opacity: int | None = None
     show_points: bool = True
+
+
+@dataclass(frozen=True)
+class WebSession:
+    """A user logged in to the web dashboard, with their Discord name and avatar hash at login."""
+
+    user_id: int
+    name: str
+    avatar: str | None
 
 
 @dataclass(frozen=True)
@@ -286,6 +298,15 @@ class Database:
 
                 CREATE INDEX IF NOT EXISTS idx_command_usage_used_at
                     ON command_usage(used_at);
+
+                CREATE TABLE IF NOT EXISTS web_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    avatar TEXT,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
                 """
             )
             self._migrate_legacy_statuses(conn)
@@ -294,10 +315,51 @@ class Database:
             self._drop_obsolete_indexes(conn)
             self._seed_tracks(conn)
             self._prune_command_usage(conn)
+            self._prune_web_sessions(conn)
 
     def _prune_command_usage(self, conn: sqlite3.Connection) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(days=COMMAND_USAGE_KEEP_DAYS)
         conn.execute("DELETE FROM command_usage WHERE used_at < ?", (cutoff.isoformat(),))
+
+    def _prune_web_sessions(self, conn: sqlite3.Connection) -> None:
+        conn.execute("DELETE FROM web_sessions WHERE expires_at < ?", (_utc_now(),))
+
+    def create_web_session(self, user_id: int, name: str, avatar: str | None) -> str:
+        """Log a user in to the web dashboard. Returns the session token for their cookie; only its
+        hash is stored, so a copy of the database can't be used to log in."""
+        token = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        with self.connect() as conn:
+            self._prune_web_sessions(conn)
+            conn.execute(
+                """
+                INSERT INTO web_sessions (token_hash, user_id, name, avatar, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    _token_hash(token),
+                    str(user_id),
+                    name,
+                    avatar,
+                    now.isoformat(),
+                    (now + timedelta(days=WEB_SESSION_DAYS)).isoformat(),
+                ),
+            )
+        return token
+
+    def get_web_session(self, token: str) -> WebSession | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, name, avatar FROM web_sessions WHERE token_hash = ? AND expires_at > ?",
+                (_token_hash(token), _utc_now()),
+            ).fetchone()
+        if row is None:
+            return None
+        return WebSession(int(row["user_id"]), row["name"], row["avatar"])
+
+    def delete_web_session(self, token: str) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM web_sessions WHERE token_hash = ?", (_token_hash(token),))
 
     def record_command_use(self, command: str, user_id: int, ok: bool = True) -> None:
         """Count one use of a command for the local dashboard (scripts/dashboard.py). Stores only
@@ -858,10 +920,22 @@ class Database:
         user_id: int,
         gamemode: int,
         track_abbr: str,
+        month: str | None = None,
+        tz: tzinfo = timezone.utc,
     ) -> list[TrackHistoryPoint]:
+        """Placements on one course over all completed mogis, or only those started in `month` (YYYY-MM,
+        in `tz`), as /track_stats counts them."""
+        month_filter = ""
+        params: list[object] = [str(user_id), gamemode, track_abbr]
+        if month is not None:
+            month_filter = """
+                  AND julianday(mogis.created_at) >= julianday(?)
+                  AND julianday(mogis.created_at) < julianday(?)"""
+            params.extend(_month_bounds_utc(month, tz))
+
         with self.connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                     race_entries.mogi_id AS mogi_id,
                     race_entries.race_number AS race_number,
@@ -872,10 +946,10 @@ class Database:
                 WHERE mogis.user_id = ?
                   AND mogis.status = 'COMPLETED'
                   AND mogis.gamemode = ?
-                  AND race_entries.track_abbr = ?
+                  AND race_entries.track_abbr = ?{month_filter}
                 ORDER BY race_entries.mogi_id ASC, race_entries.race_number ASC
                 """,
-                (str(user_id), gamemode, track_abbr),
+                params,
             ).fetchall()
 
         return [
@@ -1004,6 +1078,10 @@ def _mogi_record(row: sqlite3.Row | None) -> MogiRecord | None:
         created_at=row["created_at"],
         stopped_at=row["stopped_at"],
     )
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def _utc_now() -> str:

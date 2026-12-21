@@ -149,6 +149,19 @@ server with `python scripts/fetch_track_icons.py` (add `--force` to re-download 
 Nintendo artwork, so they're gitignored and not part of this repo. Without them the overlay shows course
 abbreviations instead.
 
+## Web dashboard
+
+Users can log in with Discord at `<OVERLAY_PUBLIC_URL>/dashboard` (production:
+<https://overlay.mogitracker.com/dashboard>) to see their stats in the browser: headline numbers, points per
+mogi, placement spread, best and worst tracks, every track and route (by month or all time, with each one's
+placement history), and every mogi with its races. It has a sidebar on desktop and a single column with tabs
+on phones.
+
+It's served by the overlay's web server and only reads the user's Discord id, name and avatar (`identify`
+scope). To turn it on, set `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` (Discord developer portal → your
+app → OAuth2) and add `<OVERLAY_PUBLIC_URL>/dashboard/callback` there as a redirect. Logins last 30 days and
+are stored as hashes in the `web_sessions` table.
+
 ## Running Tests
 
 ```bash
@@ -156,7 +169,8 @@ python -m pytest -q
 ```
 
 To see the overlay on your own machine with an example mogi, run `python scripts/preview_overlay.py` and open
-<http://127.0.0.1:8796>.
+<http://127.0.0.1:8796>. <http://127.0.0.1:8796/demo-login> opens the web dashboard with example data, without
+a Discord login.
 
 ## Deploy (Oracle Always Free)
 

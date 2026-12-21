@@ -10,6 +10,13 @@ class OverlaySettings:
     port: int
     public_url: str
     icons_dir: str
+    # Discord OAuth app credentials for the web dashboard (/dashboard). Both empty turns it off.
+    discord_client_id: str = ""
+    discord_client_secret: str = ""
+
+    @property
+    def dashboard_enabled(self) -> bool:
+        return bool(self.discord_client_id and self.discord_client_secret)
 
 
 @dataclass(frozen=True)
@@ -49,4 +56,6 @@ def load_overlay_settings() -> OverlaySettings | None:
         port=port,
         public_url=os.getenv("OVERLAY_PUBLIC_URL", "").strip() or f"http://localhost:{port}",
         icons_dir=os.getenv("OVERLAY_ICONS_DIR", "overlay_icons").strip(),
+        discord_client_id=os.getenv("DISCORD_CLIENT_ID", "").strip(),
+        discord_client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
     )

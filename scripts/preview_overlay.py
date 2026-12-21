@@ -2,13 +2,15 @@
 
     .venv/Scripts/python.exe scripts/preview_overlay.py [--port 8796]
 
-Then open http://127.0.0.1:8796/ for the customise page, or /overlay/demo for the overlay itself.
+Then open http://127.0.0.1:8796/ for the customise page, /overlay/demo for the overlay itself, or
+/demo-login for the web dashboard (logged in without Discord, with a few months of example mogis).
 Uses a temporary database, so nothing is saved. Courses show as abbreviations unless overlay_icons/
 exists (see fetch_track_icons.py). Restart it to pick up code changes.
 """
 from __future__ import annotations
 
 import argparse
+import random
 import sys
 import tempfile
 from pathlib import Path
@@ -18,12 +20,39 @@ sys.path.insert(0, str(ROOT))
 
 from aiohttp import web  # noqa: E402
 
-from mogi_tracker.database import Database  # noqa: E402
+from mogi_tracker.config import OverlaySettings  # noqa: E402
+from mogi_tracker.dashboard import COOKIE_PATH, SESSION_COOKIE, add_dashboard_routes  # noqa: E402
+from mogi_tracker.database import TRACK_SEED, Database  # noqa: E402
 from mogi_tracker.overlay import create_overlay_app  # noqa: E402
+from mogi_tracker.routes import ROUTES  # noqa: E402
 
 USER_ID = 1
 TOKEN = "demo"
 RACES = [("rMC", 3), ("CC", 1), ("WS→rKTB", 10), ("DKS", 2), ("rDH", 8), ("rDH2", 4), ("RR", 12)]
+EXAMPLE_MOGIS = 60
+
+
+def add_example_history(db: Database) -> None:
+    """Completed mogis spread over the last few months, so the dashboard has something to show."""
+    rng = random.Random(7)
+    tracks = [abbr for abbr, _ in TRACK_SEED[:30]]
+    routes = [f"{origin}→{destination}" for origin, destination in ROUTES[:25]]
+    # Some tracks go better than others, so the best/worst lists mean something.
+    skill = {abbr: rng.uniform(-2.5, 2.5) for abbr in tracks + routes}
+    conn = db.connect()
+    for index in range(EXAMPLE_MOGIS):
+        gamemode = 24 if index % 6 == 5 else 12
+        mogi_id, _ = db.create_mogi_or_get_active(0, USER_ID, gamemode)
+        for _ in range(12):
+            course = rng.choice(routes) if rng.random() < 0.3 else rng.choice(tracks)
+            centre = gamemode * 0.42 + skill[course] - index * 0.02
+            db.add_race_entry(mogi_id, course, max(1, min(gamemode, round(rng.gauss(centre, gamemode / 6)))))
+        db.stop_mogi(mogi_id)
+        when = f"2026-{9 + index * 4 // EXAMPLE_MOGIS:02d}-{1 + index % 27:02d}T19:{index % 60:02d}:00+00:00"
+        with conn:
+            conn.execute("UPDATE mogis SET created_at = ? WHERE id = ?", (when, mogi_id))
+            conn.execute("UPDATE race_entries SET created_at = ? WHERE mogi_id = ?", (when, mogi_id))
+    conn.close()
 
 
 def main() -> None:
@@ -39,6 +68,7 @@ def main() -> None:
         with conn:
             conn.execute("UPDATE overlay_tokens SET token = ?", (TOKEN,))
         conn.close()
+        add_example_history(db)
         mogi_id, _ = db.create_mogi_or_get_active(0, USER_ID, 12)
         for track, placement in RACES:
             db.add_race_entry(mogi_id, track, placement)
@@ -46,8 +76,18 @@ def main() -> None:
         async def home(request: web.Request) -> web.Response:
             raise web.HTTPFound(f"/overlay/{TOKEN}/customise")
 
+        async def demo_login(request: web.Request) -> web.Response:
+            response = web.Response(status=302, headers={"Location": COOKIE_PATH})
+            token = db.create_web_session(USER_ID, "Demo racer", None)
+            response.set_cookie(SESSION_COOKIE, token, path=COOKIE_PATH, httponly=True, samesite="Lax")
+            return response
+
         app = create_overlay_app(db, str(ROOT / "overlay_icons"))
+        # Dummy credentials: Log in with Discord won't work here, so /demo-login stands in for it.
+        settings = OverlaySettings("127.0.0.1", args.port, f"http://127.0.0.1:{args.port}", "", "demo", "demo")
+        add_dashboard_routes(app, db, settings)
         app.router.add_get("/", home)
+        app.router.add_get("/demo-login", demo_login)
         web.run_app(app, host="127.0.0.1", port=args.port)
 
 

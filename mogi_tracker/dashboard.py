@@ -1,0 +1,403 @@
+"""The web dashboard: Discord login and a JSON API over the user's stats, served by the overlay's web server
+under /dashboard. The page itself is in dashboard_page.py."""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import logging
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timezone, tzinfo
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import aiohttp
+from aiohttp import web
+
+from mogi_tracker.config import OverlaySettings
+from mogi_tracker.dashboard_page import DASHBOARD_PAGE
+from mogi_tracker.database import (
+    MAX_MOGI_RACES,
+    ROUTE_KIND,
+    STATUS_ACTIVE,
+    STATUS_COMPLETED,
+    TRACK_KIND,
+    Database,
+    MogiSummary,
+    WebSession,
+)
+from mogi_tracker.points import placement_points
+
+DISCORD_API = "https://discord.com/api/v10"
+SESSION_COOKIE = "mt_session"
+STATE_COOKIE = "mt_oauth_state"
+COOKIE_PATH = "/dashboard"
+SESSION_MAX_AGE = 30 * 24 * 3600
+STATE_MAX_AGE = 600
+# Same rules as /profile: tracks need this many races to be ranked best or worst, and this many are shown.
+MIN_RANKED_RACES = 3
+RANKED_TRACKS_SHOWN = 5
+RECENT_MOGIS_SHOWN = 5
+MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+NO_STORE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"}
+
+
+@dataclass(frozen=True)
+class DiscordUser:
+    id: int
+    name: str
+    avatar: str | None
+
+
+# Swapped out in tests: turns an OAuth code into the Discord user who approved the login.
+FetchUser = Callable[[str], Awaitable[DiscordUser]]
+
+
+def redirect(location: str) -> web.Response:
+    return web.Response(status=302, headers={"Location": location, **NO_STORE})
+
+
+def redirect_uri(settings: OverlaySettings) -> str:
+    return f"{settings.public_url.rstrip('/')}{COOKIE_PATH}/callback"
+
+
+def discord_fetcher(settings: OverlaySettings) -> FetchUser:
+    async def fetch_user(code: str) -> DiscordUser:
+        auth = aiohttp.BasicAuth(settings.discord_client_id, settings.discord_client_secret)
+        timeout = aiohttp.ClientTimeout(total=15)
+        async with aiohttp.ClientSession(timeout=timeout) as http:
+            async with http.post(
+                f"{DISCORD_API}/oauth2/token",
+                auth=auth,
+                data={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": redirect_uri(settings),
+                },
+            ) as response:
+                response.raise_for_status()
+                access_token = (await response.json())["access_token"]
+            async with http.get(
+                f"{DISCORD_API}/users/@me", headers={"Authorization": f"Bearer {access_token}"}
+            ) as response:
+                response.raise_for_status()
+                user = await response.json()
+            # The token was only needed to read who logged in, so hand it straight back.
+            try:
+                async with http.post(
+                    f"{DISCORD_API}/oauth2/token/revoke",
+                    auth=auth,
+                    data={"token": access_token, "token_type_hint": "access_token"},
+                ):
+                    pass
+            except aiohttp.ClientError:
+                logging.warning("Could not revoke a dashboard login's Discord token")
+        return DiscordUser(
+            id=int(user["id"]),
+            name=user.get("global_name") or user["username"],
+            avatar=user.get("avatar"),
+        )
+
+    return fetch_user
+
+
+def avatar_url(session: WebSession) -> str:
+    if session.avatar:
+        return f"https://cdn.discordapp.com/avatars/{session.user_id}/{session.avatar}.png?size=64"
+    # Discord's default avatars for accounts without a picture.
+    return f"https://cdn.discordapp.com/embed/avatars/{(session.user_id >> 22) % 6}.png"
+
+
+def user_tz(db: Database, user_id: int) -> tzinfo:
+    name = db.get_user_timezone(user_id)
+    if name is None:
+        return timezone.utc
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        return timezone.utc
+
+
+def local_date(utc_timestamp: str, tz: tzinfo) -> str:
+    return datetime.fromisoformat(utc_timestamp).astimezone(tz).strftime("%Y-%m-%d")
+
+
+def parse_mode(request: web.Request) -> int:
+    value = request.query.get("mode", "12")
+    if value not in ("12", "24"):
+        raise web.HTTPBadRequest(text="mode must be 12 or 24")
+    return int(value)
+
+
+def parse_month(request: web.Request) -> str | None:
+    value = request.query.get("month", "all")
+    if value == "all":
+        return None
+    if not MONTH_PATTERN.match(value):
+        raise web.HTTPBadRequest(text="month must be all or YYYY-MM")
+    return value
+
+
+def mogi_json(mogi: MogiSummary, tz: tzinfo) -> dict[str, Any]:
+    return {
+        "id": mogi.mogi_id,
+        "date": local_date(mogi.created_at, tz),
+        "points": mogi.total_points,
+        "average": mogi.average_placement,
+        "best": min(mogi.placements) if mogi.placements else None,
+        "worst": max(mogi.placements) if mogi.placements else None,
+        "races": mogi.races,
+    }
+
+
+def completed_mogis(
+    db: Database, user_id: int, gamemode: int, month: str | None, tz: tzinfo
+) -> list[MogiSummary]:
+    """The user's completed mogis in this gamemode (and month, in their timezone), oldest first."""
+    mogis = [
+        mogi
+        for mogi in db.list_mogi_summaries_for_user(user_id)
+        if mogi.status == STATUS_COMPLETED and mogi.gamemode == gamemode
+    ]
+    if month is not None:
+        mogis = [mogi for mogi in mogis if local_date(mogi.created_at, tz)[:7] == month]
+    return mogis[::-1]
+
+
+def build_me(db: Database, session: WebSession) -> dict[str, Any]:
+    tz = user_tz(db, session.user_id)
+    mogis = db.list_mogi_summaries_for_user(session.user_id)
+    modes = {}
+    for gamemode in (12, 24):
+        modes[str(gamemode)] = {
+            "mogis": sum(1 for m in mogis if m.status == STATUS_COMPLETED and m.gamemode == gamemode),
+            "months": db.get_track_stats_months_for_user(0, session.user_id, gamemode, tz)[::-1],
+        }
+    live = next((m for m in mogis if m.status == STATUS_ACTIVE), None)
+    return {
+        "user": {"id": str(session.user_id), "name": session.name, "avatar": avatar_url(session)},
+        "timezone": db.get_user_timezone(session.user_id) or "UTC",
+        "modes": modes,
+        "live": None
+        if live is None
+        else {
+            "id": live.mogi_id,
+            "gamemode": live.gamemode,
+            "races": live.races,
+            "max_races": MAX_MOGI_RACES,
+            "points": live.total_points,
+        },
+    }
+
+
+def build_overview(
+    db: Database, user_id: int, gamemode: int, month: str | None
+) -> dict[str, Any]:
+    tz = user_tz(db, user_id)
+    mogis = completed_mogis(db, user_id, gamemode, month, tz)
+    placements = [place for mogi in mogis for place in mogi.placements]
+    spread = [0] * gamemode
+    for place in placements:
+        if 1 <= place <= gamemode:
+            spread[place - 1] += 1
+    best = max(mogis, key=lambda m: (m.total_points, -m.mogi_id), default=None)
+
+    tracks = db.get_track_stats_for_user(0, user_id, gamemode, TRACK_KIND, month, tz)
+    ranked = [track for track in tracks if track.races >= MIN_RANKED_RACES]
+    best_tracks = ranked[:RANKED_TRACKS_SHOWN]
+    worst_tracks = ranked[RANKED_TRACKS_SHOWN:][-RANKED_TRACKS_SHOWN:][::-1]
+
+    def track_json(track: Any) -> dict[str, Any]:
+        return {"abbr": track.track_abbr, "name": track.track_name, "average": track.average_placement}
+
+    return {
+        "mogis": len(mogis),
+        "average_points": sum(m.total_points for m in mogis) / len(mogis) if mogis else None,
+        "average_placement": sum(placements) / len(placements) if placements else None,
+        "best": None if best is None else mogi_json(best, tz),
+        "scores": [{"id": m.mogi_id, "date": local_date(m.created_at, tz), "points": m.total_points} for m in mogis],
+        "spread": spread,
+        "best_tracks": [track_json(track) for track in best_tracks],
+        "worst_tracks": [track_json(track) for track in worst_tracks],
+        "recent": [mogi_json(m, tz) for m in mogis[::-1][:RECENT_MOGIS_SHOWN]],
+    }
+
+
+def build_courses(
+    db: Database, user_id: int, gamemode: int, kind: str, month: str | None
+) -> list[dict[str, Any]]:
+    tz = user_tz(db, user_id)
+    return [
+        {
+            "abbr": row.track_abbr,
+            "name": row.track_name,
+            "races": row.races,
+            "average": row.average_placement,
+            "best": row.best_placement,
+            "worst": row.worst_placement,
+        }
+        for row in db.get_track_stats_for_user(0, user_id, gamemode, kind, month, tz)
+    ]
+
+
+def build_history(
+    db: Database, user_id: int, gamemode: int, abbr: str, month: str | None = None
+) -> list[dict[str, Any]]:
+    tz = user_tz(db, user_id)
+    return [
+        {"placement": point.placement, "date": local_date(point.played_at, tz)}
+        for point in db.get_track_history_for_user(0, user_id, gamemode, abbr, month, tz)
+    ]
+
+
+def build_mogi(db: Database, user_id: int, mogi_id: int) -> dict[str, Any] | None:
+    mogi = db.get_mogi_for_user(0, user_id, mogi_id)
+    if mogi is None or mogi.status not in (STATUS_ACTIVE, STATUS_COMPLETED):
+        return None
+    return {
+        "id": mogi.mogi_id,
+        "gamemode": mogi.gamemode,
+        "races": [
+            {
+                "number": entry.race_number,
+                "abbr": entry.track_abbr,
+                "name": entry.track_name,
+                "placement": entry.placement,
+                "points": placement_points(mogi.gamemode, entry.placement),
+            }
+            for entry in db.list_entries(mogi.mogi_id)
+        ],
+    }
+
+
+def add_dashboard_routes(
+    app: web.Application,
+    db: Database,
+    settings: OverlaySettings,
+    fetch_user: FetchUser | None = None,
+) -> None:
+    fetch = fetch_user or discord_fetcher(settings)
+    secure = settings.public_url.startswith("https://")
+
+    def set_cookie(response: web.StreamResponse, name: str, value: str, max_age: int) -> None:
+        response.set_cookie(
+            name, value, max_age=max_age, path=COOKIE_PATH, httponly=True, secure=secure, samesite="Lax"
+        )
+
+    def session_for(request: web.Request) -> WebSession | None:
+        token = request.cookies.get(SESSION_COOKIE)
+        return db.get_web_session(token) if token else None
+
+    def require_session(request: web.Request) -> WebSession:
+        session = session_for(request)
+        if session is None:
+            raise web.HTTPUnauthorized(headers=NO_STORE)
+        return session
+
+    async def page(request: web.Request) -> web.Response:
+        return web.Response(text=DASHBOARD_PAGE, content_type="text/html", headers=NO_STORE)
+
+    async def to_dashboard(request: web.Request) -> web.Response:
+        return redirect(COOKIE_PATH)
+
+    async def login(request: web.Request) -> web.Response:
+        state = secrets.token_urlsafe(24)
+        query = urlencode(
+            {
+                "client_id": settings.discord_client_id,
+                "redirect_uri": redirect_uri(settings),
+                "response_type": "code",
+                "scope": "identify",
+                "state": state,
+                "prompt": "none",
+            }
+        )
+        response = redirect(f"https://discord.com/oauth2/authorize?{query}")
+        set_cookie(response, STATE_COOKIE, state, STATE_MAX_AGE)
+        return response
+
+    async def callback(request: web.Request) -> web.Response:
+        expected = request.cookies.get(STATE_COOKIE, "")
+        state = request.query.get("state", "")
+        code = request.query.get("code", "")
+        # The state cookie proves this browser started the login, so nobody can log you in as them.
+        if not expected or not hmac.compare_digest(expected, state) or not code:
+            response = redirect(f"{COOKIE_PATH}?login=failed")
+            response.del_cookie(STATE_COOKIE, path=COOKIE_PATH)
+            return response
+        try:
+            user = await fetch(code)
+        # asyncio.TimeoutError isn't a ClientError on Python 3.9.
+        except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, ValueError):
+            logging.exception("Dashboard login failed talking to Discord")
+            response = redirect(f"{COOKIE_PATH}?login=failed")
+            response.del_cookie(STATE_COOKIE, path=COOKIE_PATH)
+            return response
+        old_token = request.cookies.get(SESSION_COOKIE)
+        if old_token:
+            db.delete_web_session(old_token)
+        token = db.create_web_session(user.id, user.name, user.avatar)
+        response = redirect(COOKIE_PATH)
+        response.del_cookie(STATE_COOKIE, path=COOKIE_PATH)
+        set_cookie(response, SESSION_COOKIE, token, SESSION_MAX_AGE)
+        return response
+
+    async def logout(request: web.Request) -> web.Response:
+        token = request.cookies.get(SESSION_COOKIE)
+        if token:
+            db.delete_web_session(token)
+        response = redirect(COOKIE_PATH)
+        response.del_cookie(SESSION_COOKIE, path=COOKIE_PATH)
+        return response
+
+    async def me(request: web.Request) -> web.Response:
+        return web.json_response(build_me(db, require_session(request)), headers=NO_STORE)
+
+    async def overview(request: web.Request) -> web.Response:
+        session = require_session(request)
+        data = build_overview(db, session.user_id, parse_mode(request), parse_month(request))
+        return web.json_response(data, headers=NO_STORE)
+
+    async def courses(request: web.Request) -> web.Response:
+        session = require_session(request)
+        kind = request.query.get("kind", TRACK_KIND)
+        if kind not in (TRACK_KIND, ROUTE_KIND):
+            raise web.HTTPBadRequest(text="kind must be track or route")
+        data = build_courses(db, session.user_id, parse_mode(request), kind, parse_month(request))
+        return web.json_response(data, headers=NO_STORE)
+
+    async def history(request: web.Request) -> web.Response:
+        session = require_session(request)
+        abbr = request.query.get("abbr", "")
+        return web.json_response(build_history(db, session.user_id, parse_mode(request), abbr, parse_month(request)), headers=NO_STORE)
+
+    async def mogis(request: web.Request) -> web.Response:
+        session = require_session(request)
+        tz = user_tz(db, session.user_id)
+        found = completed_mogis(db, session.user_id, parse_mode(request), parse_month(request), tz)
+        return web.json_response([mogi_json(m, tz) for m in found[::-1]], headers=NO_STORE)
+
+    async def mogi(request: web.Request) -> web.Response:
+        session = require_session(request)
+        try:
+            mogi_id = int(request.match_info["mogi_id"])
+        except ValueError:
+            raise web.HTTPNotFound()
+        data = build_mogi(db, session.user_id, mogi_id)
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.json_response(data, headers=NO_STORE)
+
+    app.router.add_get(COOKIE_PATH, page)
+    app.router.add_get(f"{COOKIE_PATH}/", to_dashboard)
+    app.router.add_get(f"{COOKIE_PATH}/login", login)
+    app.router.add_get(f"{COOKIE_PATH}/callback", callback)
+    app.router.add_post(f"{COOKIE_PATH}/logout", logout)
+    app.router.add_get(f"{COOKIE_PATH}/api/me", me)
+    app.router.add_get(f"{COOKIE_PATH}/api/overview", overview)
+    app.router.add_get(f"{COOKIE_PATH}/api/courses", courses)
+    app.router.add_get(f"{COOKIE_PATH}/api/history", history)
+    app.router.add_get(f"{COOKIE_PATH}/api/mogis", mogis)
+    app.router.add_get(COOKIE_PATH + "/api/mogi/{mogi_id}", mogi)

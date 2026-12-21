@@ -21,14 +21,18 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/overlay.py` — the live OBS overlay: an aiohttp web server started in `setup_hook`
   (`/overlay/<token>` page, `/overlay/<token>/state.json`, `/icons/<abbr>.png`) and the page's HTML/JS.
 - `mogi_tracker/customise.py` — HTML/JS for `/overlay/<token>/customise`, where users change their overlay's look.
+- `mogi_tracker/dashboard.py` — the web dashboard on the overlay server under `/dashboard`: Discord OAuth login
+  (`identify` scope, sessions in `web_sessions`), and a JSON API (`/dashboard/api/*`) over the stats queries.
+  `dashboard_page.py` holds its HTML/JS. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`,
-  `LOG_LEVEL`, and `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`).
+  `LOG_LEVEL`, `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`, and the dashboard's
+  `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET`).
 - `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
 - `scripts/backup_db.py` — consistent SQLite backup (backup API) with pruning; run daily by cron on the VM.
 - `scripts/pull_backups.ps1` — downloads the VM's backups to the user's PC; run daily by Windows Task Scheduler.
 - `scripts/deploy.py` — deploys the bot (see Deploying).
-- `scripts/preview_overlay.py` — runs the overlay and customise page locally with an example mogi (`overlay-preview`
-  in `.claude/launch.json`).
+- `scripts/preview_overlay.py` — runs the overlay, customise page and web dashboard (`/demo-login`) locally with
+  example data (`overlay-preview` in `.claude/launch.json`).
 - `deploy/` — server setup: `oracle_setup.sh`, and the bot's systemd sandbox (`hardening.conf`) with its test
   (`check_hardening.sh`).
 - `site/` — mogitracker.com: `index.html` (landing page, with a static copy of the HUD overlay), `docs/index.html`
@@ -99,6 +103,9 @@ rm -rf .pytest_tmp
   `DynamicItem` (user and mogi in its custom_id, registered in `__init__`) and checks the message's age itself.
 - Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
   parameters override saved settings. The customise page previews the real overlay page (`?preview`).
+- Dashboard: the session cookie (`mt_session`, path `/dashboard`, HttpOnly, SameSite=Lax) is the only access
+  control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`. The page
+  builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
 - Overlay: each user gets a secret token (`overlay_tokens` table) that is the only access control on
   their overlay URL, so never log or display it outside the ephemeral `/overlay` reply. Course icons
   are Nintendo artwork: `overlay_icons/` is gitignored and must never be committed. When adding a
