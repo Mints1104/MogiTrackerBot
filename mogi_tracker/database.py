@@ -366,7 +366,7 @@ class Database:
             conn.execute("DELETE FROM web_sessions WHERE token_hash = ?", (_token_hash(token),))
 
     def record_command_use(self, command: str, user_id: int, ok: bool = True) -> None:
-        """Count one use of a command for the local dashboard (scripts/dashboard.py). Stores only
+        """Count one use of a command for the admin page. Stores only
         the command's name, who ran it and when: never its options."""
         with self.connect() as conn:
             conn.execute(

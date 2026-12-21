@@ -3,7 +3,4 @@
 /.pytest_tmp/
 /overlay_icons/
 /data/
-/scripts/list_users.py
-/scripts/dashboard.py
-/scripts/dashboard.html
 __pycache__/
