@@ -31,7 +31,12 @@ button, select, input { font: inherit; color: inherit; }
 
 .app { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
 aside { position: sticky; top: 0; height: 100vh; border-right: 1px solid var(--line); padding: 22px 14px; display: flex; flex-direction: column; gap: 2px; }
-.brand { font-weight: 600; padding: 0 10px 20px; text-decoration: none; }
+.brand { font-weight: 600; padding: 0 10px 20px; text-decoration: none; display: flex; align-items: center; gap: 8px; }
+.brand:hover .brand-name { text-decoration: underline; text-underline-offset: 4px; }
+.home-icon { display: none; color: var(--muted); }
+.site { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.site a { color: var(--muted); text-decoration: none; padding: 6px 10px; border-radius: 8px; font-size: 14px; }
+.site a:hover { color: var(--text); background: var(--raised); }
 nav { display: flex; flex-direction: column; gap: 2px; }
 nav a { color: var(--muted); text-decoration: none; padding: 8px 10px; border-radius: 8px; }
 nav a:hover { color: var(--text); }
@@ -99,6 +104,8 @@ tr.detail td { padding: 6px 12px 14px; }
   .app { display: block; }
   aside { position: sticky; top: 0; z-index: 2; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px 16px 0; background: var(--ground); border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { padding: 0; flex: 1; }
+  .home-icon { display: inline; }
+  .site { display: none; }
   .me { margin: 0; padding: 0; order: 2; }
   .me .name { display: none; }
   nav { order: 3; flex-direction: row; width: 100%; overflow-x: auto; margin-top: 10px; gap: 4px; }
@@ -129,13 +136,17 @@ tr.detail td { padding: 6px 12px 14px; }
 
 <div class="app" id="app" hidden>
   <aside>
-    <a class="brand" href="https://mogitracker.com">Mogi Tracker</a>
+    <a class="brand" href="https://mogitracker.com"><span class="home-icon" aria-hidden="true">↩</span><span class="brand-name">Mogi Tracker</span></a>
     <nav>
       <a href="#overview" data-page="overview">Overview</a>
       <a href="#tracks" data-page="tracks">Tracks</a>
       <a href="#routes" data-page="routes">Routes</a>
       <a href="#mogis" data-page="mogis">Mogis</a>
     </nav>
+    <div class="site">
+      <a href="https://mogitracker.com">↩ Home</a>
+      <a href="https://mogitracker.com/docs/">Docs</a>
+    </div>
     <div class="live" id="live" hidden></div>
     <div class="me">
       <img class="avatar" id="avatar" alt="">
