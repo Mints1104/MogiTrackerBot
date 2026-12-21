@@ -7,8 +7,9 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 import re
 import secrets
+from typing import Any
 
-from mogi_tracker.points import total_points
+from mogi_tracker.points import placement_points, total_points
 from mogi_tracker.routes import ROUTES, route_abbr
 
 MAX_MOGI_RACES = 12
@@ -1065,6 +1066,72 @@ class Database:
             ).fetchone()
 
         return int(row["mogis"]), int(row["users"])
+
+    # The queries below cover every user. Only the admin page may use them.
+
+    def get_all_users(self) -> list[dict[str, Any]]:
+        """Everyone who has tracked a mogi: how many they completed, and when their first and last started."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT user_id AS id, SUM(status = 'COMPLETED') AS completed,
+                       MIN(created_at) AS first, MAX(created_at) AS last
+                FROM mogis
+                GROUP BY user_id
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_all_mogi_starts(self) -> list[dict[str, Any]]:
+        """When each completed mogi started, and who played it."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT created_at AS start, user_id AS user FROM mogis WHERE status = 'COMPLETED' ORDER BY created_at"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_command_usage(self) -> list[list[Any]]:
+        """[UTC day, command, user, uses, failed, last used] for each day, command and user."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT substr(used_at, 1, 10), command, user_id, COUNT(*), SUM(ok = 0), MAX(used_at)
+                FROM command_usage
+                GROUP BY 1, 2, 3
+                ORDER BY 1
+                """
+            ).fetchall()
+        return [list(row) for row in rows]
+
+    def get_all_track_totals(self) -> dict[str, Any]:
+        """Races in completed and partial mogis, as /track_stats counts them, but for everyone.
+
+        rows: [UTC month the mogi started, gamemode, abbr, user, races, placement total, points total, wins]
+        courses: {abbr: [full name, kind]}
+        """
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT substr(mogis.created_at, 1, 7), mogis.gamemode, race_entries.track_abbr,
+                       mogis.user_id, race_entries.placement, COUNT(*)
+                FROM race_entries
+                JOIN mogis ON mogis.id = race_entries.mogi_id
+                WHERE mogis.status IN ('COMPLETED', 'PARTIAL')
+                GROUP BY 1, 2, 3, 4, 5
+                """
+            ).fetchall()
+            courses = {
+                row["abbr"]: [row["full_name"], row["kind"]]
+                for row in conn.execute("SELECT abbr, full_name, kind FROM tracks")
+            }
+        totals: dict[tuple[Any, ...], list[int]] = {}
+        for month, gamemode, abbr, user, placement, count in rows:
+            entry = totals.setdefault((month, gamemode, abbr, user), [0, 0, 0, 0])
+            entry[0] += count
+            entry[1] += placement * count
+            entry[2] += placement_points(gamemode, placement) * count
+            entry[3] += count if placement == 1 else 0
+        return {"rows": [[*key, *entry] for key, entry in sorted(totals.items())], "courses": courses}
 
 
 def _race_entry(row: sqlite3.Row) -> RaceEntry:

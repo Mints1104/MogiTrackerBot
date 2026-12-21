@@ -167,6 +167,10 @@ scope). To turn it on, set `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` (Disc
 app → OAuth2) and add `<OVERLAY_PUBLIC_URL>/dashboard/callback` there as a redirect. Logins last 30 days and
 are stored as hashes in the `web_sessions` table.
 
+`<OVERLAY_PUBLIC_URL>/dashboard/admin` is a view-only page for whoever runs the bot: activity, command usage, track
+stats across everyone, users and servers. Only the Discord user IDs in `ADMIN_USER_IDS` (comma-separated) can open it;
+anyone else who is logged in gets a 404. It's off when that is empty.
+
 ## Running Tests
 
 ```bash

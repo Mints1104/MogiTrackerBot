@@ -16,6 +16,7 @@ from discord import app_commands
 from discord.ext import tasks
 from dotenv import load_dotenv
 
+from mogi_tracker.admin import AdminSource, UserName
 from mogi_tracker.charts import render_mogi_history_chart, render_track_history_chart
 from mogi_tracker.config import OverlaySettings, load_settings
 from mogi_tracker.database import (
@@ -927,7 +928,7 @@ class MogiTrackerBot(discord.Client):
         self.register_commands()
         self.status_loop.start()
         if self.overlay is not None:
-            self.overlay_runner = await start_overlay_server(self.db, self.overlay)
+            self.overlay_runner = await start_overlay_server(self.db, self.overlay, self.admin_source())
             if self.overlay_runner is None:
                 # The server couldn't listen (already logged), so /overlay links wouldn't load.
                 self.overlay = None
@@ -939,6 +940,22 @@ class MogiTrackerBot(discord.Client):
         else:
             logging.info("Sync mode: global command sync")
             await self.tree.sync()
+
+    def admin_source(self) -> AdminSource:
+        """What the web dashboard's admin page needs from Discord."""
+
+        async def fetch_name(user_id: int) -> UserName:
+            user = await self.fetch_user(user_id)
+            return UserName(user.global_name or user.name, user.name)
+
+        async def fetch_servers() -> list[dict[str, object]]:
+            # Fetched, because member counts in self.guilds go stale without the members intent.
+            return [
+                {"id": str(guild.id), "name": guild.name, "members": guild.approximate_member_count}
+                async for guild in self.fetch_guilds(limit=None)
+            ]
+
+        return AdminSource(fetch_name, fetch_servers, lambda: [command.name for command in self.tree.get_commands()])
 
     def register_commands(self) -> None:
         @self.tree.command(name="help", description="Show command help and usage examples.")

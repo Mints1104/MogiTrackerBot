@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 
@@ -13,6 +14,8 @@ class OverlaySettings:
     # Discord OAuth app credentials for the web dashboard (/dashboard). Both empty turns it off.
     discord_client_id: str = ""
     discord_client_secret: str = ""
+    # Discord users who can open the admin page (/dashboard/admin). Empty turns it off.
+    admin_user_ids: frozenset[int] = frozenset()
 
     @property
     def dashboard_enabled(self) -> bool:
@@ -58,4 +61,15 @@ def load_overlay_settings() -> OverlaySettings | None:
         icons_dir=os.getenv("OVERLAY_ICONS_DIR", "overlay_icons").strip(),
         discord_client_id=os.getenv("DISCORD_CLIENT_ID", "").strip(),
         discord_client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
+        admin_user_ids=parse_user_ids(os.getenv("ADMIN_USER_IDS", "")),
     )
+
+
+def parse_user_ids(value: str) -> frozenset[int]:
+    """Comma-separated Discord user IDs. Skips anything else, so a typo can't stop the bot starting."""
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    ids = {int(part) for part in parts if part.isascii() and part.isdigit()}
+    if len(ids) < len(set(parts)):
+        # Not logging.warning(): that would set up logging before bot.py does, and hide its INFO messages.
+        logging.getLogger(__name__).warning("ADMIN_USER_IDS has something that isn't a Discord user ID")
+    return frozenset(ids)

@@ -25,9 +25,12 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/dashboard.py` — the web dashboard on the overlay server under `/dashboard`: Discord OAuth login
   (`identify` scope, sessions in `web_sessions`), and a JSON API (`/dashboard/api/*`) over the stats queries.
   `dashboard_page.py` holds its HTML/JS. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
+- `mogi_tracker/admin.py` — data for the owner's admin page (`/dashboard/admin`): everyone's activity, with names and
+  servers from the bot (`AdminSource`). `admin_page.py` holds its HTML/JS; `dashboard.py` serves both. On only when
+  `ADMIN_USER_IDS` is also set.
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`,
   `LOG_LEVEL`, `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`, and the dashboard's
-  `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET`).
+  `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `ADMIN_USER_IDS`).
 - `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
 - `scripts/backup_db.py` — consistent SQLite backup (backup API) with pruning; run daily by cron on the VM.
 - `scripts/pull_backups.ps1` — downloads the VM's backups to the user's PC; run daily by Windows Task Scheduler.
@@ -143,8 +146,11 @@ same messages, each with its own database.
 - Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
   parameters override saved settings. The customise page previews the real overlay page (`?preview`).
 - Dashboard: the session cookie (`mt_session`, path `/dashboard`, HttpOnly, SameSite=Lax) is the only access
-  control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`. The page
-  builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
+  control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`,
+  except the admin page's. The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
+- Admin page: every admin route must check `is_admin(session)` on the server (hiding the link isn't enough). Its
+  queries (`get_all_*`, `get_command_usage`) cover every user, so nothing else may call them. The page sets names
+  with `textContent`, never `innerHTML`.
 - Temporary overlay notices (added 2026-12-08, for a month or two): the comment above `OVERLAY_MOVED_AT` in
   `bot.py` lists what to remove. Ask first.
 

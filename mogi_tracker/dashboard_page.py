@@ -142,6 +142,7 @@ tr.detail td { padding: 6px 12px 14px; }
       <a href="#tracks" data-page="tracks">Tracks</a>
       <a href="#routes" data-page="routes">Routes</a>
       <a href="#mogis" data-page="mogis">Mogis</a>
+      <a href="/dashboard/admin" id="admin-link" hidden>Admin</a>
     </nav>
     <div class="site">
       <a href="https://mogitracker.com">↩ Home</a>
@@ -384,6 +385,7 @@ async function start() {
   $("app").hidden = false;
   $("avatar").src = state.me.user.avatar;
   $("name").textContent = state.me.user.name;
+  $("admin-link").hidden = !state.me.admin;
   if (!state.me.modes["12"].track_mogis && state.me.modes["24"].track_mogis) state.mode = 24;
   state.page = pageFromHash();
   renderLive();

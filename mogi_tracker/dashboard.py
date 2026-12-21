@@ -16,6 +16,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import aiohttp
 from aiohttp import web
 
+from mogi_tracker.admin import AdminData, AdminSource
+from mogi_tracker.admin_page import ADMIN_PAGE
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.dashboard_page import DASHBOARD_PAGE
 from mogi_tracker.database import (
@@ -282,8 +284,11 @@ def add_dashboard_routes(
     db: Database,
     settings: OverlaySettings,
     fetch_user: FetchUser | None = None,
+    admin_source: AdminSource | None = None,
 ) -> None:
+    """Adds /dashboard, and /dashboard/admin when there's an `admin_source` and ADMIN_USER_IDS is set."""
     fetch = fetch_user or discord_fetcher(settings)
+    admin_data = AdminData(db, admin_source) if admin_source is not None and settings.admin_user_ids else None
     secure = settings.public_url.startswith("https://")
 
     def set_cookie(response: web.StreamResponse, name: str, value: str, max_age: int) -> None:
@@ -300,6 +305,9 @@ def add_dashboard_routes(
         if session is None:
             raise web.HTTPUnauthorized(headers=NO_STORE)
         return session
+
+    def is_admin(session: WebSession) -> bool:
+        return admin_data is not None and session.user_id in settings.admin_user_ids
 
     async def page(request: web.Request) -> web.Response:
         return web.Response(text=DASHBOARD_PAGE, content_type="text/html", headers=NO_STORE)
@@ -360,7 +368,8 @@ def add_dashboard_routes(
         return response
 
     async def me(request: web.Request) -> web.Response:
-        return web.json_response(build_me(db, require_session(request)), headers=NO_STORE)
+        session = require_session(request)
+        return web.json_response({**build_me(db, session), "admin": is_admin(session)}, headers=NO_STORE)
 
     async def overview(request: web.Request) -> web.Response:
         session = require_session(request)
@@ -393,6 +402,19 @@ def add_dashboard_routes(
             raise web.HTTPNotFound()
         return web.json_response(data, headers=NO_STORE)
 
+    async def admin_page(request: web.Request) -> web.Response:
+        session = session_for(request)
+        if session is None:
+            return redirect(COOKIE_PATH)
+        if not is_admin(session):
+            raise web.HTTPNotFound()
+        return web.Response(text=ADMIN_PAGE, content_type="text/html", headers=NO_STORE)
+
+    async def admin_api(request: web.Request) -> web.Response:
+        if not is_admin(require_session(request)):
+            raise web.HTTPNotFound()
+        return web.json_response(await admin_data.load(), headers=NO_STORE)
+
     app.router.add_get(COOKIE_PATH, page)
     app.router.add_get(f"{COOKIE_PATH}/", to_dashboard)
     app.router.add_get(f"{COOKIE_PATH}/login", login)
@@ -403,5 +425,8 @@ def add_dashboard_routes(
     app.router.add_get(f"{COOKIE_PATH}/api/courses", courses)
     app.router.add_get(f"{COOKIE_PATH}/api/history", history)
     app.router.add_get(f"{COOKIE_PATH}/api/mogis", mogis)
+    if admin_data is not None:
+        app.router.add_get(f"{COOKIE_PATH}/admin", admin_page)
+        app.router.add_get(f"{COOKIE_PATH}/api/admin", admin_api)
     # 18 digits at most, so the ID always fits in an SQLite integer.
     app.router.add_get(COOKIE_PATH + "/api/mogi/{mogi_id:[0-9]{1,18}}", mogi)
