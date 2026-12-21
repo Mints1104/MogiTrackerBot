@@ -55,7 +55,7 @@ rm -rf .pytest_tmp
 - **Production runs Python 3.9.** discord.py evaluates slash-command parameter annotations at runtime, so
   command signatures must use `Optional[X]`, not `X | None`. Elsewhere `X | None` is fine thanks to
   `from __future__ import annotations`. No `match` statements. Pin dependencies to versions that support
-  3.9 (e.g. matplotlib 3.9.4 is the last release for 3.9).
+  3.9 (e.g. matplotlib 3.9.4 and aiohttp 3.13.5 are the last releases for 3.9).
 - Users are scoped globally by `user_id`; the `guild_id` parameters on DB methods are kept for API shape
   but not used in queries. One active mogi per user. In DMs there is no guild, so callers pass
   `guild_or_dm(interaction)` (`DM_GUILD_ID`, 0, in DMs).
@@ -71,7 +71,10 @@ rm -rf .pytest_tmp
 - Let Discord validate slash-command inputs: `gamemode` is typed `Gamemode` (`Literal[12, 24]`, a picker),
   placements `Placement` and race numbers `RaceNumber` (`app_commands.Range`). Placement still has to be
   checked against the mogi's own gamemode, since a 12p mogi caps it at 12.
-- Only `COMPLETED` mogis (12 races) count toward stats; `CANCELLED` and `DELETED` are excluded.
+- `COMPLETED` mogis (12 races) count toward every stat. `PARTIAL` ones (stopped early with at least one race) count
+  toward per-track stats only (`/track_stats`, `/track_history`, best/worst tracks), never per-mogi scores.
+  The overlay shows them between mogis, like completed ones.
+  `CANCELLED` (no races, or stopped before `PARTIAL` existed) and `DELETED` are excluded.
 - Timestamps are stored as UTC ISO strings. `/track_stats` months use the user's `/timezone`
   (`user_settings` table, UTC when unset), so month queries take a `tz` and compare with `julianday()`.
 - Points are never stored: they're derived from `placement` and the mogi's `gamemode` via
@@ -94,13 +97,17 @@ rm -rf .pytest_tmp
   `view.last_interaction = interaction` after sending so the timeout can edit the message.
 - The custom status (`refresh_status`, run by `status_loop` every minute) is only resent when its text
   changes. It also sets `self.activity`, because `change_presence` alone is lost on a new gateway session.
+- Replies can repeat what a user typed, so the client's `allowed_mentions` stops their text pinging anyone, and
+  `unknown_track_message` cuts it short (Discord's limit is 2,000 characters).
 - Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
   `asyncio.to_thread` and pyplot's global state is not thread-safe.
 - Command usage: every slash command (and typed race/edit/delete message) adds a `command_usage` row with only its
   name, user and time, never its options; rows older than a year are deleted on startup. Recording failures are
-  logged and never break the command. The /mogi_stop Undo button counts as `button:undo stop`.
-- Button views live in memory and die on restart, except /mogi_stop's Undo: `UndoMogiStopButton` is a
-  `DynamicItem` (user and mogi in its custom_id, registered in `__init__`) and checks the message's age itself.
+  logged and never break the command. The /mogi_stop Undo button counts as `button:undo stop`, and its
+  Delete button as `button:delete stopped`.
+- Button views live in memory and die on restart, except /mogi_stop's: `UndoMogiStopButton` and
+  `DeleteStoppedMogiButton` are `DynamicItem`s (user and mogi in the custom_id, registered in `__init__`). Undo checks
+  the message's age itself.
 - Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
   parameters override saved settings. The customise page previews the real overlay page (`?preview`).
 - Dashboard: the session cookie (`mt_session`, path `/dashboard`, HttpOnly, SameSite=Lax) is the only access

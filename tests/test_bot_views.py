@@ -17,7 +17,8 @@ from bot import (
     TRACK_STATS_PAGE_SIZE,
     DeleteAllMogisView,
     UndoMogiStopButton,
-    UndoMogiStopView,
+    DeleteStoppedMogiButton,
+    MogiStopView,
     EmbedPaginationView,
     MogiPickerView,
     MogiTrackerBot,
@@ -177,7 +178,7 @@ def click(user_id: int = USER, age_seconds: float = 0) -> MagicMock:
     return interaction
 
 
-def test_mogi_stop_cancels_with_an_undo_button(tmp_path: Path) -> None:
+def test_mogi_stop_keeps_the_races_and_can_be_undone(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
     db.add_race_entry(mogi_id, "FO", 1)
@@ -191,19 +192,20 @@ def test_mogi_stop_cancels_with_an_undo_button(tmp_path: Path) -> None:
         interaction = fake_interaction()
         await stop.callback(interaction)
         sent = interaction.response.send_message.await_args
-        assert sent.args[0].startswith(f"**Mogi #{mogi_id} cancelled after 2 races.**")
-        assert "don't count toward your stats" in sent.args[0]
+        assert sent.args[0].startswith(f"**Mogi #{mogi_id} stopped after 2 races.**")
+        assert "count toward your track stats" in sent.args[0]
         assert db.get_active_mogi(0, USER) is None
 
         view = sent.kwargs["view"]
-        [button] = view.children
+        button, delete = view.children
+        assert delete.item.custom_id == f"delete-stopped:{USER}:{mogi_id}"
         assert button.item.custom_id == f"undo-stop:{USER}:{mogi_id}"
 
         undo = click()
         undo.client = client
         await button.callback(undo)
         assert view.is_finished()
-        assert mogi_id not in client.undo_views
+        assert mogi_id not in client.stop_views
         assert undo.response.edit_message.await_args.kwargs["content"] == (
             f"**Mogi #{mogi_id} resumed.** Carry on from race 3."
         )
@@ -245,6 +247,68 @@ def test_undo_still_works_after_a_restart_within_five_minutes(tmp_path: Path) ->
     asyncio.run(check())
 
 
+def test_mogi_stop_delete_button_drops_the_races_from_stats(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(mogi_id, "FO", 1)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        interaction = fake_interaction()
+        await client.tree.get_command("mogi_stop").callback(interaction)
+        view = interaction.response.send_message.await_args.kwargs["view"]
+        assert [row.races for row in db.get_track_stats_for_user(0, USER, 12)] == [1]
+
+        # Clicked through the custom_id, as it would be after a restart.
+        match = DeleteStoppedMogiButton.__discord_ui_compiled_template__.fullmatch(
+            f"delete-stopped:{USER}:{mogi_id}"
+        )
+        button = await DeleteStoppedMogiButton.from_custom_id(click(), None, match)
+        assert not await button.interaction_check(click(USER + 1))
+        delete = click()
+        delete.client = client
+        await button.callback(delete)
+        assert "deleted" in delete.response.edit_message.await_args.kwargs["content"]
+        assert view.is_finished() and mogi_id not in client.stop_views
+        assert db.get_track_stats_for_user(0, USER, 12) == []
+        assert not db.reopen_stopped_mogi(USER, mogi_id)
+
+    asyncio.run(check())
+
+
+def test_delete_button_leaves_a_resumed_mogi_alone(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(mogi_id, "FO", 1)
+    db.stop_mogi(mogi_id)
+    db.reopen_stopped_mogi(USER, mogi_id)
+
+    async def check() -> None:
+        interaction = click()
+        interaction.client = MogiTrackerBot(db, None)
+        await DeleteStoppedMogiButton(USER, mogi_id).callback(interaction)
+        assert "can't be deleted" in interaction.response.send_message.await_args.args[0]
+        assert db.get_active_mogi(0, USER).mogi_id == mogi_id
+
+    asyncio.run(check())
+
+
+def test_mogi_stop_without_races_only_offers_undo(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    db.create_mogi_or_get_active(0, USER, 12)
+
+    async def check() -> None:
+        client = MogiTrackerBot(db, None)
+        client.register_commands()
+        interaction = fake_interaction()
+        await client.tree.get_command("mogi_stop").callback(interaction)
+        [button] = interaction.response.send_message.await_args.kwargs["view"].children
+        assert isinstance(button, UndoMogiStopButton)
+
+    asyncio.run(check())
+
+
 def test_undo_mogi_stop_refuses_once_another_mogi_started(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     old_id, _ = db.create_mogi_or_get_active(0, USER, 12)
@@ -253,7 +317,7 @@ def test_undo_mogi_stop_refuses_once_another_mogi_started(tmp_path: Path) -> Non
     client = MogiTrackerBot(db, None)
 
     async def check() -> None:
-        view = UndoMogiStopView(USER, old_id, client.undo_views)
+        view = MogiStopView(USER, old_id, client.stop_views, can_delete=False)
         interaction = click()
         interaction.client = client
         await view.children[0].callback(interaction)
@@ -265,7 +329,7 @@ def test_undo_mogi_stop_refuses_once_another_mogi_started(tmp_path: Path) -> Non
         view.last_interaction = interaction
         await view.on_timeout()
         assert view.children[0].item.disabled
-        assert old_id not in client.undo_views
+        assert old_id not in client.stop_views
 
     asyncio.run(check())
 

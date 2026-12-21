@@ -333,9 +333,15 @@
           <h2>Finishing a mogi</h2>
           <p>
             A mogi ends by itself after race 12. To end it early, use
-            <code>/mogi_stop</code>. A mogi with fewer than 12 races is
-            cancelled and doesn’t count toward your stats. If you stopped it by
-            accident, press <strong>Undo</strong> within 5 minutes.
+            <code>/mogi_stop</code>. If you stopped it by accident, press
+            <strong>Undo</strong> within 5 minutes.
+          </p>
+          <p>
+            If you stop before 12 races, for example because you disconnected,
+            the races you entered still count toward your track stats. The
+            mogi’s score doesn’t count, because it would be lower than a full
+            mogi’s. To leave its races out too, press <strong>Delete</strong>,
+            or use <code>/delete_mogi</code> later.
           </p>
           <p>You can only have one mogi running at a time.</p>
         </section>
@@ -343,7 +349,8 @@
         <section id="stats">
           <h2>Stats</h2>
           <p>
-            Only completed mogis count towards stats, 12-player and 24-player
+            Only completed mogis count towards your scores. Track stats also
+            include races from mogis you stopped early. 12-player and 24-player
             stats are kept separate.
           </p>
           <ul>
@@ -502,8 +509,9 @@
             </dd>
             <dt><code>/mogi_stop</code></dt>
             <dd>
-              Ends your mogi. Under 12 races it's cancelled and won't count
-              toward your stats, with an Undo button in case it was a mistake.
+              Ends your mogi. Under 12 races, its races count toward your track
+              stats but its score doesn't count. Buttons let you undo, or delete
+              it so nothing counts.
             </dd>
             <dt><code>/view_mogi [mogi_id:&lt;id&gt;]</code></dt>
             <dd>
@@ -798,8 +806,9 @@
           </p>
           <h3>My mogi isn’t in my stats</h3>
           <p>
-            Only completed mogis count towards stats, double-check that you
-            picked the right number of players as 12 and 24 have separate stats.
+            Mogis stopped before 12 races only count towards track stats.
+            Double-check that you picked the right number of players too, as 12
+            and 24 have separate stats.
           </p>
           <h3>My overlay is blank</h3>
           <p>

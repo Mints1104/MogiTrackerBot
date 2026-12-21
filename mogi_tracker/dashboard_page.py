@@ -384,7 +384,7 @@ async function start() {
   $("app").hidden = false;
   $("avatar").src = state.me.user.avatar;
   $("name").textContent = state.me.user.name;
-  if (!state.me.modes["12"].mogis && state.me.modes["24"].mogis) state.mode = 24;
+  if (!state.me.modes["12"].track_mogis && state.me.modes["24"].track_mogis) state.mode = 24;
   state.page = pageFromHash();
   renderLive();
   render();
@@ -422,7 +422,7 @@ setInterval(async () => {
     state.me = await api("me");
     renderLive();
     // A mogi finished in Discord: drop cached track histories so opened charts include it.
-    if (before["12"].mogis !== state.me.modes["12"].mogis || before["24"].mogis !== state.me.modes["24"].mogis) historyCache.clear();
+    if (["12", "24"].some((mode) => before[mode].track_mogis !== state.me.modes[mode].track_mogis)) historyCache.clear();
   } catch (error) { /* try again next time */ }
 }, 60000);
 

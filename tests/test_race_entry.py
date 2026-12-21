@@ -382,3 +382,15 @@ def test_a_failed_usage_write_never_breaks_the_command(bot: MogiTrackerBot, monk
     msg = chat_message("FO 3")
     asyncio.run(bot.on_message(msg))
     msg.reply.assert_awaited_once()
+
+
+def test_replies_never_ping_from_typed_text_and_stay_within_discords_limit(bot: MogiTrackerBot) -> None:
+    mentions = bot.allowed_mentions
+    assert mentions is not None
+    assert (mentions.everyone, mentions.users, mentions.roles) == (False, False, False)
+
+    _, reply = bot.edit_race_entry(1, 12, 1, 3, "x" * 6000)
+    assert reply.startswith("Unknown track") and len(reply) < 2000
+    # Both sides of a route are reported the same way.
+    _, reply = bot.edit_race_entry(1, 12, 1, 3, "WS -> " + "x" * 6000)
+    assert reply.startswith("Unknown track") and len(reply) < 2000

@@ -27,6 +27,7 @@ from mogi_tracker.database import (
     STATUS_CANCELLED,
     STATUS_COMPLETED,
     STATUS_DELETED,
+    STATUS_PARTIAL,
     TRACK_KIND,
     TRACK_NAMES,
     TRACK_SEED,
@@ -84,6 +85,7 @@ MOGI_PICKER_PAGE_SIZE: Final[int] = 25
 MOGI_STATUS_LABELS: Final[dict[str, str]] = {
     STATUS_ACTIVE: "In progress",
     STATUS_COMPLETED: "Completed",
+    STATUS_PARTIAL: "Stopped early",
     STATUS_CANCELLED: "Cancelled",
 }
 RECENT_RACES_WINDOW: Final[int] = 10
@@ -99,6 +101,8 @@ TYPED_EDIT_RACE: Final[str] = "typed:edit race"
 TYPED_DELETE_RACE: Final[str] = "typed:delete race"
 # How long button views stay usable. The /mogi_stop Undo button also enforces it after a restart.
 BUTTON_TIMEOUT_SECONDS: Final[int] = 300
+# Longer than any track or route name.
+MAX_SHOWN_COURSE_LENGTH: Final[int] = 100
 ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
 NOT_YOUR_BUTTONS_MESSAGE: Final[str] = "Only the user who ran this command can use these buttons."
 NO_ACTIVE_MOGI_MESSAGE: Final[str] = "You have no active mogi. Start one with `/mogi_start`."
@@ -138,7 +142,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="mogi_stop",
         usage="/mogi_stop",
-        use_case="Ends your mogi. Under 12 races it's cancelled and won't count toward your stats, with an Undo button in case it was a mistake.",
+        use_case="Ends your mogi. Under 12 races, its races count toward your track stats but its score doesn't count. Buttons let you undo, or delete it so nothing counts.",
     ),
     HelpCommandInfo(
         name="race",
@@ -342,18 +346,64 @@ class UndoMogiStopButton(
             await send_error_notice(interaction)
 
 
-class UndoMogiStopView(AuthorOnlyView):
-    """Holds the Undo button so it greys out after BUTTON_TIMEOUT_SECONDS. Clicks go to
-    UndoMogiStopButton, which also works once a restart has lost this view."""
+class DeleteStoppedMogiButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"delete-stopped:(?P<user_id>[0-9]+):(?P<mogi_id>[0-9]+)",
+):
+    """/mogi_stop's Delete button, for leaving a mogi stopped early out of track stats too. Works
+    after a restart, like UndoMogiStopButton."""
 
-    def __init__(self, author_id: int, mogi_id: int, views: dict[int, UndoMogiStopView]) -> None:
+    def __init__(self, user_id: int, mogi_id: int) -> None:
+        super().__init__(
+            discord.ui.Button(
+                label="Delete",
+                style=discord.ButtonStyle.danger,
+                custom_id=f"delete-stopped:{user_id}:{mogi_id}",
+            )
+        )
+        self.user_id = user_id
+        self.mogi_id = mogi_id
+
+    @classmethod
+    async def from_custom_id(
+        cls,
+        interaction: discord.Interaction,
+        item: discord.ui.Button,
+        match: re.Match[str],
+    ) -> DeleteStoppedMogiButton:
+        return cls(int(match["user_id"]), int(match["mogi_id"]))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(NOT_YOUR_BUTTONS_MESSAGE, ephemeral=True)
+            return False
+        return True
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        try:
+            await interaction.client.delete_stopped_mogi(interaction, self.user_id, self.mogi_id)
+        except Exception:
+            logging.exception("Delete failed for stopped mogi #%s", self.mogi_id)
+            await send_error_notice(interaction)
+
+
+class MogiStopView(AuthorOnlyView):
+    """Holds /mogi_stop's Undo button, and Delete if the mogi has races, so they grey out after
+    BUTTON_TIMEOUT_SECONDS. The buttons handle their own clicks, which also works once a restart
+    has lost this view."""
+
+    def __init__(
+        self, author_id: int, mogi_id: int, views: dict[int, MogiStopView], can_delete: bool
+    ) -> None:
         super().__init__(author_id)
         self.mogi_id = mogi_id
-        # The bot's open Undo views by mogi ID, so a successful Undo can stop this one: otherwise
-        # its timeout would put a greyed button back on the "resumed" message.
+        # The bot's open views by mogi ID, so a successful click can stop this one: otherwise its
+        # timeout would put greyed buttons back on the "resumed" or "deleted" message.
         self.views = views
         views[mogi_id] = self
         self.add_item(UndoMogiStopButton(author_id, mogi_id))
+        if can_delete:
+            self.add_item(DeleteStoppedMogiButton(author_id, mogi_id))
 
     async def on_timeout(self) -> None:
         self.views.pop(self.mogi_id, None)
@@ -627,6 +677,9 @@ def format_track_option(abbr: str) -> str:
 
 def unknown_track_message(raw: str) -> str:
     raw = raw.strip()
+    # Repeating very long text would go over Discord's 2,000 character limit, so the reply would fail.
+    if len(raw) > MAX_SHOWN_COURSE_LENGTH:
+        raw = raw[:MAX_SHOWN_COURSE_LENGTH] + "…"
     suggestions = suggest_tracks(raw)
     if suggestions:
         options = [format_track_option(abbr) for abbr in suggestions]
@@ -661,6 +714,8 @@ def resolve_single_track(db: Database, raw: str) -> tuple[str, str]:
 
 
 def resolve_course(db: Database, raw: str) -> tuple[str, str]:
+    # Long runs of spaces make split_route's pattern slow.
+    raw = " ".join(raw.split())
     route = split_route(raw)
     if route is None:
         return resolve_single_track(db, raw)
@@ -841,7 +896,10 @@ class MogiTrackerBot(discord.Client):
     ) -> None:
         intents = discord.Intents.default()
         intents.message_content = True
-        super().__init__(intents=intents)
+        # Replies can repeat what a user typed ("Unknown track '@everyone'"), so text in them never pings
+        # anyone. Replying to a message still notifies its author.
+        mentions = discord.AllowedMentions(everyone=False, users=False, roles=False)
+        super().__init__(intents=intents, allowed_mentions=mentions)
         if guild_id is None:
             self.tree = app_commands.CommandTree(
                 self,
@@ -861,8 +919,8 @@ class MogiTrackerBot(discord.Client):
         self.overlay = overlay
         self.overlay_runner: web.AppRunner | None = None
         self.status_text: str | None = None
-        self.undo_views: dict[int, UndoMogiStopView] = {}
-        self.add_dynamic_items(UndoMogiStopButton)
+        self.stop_views: dict[int, MogiStopView] = {}
+        self.add_dynamic_items(UndoMogiStopButton, DeleteStoppedMogiButton)
 
     async def setup_hook(self) -> None:
         self.register_commands()
@@ -930,7 +988,7 @@ class MogiTrackerBot(discord.Client):
 
         @self.tree.command(
             name="mogi_stop",
-            description="End your mogi now. Under 12 races, it's cancelled and won't count toward stats.",
+            description="End your mogi now. Under 12 races, only its track placements count toward stats.",
         )
         async def mogi_stop(interaction: discord.Interaction) -> None:
             active = await self.active_mogi_or_reply(interaction, "You have no active mogi to stop.")
@@ -952,9 +1010,14 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            view = UndoMogiStopView(interaction.user.id, active.mogi_id, self.undo_views)
+            view = MogiStopView(
+                interaction.user.id,
+                active.mogi_id,
+                self.stop_views,
+                can_delete=result.status == STATUS_PARTIAL,
+            )
             await interaction.response.send_message(
-                format_mogi_cancelled_message(active.mogi_id, result.race_count), view=view
+                format_mogi_stopped_message(active.mogi_id, result.race_count), view=view
             )
             view.last_interaction = interaction
 
@@ -1410,7 +1473,7 @@ class MogiTrackerBot(discord.Client):
             )
             return
 
-        if not self.db.reopen_cancelled_mogi(user_id, mogi_id):
+        if not self.db.reopen_stopped_mogi(user_id, mogi_id):
             await interaction.response.send_message(
                 f"Mogi #{mogi_id} can't be resumed: you've started another mogi since, "
                 "or it was deleted.",
@@ -1418,7 +1481,7 @@ class MogiTrackerBot(discord.Client):
             )
             return
 
-        view = self.undo_views.pop(mogi_id, None)
+        view = self.stop_views.pop(mogi_id, None)
         if view is not None:
             view.stop()
         race_count = len(self.db.list_entries(mogi_id))
@@ -1426,6 +1489,30 @@ class MogiTrackerBot(discord.Client):
             content=format_mogi_resumed_message(mogi_id, race_count), view=None
         )
         self.count_command_use("button:undo stop", user_id)
+
+    async def delete_stopped_mogi(
+        self, interaction: discord.Interaction, user_id: int, mogi_id: int
+    ) -> None:
+        mogi = self.db.get_mogi_for_user(guild_or_dm(interaction), user_id, mogi_id)
+        # Only a mogi that is still stopped early: a stale button must not delete one resumed since.
+        if (
+            mogi is None
+            or mogi.status != STATUS_PARTIAL
+            or not self.db.soft_delete_mogi_for_user(guild_or_dm(interaction), user_id, mogi_id)
+        ):
+            await interaction.response.send_message(
+                f"Mogi #{mogi_id} can't be deleted here: it was resumed or already deleted.",
+                ephemeral=True,
+            )
+            return
+
+        view = self.stop_views.pop(mogi_id, None)
+        if view is not None:
+            view.stop()
+        await interaction.response.edit_message(
+            content=f"**Mogi #{mogi_id} deleted.** It doesn't count toward any of your stats.", view=None
+        )
+        self.count_command_use("button:delete stopped", user_id)
 
     def count_command_use(self, command: str, user_id: int, ok: bool = True) -> None:
         """Record a use for the dashboard. Never lets a failed write break the command itself."""
@@ -1802,12 +1889,19 @@ def format_mogi_and_race_counts(mogis: int, races: int) -> str:
     return f"{plural(mogis, 'mogi')} and {plural(races, 'race')}"
 
 
-def format_mogi_cancelled_message(mogi_id: int, race_count: int) -> str:
+def format_mogi_stopped_message(mogi_id: int, race_count: int) -> str:
+    if race_count == 0:
+        return (
+            f"**Mogi #{mogi_id} cancelled.** It had no races, so there's nothing to save.\n"
+            "Stopped it by mistake? Click **Undo** to carry on."
+        )
     return "\n".join(
         [
-            f"**Mogi #{mogi_id} cancelled after {plural(race_count, 'race')}.** "
-            "Cancelled mogis don't count toward your stats.",
+            f"**Mogi #{mogi_id} stopped after {plural(race_count, 'race')}.** "
+            f"Its races count toward your track stats. Its score doesn't count, as it has fewer than "
+            f"{MAX_MOGI_RACES} races.",
             "Stopped it by mistake? Click **Undo** to carry on.",
+            "Don't want its races in your stats? Click **Delete**, or use `/delete_mogi` later.",
         ]
     )
 

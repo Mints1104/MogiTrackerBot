@@ -88,17 +88,25 @@ def test_overlay_state_shows_active_mogi_with_routes_and_points(tmp_path: Path) 
     ]
 
 
-def test_overlay_state_falls_back_to_latest_completed_mogi(tmp_path: Path) -> None:
+def test_overlay_state_falls_back_to_the_latest_finished_or_stopped_mogi(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     complete_mogi(db, placement=3)
-    latest_id = complete_mogi(db, placement=2)
-    cancelled_id, _ = db.create_mogi_or_get_active(0, USER, 12)
-    db.add_race_entry(cancelled_id, "FO", 1)
-    db.stop_mogi(cancelled_id)
+    completed_id = complete_mogi(db, placement=2)
+    stopped_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(stopped_id, "FO", 1)
+    db.stop_mogi(stopped_id)
+    # Stopped with no races, so there's nothing to show.
+    empty_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.stop_mogi(empty_id)
 
     mogi = build_overlay_state(db, USER)["mogi"]
+    assert mogi["id"] == stopped_id
+    assert mogi["active"] is False
+    assert mogi["total_points"] == 15
 
-    assert mogi["id"] == latest_id
+    db.soft_delete_mogi_for_user(0, USER, stopped_id)
+    mogi = build_overlay_state(db, USER)["mogi"]
+    assert mogi["id"] == completed_id
     assert mogi["active"] is False
     assert mogi["total_points"] == 12 * 12
 
@@ -154,6 +162,9 @@ def test_overlay_settings_can_be_saved(tmp_path: Path) -> None:
             assert (await client.put(url, json=data)).status == 400, data
         assert (await client.put(url, data="not json")).status == 400
         assert (await client.put(url, data=bytes([255]))).status == 400
+        assert (await client.put(url, data="[" * 100_000)).status == 400
+        bad_charset = {"Content-Type": "application/json; charset=nonsense"}
+        assert (await client.put(url, data="{}", headers=bad_charset)).status == 400
         state = await (await client.get(f"/overlay/{token}/state.json")).json()
         assert state["settings"] == look
         assert (await client.put("/overlay/not-a-token/settings", json=look)).status == 404

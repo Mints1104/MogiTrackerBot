@@ -15,9 +15,12 @@ MAX_MOGI_RACES = 12
 TRACK_KIND = "track"
 ROUTE_KIND = "route"
 
-# Mogi statuses. SQL queries spell them out as literals; only COMPLETED mogis count toward stats.
+# Mogi statuses. SQL queries spell them out as literals. COMPLETED mogis count toward every stat. PARTIAL
+# ones (stopped early with some races) count toward track stats only, since their score isn't comparable.
+# CANCELLED (stopped with no races, or before PARTIAL existed) and DELETED count toward nothing.
 STATUS_ACTIVE = "ACTIVE"
 STATUS_COMPLETED = "COMPLETED"
+STATUS_PARTIAL = "PARTIAL"
 STATUS_CANCELLED = "CANCELLED"
 STATUS_DELETED = "DELETED"
 
@@ -192,7 +195,7 @@ class WebSession:
 
 @dataclass(frozen=True)
 class MogiSummary:
-    """One mogi in the /view_mogi picker (active or completed), with its placements in race order."""
+    """One mogi in the /view_mogi picker (active, completed or stopped early), with its placements in race order."""
 
     mogi_id: int
     gamemode: int
@@ -458,13 +461,13 @@ class Database:
         return ActiveMogi(mogi_id=row["id"], gamemode=row["gamemode"])
 
     def get_overlay_mogi(self, user_id: int) -> MogiRecord | None:
-        """The mogi the stream overlay shows: the active one, else the latest completed one."""
+        """The mogi the stream overlay shows: the active one, else the latest completed or partial one."""
         with self.connect() as conn:
             row = conn.execute(
                 f"""
                 {_MOGI_RECORD_SELECT}
                 WHERE user_id = ?
-                  AND status IN ('ACTIVE', 'COMPLETED')
+                  AND status IN ('ACTIVE', 'COMPLETED', 'PARTIAL')
                 ORDER BY (status = 'ACTIVE') DESC, id DESC
                 LIMIT 1
                 """,
@@ -596,7 +599,12 @@ class Database:
                 "SELECT COUNT(*) AS total FROM race_entries WHERE mogi_id = ?",
                 (mogi_id,),
             ).fetchone()["total"]
-            next_status = STATUS_COMPLETED if int(race_count) >= MAX_MOGI_RACES else STATUS_CANCELLED
+            if int(race_count) >= MAX_MOGI_RACES:
+                next_status = STATUS_COMPLETED
+            elif int(race_count) > 0:
+                next_status = STATUS_PARTIAL
+            else:
+                next_status = STATUS_CANCELLED
 
             conn.execute(
                 """
@@ -609,9 +617,9 @@ class Database:
 
         return StopMogiResult(race_count=int(race_count), status=next_status)
 
-    def reopen_cancelled_mogi(self, user_id: int, mogi_id: int) -> bool:
-        """Undo /mogi_stop: make a cancelled mogi active again. False if the user has started
-        another mogi since (one active mogi per user) or it's no longer cancelled."""
+    def reopen_stopped_mogi(self, user_id: int, mogi_id: int) -> bool:
+        """Undo /mogi_stop: make a mogi stopped early active again. False if the user has started
+        another mogi since (one active mogi per user) or it has been deleted or resumed."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if _active_mogi_row(conn, user_id) is not None:
@@ -620,7 +628,7 @@ class Database:
                 """
                 UPDATE mogis
                 SET status = 'ACTIVE', stopped_at = NULL
-                WHERE id = ? AND user_id = ? AND status = 'CANCELLED'
+                WHERE id = ? AND user_id = ? AND status IN ('PARTIAL', 'CANCELLED')
                 """,
                 (mogi_id, str(user_id)),
             ).rowcount
@@ -847,8 +855,8 @@ class Database:
         month: str | None = None,
         tz: tzinfo = timezone.utc,
     ) -> list[TrackStatsRow]:
-        """Per-course stats over all completed mogis, or only those started in `month` (YYYY-MM,
-        in `tz`)."""
+        """Per-course stats over all completed and partial mogis, or only those started in `month`
+        (YYYY-MM, in `tz`)."""
         month_filter = ""
         params: list[object] = [str(user_id), gamemode, kind]
         if month is not None:
@@ -871,7 +879,7 @@ class Database:
                 JOIN tracks ON tracks.abbr = race_entries.track_abbr
                 JOIN mogis ON mogis.id = race_entries.mogi_id
                 WHERE mogis.user_id = ?
-                  AND mogis.status = 'COMPLETED'
+                  AND mogis.status IN ('COMPLETED', 'PARTIAL')
                   AND mogis.gamemode = ?
                   AND tracks.kind = ?{month_filter}
                 GROUP BY race_entries.track_abbr, tracks.full_name
@@ -899,14 +907,14 @@ class Database:
         gamemode: int,
         tz: tzinfo = timezone.utc,
     ) -> list[str]:
-        """The YYYY-MM months, in the user's timezone, that have completed mogis."""
+        """The YYYY-MM months, in the user's timezone, that have completed or partial mogis."""
         with self.connect() as conn:
             rows = conn.execute(
                 """
                 SELECT created_at
                 FROM mogis
                 WHERE user_id = ?
-                  AND status = 'COMPLETED'
+                  AND status IN ('COMPLETED', 'PARTIAL')
                   AND gamemode = ?
                 """,
                 (str(user_id), gamemode),
@@ -923,8 +931,8 @@ class Database:
         month: str | None = None,
         tz: tzinfo = timezone.utc,
     ) -> list[TrackHistoryPoint]:
-        """Placements on one course over all completed mogis, or only those started in `month` (YYYY-MM,
-        in `tz`), as /track_stats counts them."""
+        """Placements on one course over all completed and partial mogis, or only those started in
+        `month` (YYYY-MM, in `tz`), as /track_stats counts them."""
         month_filter = ""
         params: list[object] = [str(user_id), gamemode, track_abbr]
         if month is not None:
@@ -944,7 +952,7 @@ class Database:
                 FROM race_entries
                 JOIN mogis ON mogis.id = race_entries.mogi_id
                 WHERE mogis.user_id = ?
-                  AND mogis.status = 'COMPLETED'
+                  AND mogis.status IN ('COMPLETED', 'PARTIAL')
                   AND mogis.gamemode = ?
                   AND race_entries.track_abbr = ?{month_filter}
                 ORDER BY race_entries.mogi_id ASC, race_entries.race_number ASC
@@ -1008,13 +1016,13 @@ class Database:
         ]
 
     def list_mogi_summaries_for_user(self, user_id: int) -> list[MogiSummary]:
-        """The user's active and completed mogis, newest first. Cancelled ones are left out."""
+        """The user's active, completed and partial mogis, newest first. Cancelled ones are left out."""
         with self.connect() as conn:
             mogis = conn.execute(
                 f"""
                 {_MOGI_RECORD_SELECT}
                 WHERE user_id = ?
-                  AND status IN ('ACTIVE', 'COMPLETED')
+                  AND status IN ('ACTIVE', 'COMPLETED', 'PARTIAL')
                 ORDER BY id DESC
                 """,
                 (str(user_id),),
@@ -1026,7 +1034,7 @@ class Database:
                 FROM race_entries
                 JOIN mogis ON mogis.id = race_entries.mogi_id
                 WHERE mogis.user_id = ?
-                  AND mogis.status IN ('ACTIVE', 'COMPLETED')
+                  AND mogis.status IN ('ACTIVE', 'COMPLETED', 'PARTIAL')
                 ORDER BY race_entries.mogi_id, race_entries.race_number
                 """,
                 (str(user_id),),
@@ -1081,7 +1089,7 @@ def _mogi_record(row: sqlite3.Row | None) -> MogiRecord | None:
 
 
 def _token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+    return hashlib.sha256(token.encode(errors="replace")).hexdigest()
 
 
 def _utc_now() -> str:

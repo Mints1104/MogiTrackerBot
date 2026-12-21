@@ -23,6 +23,7 @@ from mogi_tracker.database import (
     ROUTE_KIND,
     STATUS_ACTIVE,
     STATUS_COMPLETED,
+    STATUS_PARTIAL,
     TRACK_KIND,
     Database,
     MogiSummary,
@@ -40,7 +41,7 @@ STATE_MAX_AGE = 600
 MIN_RANKED_RACES = 3
 RANKED_TRACKS_SHOWN = 5
 RECENT_MOGIS_SHOWN = 5
-MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+MONTH_PATTERN = re.compile(r"20[0-9]{2}-(0[1-9]|1[0-2])")
 NO_STORE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"}
 
 
@@ -135,7 +136,7 @@ def parse_month(request: web.Request) -> str | None:
     value = request.query.get("month", "all")
     if value == "all":
         return None
-    if not MONTH_PATTERN.match(value):
+    if not MONTH_PATTERN.fullmatch(value):
         raise web.HTTPBadRequest(text="month must be all or YYYY-MM")
     return value
 
@@ -173,6 +174,10 @@ def build_me(db: Database, session: WebSession) -> dict[str, Any]:
     for gamemode in (12, 24):
         modes[str(gamemode)] = {
             "mogis": sum(1 for m in mogis if m.status == STATUS_COMPLETED and m.gamemode == gamemode),
+            # Includes mogis stopped early, whose races count in track stats.
+            "track_mogis": sum(
+                1 for m in mogis if m.status in (STATUS_COMPLETED, STATUS_PARTIAL) and m.gamemode == gamemode
+            ),
             "months": db.get_track_stats_months_for_user(0, session.user_id, gamemode, tz)[::-1],
         }
     live = next((m for m in mogis if m.status == STATUS_ACTIVE), None)
@@ -323,7 +328,9 @@ def add_dashboard_routes(
         state = request.query.get("state", "")
         code = request.query.get("code", "")
         # The state cookie proves this browser started the login, so nobody can log you in as them.
-        if not expected or not hmac.compare_digest(expected, state) or not code:
+        # Compared as bytes, because compare_digest refuses text with non-ASCII characters.
+        matches = hmac.compare_digest(expected.encode(errors="replace"), state.encode(errors="replace"))
+        if not expected or not matches or not code:
             response = redirect(f"{COOKIE_PATH}?login=failed")
             response.del_cookie(STATE_COOKIE, path=COOKIE_PATH)
             return response
@@ -381,11 +388,7 @@ def add_dashboard_routes(
 
     async def mogi(request: web.Request) -> web.Response:
         session = require_session(request)
-        try:
-            mogi_id = int(request.match_info["mogi_id"])
-        except ValueError:
-            raise web.HTTPNotFound()
-        data = build_mogi(db, session.user_id, mogi_id)
+        data = build_mogi(db, session.user_id, int(request.match_info["mogi_id"]))
         if data is None:
             raise web.HTTPNotFound()
         return web.json_response(data, headers=NO_STORE)
@@ -400,4 +403,5 @@ def add_dashboard_routes(
     app.router.add_get(f"{COOKIE_PATH}/api/courses", courses)
     app.router.add_get(f"{COOKIE_PATH}/api/history", history)
     app.router.add_get(f"{COOKIE_PATH}/api/mogis", mogis)
-    app.router.add_get(COOKIE_PATH + "/api/mogi/{mogi_id}", mogi)
+    # 18 digits at most, so the ID always fits in an SQLite integer.
+    app.router.add_get(COOKIE_PATH + "/api/mogi/{mogi_id:[0-9]{1,18}}", mogi)

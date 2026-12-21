@@ -112,7 +112,7 @@ def create_overlay_app(
         user_id = user_for(request)
         try:
             look = parse_overlay_look(await request.json())
-        except ValueError:  # includes malformed JSON
+        except (ValueError, LookupError, RecursionError):  # malformed JSON, unknown charset, absurd nesting
             raise web.HTTPBadRequest()
         db.set_overlay_look(user_id, look)
         return web.json_response(asdict(look), headers=no_store)

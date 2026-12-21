@@ -172,7 +172,12 @@ def test_api_rejects_bad_parameters(tmp_path: Path) -> None:
         assert (await client.get("/dashboard/api/overview?mode=13")).status == 400
         assert (await client.get("/dashboard/api/overview?mode=12&month=2026-13")).status == 400
         assert (await client.get("/dashboard/api/courses?kind=cup")).status == 400
-        assert (await client.get("/dashboard/api/mogi/abc")).status == 404
+        for month in ("0000-01", "9999-12", "2026-12%0A"):
+            assert (await client.get(f"/dashboard/api/courses?month={month}")).status == 400, month
+        for mogi in ("abc", "-1", "99999999999999999999"):
+            assert (await client.get(f"/dashboard/api/mogi/{mogi}")).status == 404, mogi
+        garbled = await client.get("/dashboard/callback?state=%C3%A9&code=x", allow_redirects=False)
+        assert garbled.headers["Location"] == "/dashboard?login=failed"
 
     run(db, scenario)
 
@@ -181,9 +186,9 @@ def test_overview_counts_completed_mogis_and_ranks_tracks(tmp_path: Path) -> Non
     db = build_db(tmp_path)
     complete_mogi(db, placements=[1] * 6 + [3] * 6)
     complete_mogi(db, placements=[12] * MAX_MOGI_RACES, track="RR")
-    cancelled, _ = db.create_mogi_or_get_active(0, USER, 12)
-    db.add_race_entry(cancelled, "CC", 1)
-    db.stop_mogi(cancelled)
+    partial, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(partial, "CC", 1)
+    db.stop_mogi(partial)
 
     overview = build_overview(db, USER, 12, None)
 

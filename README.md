@@ -11,7 +11,8 @@ Website: [mogitracker.com](https://mogitracker.com)
 - Per-user active mogi enforcement
 - Free-text race parser (example: `fo 3`)
 - Confirmation output with race points, the mogi's running points total, and accumulated race history
-- `/mogi_stop` — ends your mogi; under 12 races it's cancelled (not counted), with an Undo button
+- `/mogi_stop` — ends your mogi; under 12 races, its races count toward track stats only, with buttons to undo or
+  delete it
 - `/race`, `/edit_race` and `/delete_race` — slash-command race entry that works anywhere the app can be used
   (`/edit_race` can also fix an earlier mogi: pick it in `mogi_id`)
 - `/delete_mogi` — pick a finished mogi from a list (date, score, average) to delete it
@@ -95,7 +96,10 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 ## Mogi Stats Rules
 
 - Use `/mogi_stats gamemode:12` or `/mogi_stats gamemode:24` for completed mogi history.
-- If a mogi is stopped before reaching 12 races, it is marked as cancelled and hidden from stats output.
+- If a mogi is stopped before reaching 12 races, its races still count in `/track_stats`, `/track_history` and the
+  best and worst tracks in `/profile`. It has no comparable score, so it's left out of every per-mogi stat.
+- To leave its races out too, press **Delete** on the `/mogi_stop` reply or use `/delete_mogi`. Mogis stopped with no
+  races are cancelled.
 - `/track_stats` groups mogis by the month they started in your `/timezone` (UTC by default).
 
 ## Points
@@ -112,7 +116,7 @@ calculated from the stored placement and the mogi's gamemode, so every saved mog
 
 The bot serves a live overlay for OBS: a bar showing all 12 races of your current mogi (course icon,
 placement, points; routes as start icon › destination icon) and your running points total. Between
-mogis it keeps showing your last completed mogi, and before your first mogi it shows an empty bar so you
+mogis it keeps showing your last mogi (unless you deleted it), and before your first mogi it shows an empty bar so you
 can position the source.
 
 1. Run `/overlay` in Discord to get your private link (`/overlay new_link:true` replaces it).
