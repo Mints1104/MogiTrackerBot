@@ -96,6 +96,18 @@ tbody tr.item:hover td { background: #20242c; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .abbr { display: inline-block; min-width: 52px; font-weight: 600; }
 .bar { display: inline-block; height: 6px; border-radius: 3px; background: var(--accent); vertical-align: middle; }
+.course { display: flex; align-items: center; gap: 14px; }
+.course b { display: block; font-weight: 600; line-height: 1.3; }
+.course small { color: var(--muted); font-size: 13px; }
+.icon { width: 60px; height: 46px; flex: none; display: grid; place-items: center; }
+.icon.pair { width: 98px; grid-template-columns: 44px 10px 44px; color: var(--muted); }
+.icon img { max-width: 100%; max-height: 100%; display: block; }
+.versus { position: relative; height: 8px; min-width: 120px; }
+.versus::before { content: ""; position: absolute; left: 50%; top: -6px; bottom: -6px; width: 1px; background: var(--muted); opacity: .6; }
+.versus i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.versus i.good { left: 50%; background: var(--good); }
+.versus i.bad { right: 50%; background: var(--bad); }
+.gap { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .bar.lost { display: block; background: var(--bad); }
 tr.open td, tr.detail td { background: var(--raised); }
 tr.detail td { padding: 6px 12px 14px; }
@@ -148,6 +160,9 @@ dialog .danger { background: #da373c; color: #fff; }
   .grid2, .grid3 { grid-template-columns: 1fr; }
   .search { width: 100%; }
   .hide-sm { display: none; }
+  .course { gap: 10px; }
+  .icon { width: 48px; height: 38px; }
+  .icon.pair { width: 80px; grid-template-columns: 35px 10px 35px; }
   td, th { padding-inline: 6px; }
 }
 </style>
@@ -317,29 +332,39 @@ function sortRows(rows) {
     return cmp * dir || a.abbr.localeCompare(b.abbr);
   });
 }
+// A track's icon, or a route's start and end icons. Any that don't load are hidden, keeping their space.
+function courseIcon(abbr) {
+  const ends = abbr.split("→");
+  const images = ends.map((end) => `<img src="/icons/${encodeURIComponent(end)}.png?v=2" alt="" loading="lazy">`);
+  return `<div class="icon${ends.length > 1 ? " pair" : ""}">${images.join("<span>›</span>")}</div>`;
+}
 function courseTable() {
   const needle = $("search").value.trim().toLowerCase();
   const rows = sortRows(state.rows).filter((r) => !needle || r.abbr.toLowerCase().includes(needle) || r.name.toLowerCase().includes(needle));
   if (!state.rows.length) return emptyMessage();
   if (!rows.length) return `<p class="empty">Nothing matches “${esc(needle)}”.</p>`;
   const arrow = (key) => state.sort.key === key ? (state.sort.dir > 0 ? " ▲" : " ▼") : "";
-  const worstAvg = state.mode;
+  const noun = state.page === "routes" ? "route" : "track";
+  // Average place over every race listed here, before the search narrows it down.
+  const overall = state.rows.reduce((sum, r) => sum + r.average * r.races, 0) / state.rows.reduce((sum, r) => sum + r.races, 0);
   return `<table><thead><tr>
       <th data-sort="abbr">${state.page === "routes" ? "Route" : "Track"}${arrow("abbr")}</th>
       <th class="num" data-sort="races">Races${arrow("races")}</th>
       <th class="num" data-sort="average">Avg${arrow("average")}</th>
+      <th class="hide-sm" style="width:26%;text-align:center">Compared with your ${noun} average (${fixed(overall, 2)})</th>
       <th class="hide-sm"></th>
-      <th class="num hide-sm" data-sort="best">Best${arrow("best")}</th>
-      <th class="num hide-sm" data-sort="worst">Worst${arrow("worst")}</th>
     </tr></thead><tbody>${rows.map((r) => {
-      const tone = r.average <= state.mode / 3 ? "good" : r.average > (state.mode * 7) / 12 ? "bad" : "";
-      const width = Math.max(4, Math.round(120 * (1 - (r.average - 1) / (worstAvg - 1))));
-      return `<tr class="item" data-abbr="${esc(r.abbr)}"><td><span class="abbr">${esc(r.abbr)}</span> <span class="hide-sm">${esc(r.name)}</span></td>
+      const gap = overall - r.average;  // above 0 is better: a lower place
+      const size = Math.abs(gap).toFixed(1);
+      const tone = size === "0.0" ? "" : gap > 0 ? "good" : "bad";
+      // The bar is full at 3 places from the average in 12p, 6 in 24p.
+      const width = Math.min(50, (50 * Math.abs(gap)) / (state.mode / 4));
+      return `<tr class="item" data-abbr="${esc(r.abbr)}"><td><div class="course">${courseIcon(r.abbr)}<div><b>${esc(r.name)}</b><small>${esc(r.abbr)}</small></div></div></td>
         <td class="num">${r.races}</td><td class="num ${tone}">${fixed(r.average, 2)}</td>
-        <td class="hide-sm"><span class="bar" style="width:${width}px"></span></td>
-        <td class="num hide-sm">${r.best}</td><td class="num hide-sm">${r.worst}</td></tr>`;
+        <td class="hide-sm"><div class="versus">${tone && `<i class="${tone}" style="width:${width.toFixed(1)}%"></i>`}</div></td>
+        <td class="gap hide-sm">${tone ? `${size} ${gap > 0 ? "better" : "worse"}` : "about the same"}</td></tr>`;
     }).join("")}</tbody></table>
-    <p class="foot">Click a ${state.page === "routes" ? "route" : "track"} to view your placements over time.</p>`;
+    <p class="foot">Click a ${noun} to view your placements over time.</p>`;
 }
 async function renderCourses() {
   state.rows = await api("courses?" + query({ kind: state.page === "routes" ? "route" : "track" }));
@@ -356,7 +381,7 @@ async function toggleCourse(tr) {
   const labels = state.mode === 12 ? [1, 4, 8, 12] : [1, 8, 16, 24];
   const detail = document.createElement("tr");
   detail.className = "detail";
-  detail.innerHTML = `<td colspan="6"><div><b>${esc(row ? row.name : abbr)}</b></div>${points.length ? lineChart(points.map((p) => p.placement), { lo: 1, hi: state.mode, invert: true, height: 140, labels }) : ""}
+  detail.innerHTML = `<td colspan="5"><div><b>${esc(row ? row.name : abbr)}</b></div>${points.length ? lineChart(points.map((p) => p.placement), { lo: 1, hi: state.mode, invert: true, height: 140, labels }) : ""}
     <small>${points.length} races, oldest on the left${points.length ? ` (${shortDate(points[0].date)} to ${shortDate(points[points.length - 1].date)})` : ""}. Best ${row ? row.best : "–"} · worst ${row ? row.worst : "–"}.</small></td>`;
   tr.after(detail);
   tr.classList.add("open");
@@ -563,6 +588,8 @@ $("modes").addEventListener("click", (event) => {
 });
 $("month").addEventListener("change", () => { state.month = $("month").value; render(); });
 $("search").addEventListener("input", () => { if (state.rows) $("content").innerHTML = courseTable(); });
+// Image errors don't bubble, so catch them on the way down.
+$("content").addEventListener("error", (event) => { if (event.target.tagName === "IMG") event.target.style.visibility = "hidden"; }, true);
 $("content").addEventListener("click", (event) => {
   const header = event.target.closest("th[data-sort]");
   if (header) {

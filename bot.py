@@ -157,6 +157,15 @@ OVERLAY_MOVED_NOTICE: Final[str] = (
     "**Already have this in OBS?** Overlay links have moved to `overlay.mogitracker.com`. Your old link still "
     "works for now, but it's recommended to swap it for this one when you can."
 )
+# Temporary (added 2026-12-22): tells everyone about the web dashboard once, on a /mogi_start. Once it has run its
+# course, remove this, `dashboard_notice` and its use in /mogi_start.
+DASHBOARD_NOTICE: Final[str] = (
+    "**New:** see all your stats on the [web dashboard](<{url}>)! Log in with Discord for your scores, best and "
+    "worst tracks, and to fix or delete old mogis."
+)
+# Notices shown once per person, as stored in seen_notices.
+SEEN_DASHBOARD: Final[str] = "dashboard"
+SEEN_LEADERBOARD: Final[str] = "leaderboard"
 
 T = TypeVar("T")
 
@@ -466,9 +475,12 @@ class MogiStopView(AuthorOnlyView):
 
 class LeaderboardView(discord.ui.View):
     """/leaderboard's Join and Leave buttons. Unlike other views, anyone can use them, and they never time
-    out: setup_hook registers one view per gamemode, which also handles messages from before a restart."""
+    out: setup_hook registers one view per gamemode, which also handles messages from before a restart.
 
-    def __init__(self, gamemode: int) -> None:
+    With `joined`, only the button that person needs is shown. That's for DMs with the bot; elsewhere other
+    people can see the message too."""
+
+    def __init__(self, gamemode: int, joined: bool | None = None) -> None:
         super().__init__(timeout=None)
         self.gamemode = gamemode
         join = discord.ui.Button(
@@ -479,8 +491,10 @@ class LeaderboardView(discord.ui.View):
             label="Leave", style=discord.ButtonStyle.secondary, custom_id=f"leaderboard-leave:{gamemode}"
         )
         leave.callback = self.on_leave
-        self.add_item(join)
-        self.add_item(leave)
+        if joined is not True:
+            self.add_item(join)
+        if joined is not False:
+            self.add_item(leave)
 
     async def on_join(self, interaction: discord.Interaction) -> None:
         await interaction.client.change_leaderboard_membership(interaction, self.gamemode, joining=True)
@@ -493,6 +507,30 @@ class LeaderboardView(discord.ui.View):
     ) -> None:
         logging.error("Leaderboard button %s failed", item, exc_info=error)
         interaction.client.button_failed(f"{item.label.lower()} leaderboard", error, interaction.user.id)
+        await send_error_notice(interaction)
+
+
+class LeaderboardPromptView(discord.ui.View):
+    """The Join button under someone's "mogi saved" message, shown once per person. Works for anyone, and after
+    a restart, like LeaderboardView."""
+
+    def __init__(self, gamemode: int) -> None:
+        super().__init__(timeout=None)
+        self.gamemode = gamemode
+        join = discord.ui.Button(
+            label="Join leaderboard", style=discord.ButtonStyle.blurple, custom_id=f"leaderboard-prompt:{gamemode}"
+        )
+        join.callback = self.on_join
+        self.add_item(join)
+
+    async def on_join(self, interaction: discord.Interaction) -> None:
+        await interaction.client.join_from_prompt(interaction, self.gamemode)
+
+    async def on_error(
+        self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item
+    ) -> None:
+        logging.error("Leaderboard prompt button failed", exc_info=error)
+        interaction.client.button_failed("join leaderboard", error, interaction.user.id)
         await send_error_notice(interaction)
 
 
@@ -1041,6 +1079,7 @@ class MogiTrackerBot(discord.Client):
         self.register_commands()
         for gamemode in (12, 24):
             self.add_view(LeaderboardView(gamemode))
+            self.add_view(LeaderboardPromptView(gamemode))
         self.status_loop.start()
         if self.overlay is not None:
             self.overlay_runner = await start_overlay_server(self.db, self.overlay, self.admin_source())
@@ -1115,9 +1154,14 @@ class MogiTrackerBot(discord.Client):
                 "*Bot not replying? Use `/race`, `/edit_race` and `/delete_race` instead.*",
             ]
             notice = overlay_customise_notice(self.db, interaction.user.id)
-            if self.overlay is not None and notice is not None:
+            dashboard_notice = None
+            if self.overlay is None or notice is None:
+                notice = dashboard_notice = self.dashboard_notice(interaction.user.id)
+            if notice is not None:
                 lines.extend(["", notice])
             await interaction.response.send_message("\n".join(lines))
+            if dashboard_notice is not None:
+                self.db.mark_notice_seen(interaction.user.id, SEEN_DASHBOARD)
 
         @self.tree.command(
             name="mogi_stop",
@@ -1172,7 +1216,9 @@ class MogiTrackerBot(discord.Client):
             replies = self.record_race_entry(active, track, placement)
             await interaction.response.send_message(replies[0])
             for extra in replies[1:]:
-                await self.send_mogi_saved(interaction.followup.send, extra, interaction.user, active.mogi_id)
+                await self.send_mogi_saved(
+                    interaction.followup.send, extra, interaction.user, active, guild_or_dm(interaction)
+                )
 
         @self.tree.command(
             name="delete_race",
@@ -1563,7 +1609,8 @@ class MogiTrackerBot(discord.Client):
             board_id = guild_or_dm(interaction)
             self.db.refresh_leaderboard_name(board_id, interaction.user.id, interaction.user.display_name)
             embed = await self.leaderboard_embed(board_id, gamemode, interaction.user.id)
-            await interaction.followup.send(embed=embed, view=LeaderboardView(gamemode))
+            joined = self.db.is_on_leaderboard(board_id, interaction.user.id) if is_bot_dm(interaction) else None
+            await interaction.followup.send(embed=embed, view=LeaderboardView(gamemode, joined))
 
         async def compare_autocomplete(
             interaction: discord.Interaction, current: str
@@ -1727,9 +1774,7 @@ class MogiTrackerBot(discord.Client):
         board_id = guild_or_dm(interaction)
         user_id = interaction.user.id
         if joining:
-            self.db.join_leaderboard(board_id, user_id, interaction.user.display_name)
-            mogis = len(self.leaderboard_scores(board_id, gamemode).get(user_id, []))
-            text = format_leaderboard_joined(gamemode, mogis, is_global=board_id == DM_GUILD_ID)
+            text = self.join_leaderboard(board_id, interaction.user, gamemode)
         elif self.db.leave_leaderboard(board_id, user_id):
             text = f"You've left {leaderboard_name(board_id)}. People on it can no longer compare with you."
         else:
@@ -1742,9 +1787,37 @@ class MogiTrackerBot(discord.Client):
         viewer_id = metadata.user.id if metadata is not None else user_id
         try:
             embed = await self.leaderboard_embed(board_id, gamemode, viewer_id)
-            await interaction.edit_original_response(embed=embed)
+            view = LeaderboardView(gamemode, joining if is_bot_dm(interaction) else None)
+            await interaction.edit_original_response(embed=embed, view=view)
         except (discord.HTTPException, asyncio.TimeoutError):
             logging.warning("Could not refresh a leaderboard message", exc_info=True)
+
+    def join_leaderboard(self, board_id: int, user: discord.User | discord.Member, gamemode: int) -> str:
+        """Put someone on a leaderboard. Returns the reply to their click."""
+        already_on = self.db.is_on_leaderboard(board_id, user.id)
+        self.db.join_leaderboard(board_id, user.id, user.display_name)
+        mogis = len(self.leaderboard_scores(board_id, gamemode).get(user.id, []))
+        return format_leaderboard_joined(board_id, gamemode, mogis, already_on)
+
+    async def join_from_prompt(self, interaction: discord.Interaction, gamemode: int) -> None:
+        await interaction.response.defer()
+        text = self.join_leaderboard(guild_or_dm(interaction), interaction.user, gamemode)
+        await interaction.followup.send(text, ephemeral=True)
+        self.count_command_use("button:join leaderboard", interaction.user.id)
+        # In servers the button stays, for anyone else who wants to join.
+        if is_bot_dm(interaction):
+            try:
+                await interaction.edit_original_response(view=None)
+            except discord.HTTPException:
+                logging.warning("Could not remove a used Join leaderboard button", exc_info=True)
+
+    def dashboard_notice(self, user_id: int) -> str | None:
+        """The web dashboard announcement, if it's on and this user hasn't had it yet."""
+        if self.overlay is None or not self.overlay.dashboard_enabled:
+            return None
+        if self.db.has_seen_notice(user_id, SEEN_DASHBOARD):
+            return None
+        return DASHBOARD_NOTICE.format(url=self.overlay.public_url.rstrip("/") + "/dashboard")
 
     async def compare_players(
         self, board_id: int, author: discord.User | discord.Member, player: str, gamemode: int
@@ -1935,7 +2008,7 @@ class MogiTrackerBot(discord.Client):
             return
         await message.reply(replies[0])
         for extra in replies[1:]:
-            await self.send_mogi_saved(message.channel.send, extra, message.author, active.mogi_id)
+            await self.send_mogi_saved(message.channel.send, extra, message.author, active, guild_id)
         self.count_command_use(TYPED_RACE, message.author.id)
 
     async def send_mogi_saved(
@@ -1943,19 +2016,32 @@ class MogiTrackerBot(discord.Client):
         send: Callable[..., Awaitable[object]],
         text: str,
         user: discord.User | discord.Member,
-        mogi_id: int,
+        mogi: ActiveMogi,
+        board_id: int,
     ) -> None:
         """Send the "mogi saved" message with its recap card, or with the races as text if the card can't be
-        made or sent (the bot may not be allowed to attach files in this channel)."""
+        made or sent (the bot may not be allowed to attach files in this channel). The first time, it also
+        invites the user to the leaderboard there, unless they're on it."""
+        mogi_id = mogi.mogi_id
+        invite = ""
+        extras: dict[str, discord.ui.View] = {}
+        if not self.db.has_seen_notice(user.id, SEEN_LEADERBOARD) and not self.db.is_on_leaderboard(
+            board_id, user.id
+        ):
+            invite = "\n\n" + format_leaderboard_invite(board_id)
+            extras["view"] = LeaderboardPromptView(mogi.gamemode)
         card = await recap_file(self.db, user, mogi_id, self.user_timezone(user.id))
         if card is not None:
             try:
-                await send(text, file=card)
-                return
+                await send(text + invite, file=card, **extras)
             except discord.HTTPException:
                 logging.warning("Could not send the recap card for mogi %s", mogi_id, exc_info=True)
-        races = format_race_lines(self.db.list_entries(mogi_id))
-        await send("\n".join([text, "", "Races", *races]))
+                card = None
+        if card is None:
+            races = format_race_lines(self.db.list_entries(mogi_id))
+            await send("\n".join([text, "", "Races", *races]) + invite, **extras)
+        if invite:
+            self.db.mark_notice_seen(user.id, SEEN_LEADERBOARD)
 
     async def active_mogi_or_reply(
         self, interaction: discord.Interaction, no_mogi_message: str = NO_ACTIVE_MOGI_MESSAGE
@@ -2191,6 +2277,11 @@ def format_race_edit_confirmation(mogi_id: int, result: RaceEntry) -> str:
 def guild_or_dm(interaction: discord.Interaction) -> int:
     """The guild ID the database methods take: the interaction's server, or DM_GUILD_ID in DMs."""
     return interaction.guild_id or DM_GUILD_ID
+
+
+def is_bot_dm(interaction: discord.Interaction) -> bool:
+    """Whether this is a DM with the bot itself, where only the user can see the messages."""
+    return interaction.guild_id is None and interaction.context.dm_channel is True
 
 
 def plural(count: int, noun: str) -> str:
@@ -2507,9 +2598,20 @@ def build_leaderboard_embed(
     return embed
 
 
-def format_leaderboard_joined(gamemode: int, mogis: int, is_global: bool = False) -> str:
+def format_leaderboard_invite(board_id: int) -> str:
+    """Goes with the Join button on a "mogi saved" message, so it has to say who will see what."""
+    viewers = "Anyone who uses Mogi Tracker" if board_id == DM_GUILD_ID else "People here"
+    return (
+        f"**New:** want to be on {leaderboard_name(board_id)}? {viewers} will be able to see your name and "
+        "averages. See it first with `/leaderboard`."
+    )
+
+
+def format_leaderboard_joined(board_id: int, gamemode: int, mogis: int, already_on: bool = False) -> str:
     """The reply to Join. `mogis` is how many of the user's recent mogis count."""
-    if is_global:
+    if already_on:
+        text = f"You're already on {leaderboard_name(board_id)}."
+    elif board_id == DM_GUILD_ID:
         text = (
             "You're on the global leaderboard. **Anyone who uses Mogi Tracker** can see your name and averages, "
             "and others on it can compare with you using `/compare` in DMs."
@@ -2519,7 +2621,8 @@ def format_leaderboard_joined(gamemode: int, mogis: int, is_global: bool = False
             "You're on this server's leaderboard. People here can see your averages, and others on it can "
             "compare with you using `/compare`."
         )
-    text += " Press **Leave** any time to come off it."
+    if not already_on:
+        text += " To come off it, use `/leaderboard` and press **Leave**."
     missing = MIN_LEADERBOARD_MOGIS - mogis
     if missing > 0:
         text += (

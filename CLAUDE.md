@@ -105,6 +105,8 @@ same messages, each with its own database.
 - `/leaderboard`'s `LeaderboardView` is the exception: anyone can press Join or Leave, and it never times out
   (`setup_hook` registers it for both gamemodes, so old messages work after a restart). Its message keeps showing the
   place of whoever ran the command.
+- One-time messages (the dashboard notice, and the Join button on the first mogi someone finishes) are remembered per
+  person in `seen_notices`, and only marked as seen once sent.
 - Leaderboard membership (`leaderboard_members`, per server, with `DM_GUILD_ID` as the separate global leaderboard used
   in DMs) is the only consent to show someone's stats to others, for both `/leaderboard` and `/compare`. Anything new
   that shows another user's stats must check it too, for the same leaderboard.
@@ -168,6 +170,7 @@ same messages, each with its own database.
 - Admin page: every admin route must check `is_admin(session)` on the server (hiding the link isn't enough). Its
   queries (`get_all_*`, `get_command_usage`) cover every user, so nothing else may call them. The page sets names
   with `textContent`, never `innerHTML`.
+- Temporary dashboard notice (added 2026-12-22): see the comment above `DASHBOARD_NOTICE` in `bot.py`. Ask first.
 - Temporary overlay notices (added 2026-12-08, for a month or two): the comment above `OVERLAY_MOVED_AT` in
   `bot.py` lists what to remove. Ask first.
 

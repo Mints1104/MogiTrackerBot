@@ -9,7 +9,7 @@ import discord
 import pytest
 from discord import app_commands
 
-from bot import DM_GUILD_ID, MogiTrackerBot
+from bot import DM_GUILD_ID, SEEN_LEADERBOARD, MogiTrackerBot
 from mogi_tracker.database import MAX_MOGI_RACES, ActiveMogi, Database
 
 
@@ -414,9 +414,10 @@ def racer() -> MagicMock:
 
 def test_saved_message_has_the_recap_card(bot: MogiTrackerBot) -> None:
     mogi_id = finished_mogi(bot)
+    bot.db.mark_notice_seen(42, SEEN_LEADERBOARD)
     send = AsyncMock()
 
-    asyncio.run(bot.send_mogi_saved(send, "Saved", racer(), mogi_id))
+    asyncio.run(bot.send_mogi_saved(send, "Saved", racer(), ActiveMogi(mogi_id, 12), 0))
 
     send.assert_awaited_once()
     assert send.await_args.args == ("Saved",)
@@ -425,10 +426,11 @@ def test_saved_message_has_the_recap_card(bot: MogiTrackerBot) -> None:
 
 def test_saved_message_lists_races_when_the_card_cannot_be_sent(bot: MogiTrackerBot) -> None:
     mogi_id = finished_mogi(bot)
+    bot.db.mark_notice_seen(42, SEEN_LEADERBOARD)
     forbidden = discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "Missing Permissions")
     send = AsyncMock(side_effect=[forbidden, None])
 
-    asyncio.run(bot.send_mogi_saved(send, "Saved", racer(), mogi_id))
+    asyncio.run(bot.send_mogi_saved(send, "Saved", racer(), ActiveMogi(mogi_id, 12), 0))
 
     text = send.await_args.args[0]
     assert text.startswith("Saved\n\nRaces\n1: 5th (FO)") and text.endswith("12: 5th (FO)")

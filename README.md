@@ -123,7 +123,7 @@ early count.
 the last 30 days. It needs at least 5 completed mogis in that time, and mogis count wherever they were tracked. 12p
 and 24p are ranked separately. The top 10 are shown, plus your own place if you're further down.
 
-Nobody is listed until they press **Join**, separately in each server and for the global leaderboard. Joining also
+Nobody is listed until they press **Join** (there, or on the button offered once when a mogi finishes), separately in each server and for the global leaderboard. Joining also
 lets others who joined there use `/compare` with them; **Leave** undoes both. `/compare` covers all time: averages,
 best score, the last 5 mogis, and the tracks where each player has the better average place (both need 3+ races on a
 track).

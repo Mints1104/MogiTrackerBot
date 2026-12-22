@@ -334,6 +334,13 @@ class Database:
                     expires_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS seen_notices (
+                    user_id TEXT NOT NULL,
+                    notice TEXT NOT NULL,
+                    seen_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, notice)
+                );
+
                 CREATE TABLE IF NOT EXISTS error_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     source TEXT NOT NULL,
@@ -848,6 +855,20 @@ class Database:
                     conn.rollback()
                     return False
         return True
+
+    def has_seen_notice(self, user_id: int, notice: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM seen_notices WHERE user_id = ? AND notice = ?", (str(user_id), notice)
+            ).fetchone()
+        return row is not None
+
+    def mark_notice_seen(self, user_id: int, notice: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO seen_notices (user_id, notice, seen_at) VALUES (?, ?, ?)",
+                (str(user_id), notice, _utc_now()),
+            )
 
     # Leaderboards are per server. guild_id 0 is the global one, used in DMs.
 
