@@ -19,12 +19,17 @@ Website: [mogitracker.com](https://mogitracker.com)
 - `/delete_all_mogis` (irreversible: deletes all of your mogis and race history, after asking you to confirm)
 - `/view_mogi` — pick a mogi from a menu (date, score, average; newest first, 25 per page; cancelled mogis
   are left out) to see its races, points per race, and best and worst finish; `mogi_id` (with autocomplete)
-  jumps straight to one
+  jumps straight to one. Completed mogis have a **Recap card** button
 - `/track_stats` (with gamemode: 12 or 24) — paginate months with the Prev/Next buttons, switch to All Time, or flip between Tracks and Routes; lists longer than 50 rows get Page buttons
 - `/track_history` (track or route + gamemode) — graph of your placements over time
 - `/mogi_history` (with gamemode: 12 or 24) — graph of your points per mogi over time
 - `/profile` (with gamemode: 12 or 24) — summary of your completed mogis: average points and placement,
   best mogi, last 5 results, and your best and worst 5 tracks (tracks with 3+ races)
+- `/practice` (with gamemode: 12 or 24) — the 3 tracks costing you the most points (see [Practice](#practice))
+- `/leaderboard` (with gamemode: 12 or 24) — the server's top 10 by average score, for people who press **Join** (see
+  [Leaderboard and comparing](#leaderboard-and-comparing))
+- `/compare` (user + gamemode) — your stats side by side with another player's
+- Recap card — an image of your score, races and how you did against your average, posted when a mogi finishes
 - `/timezone` — set the timezone `/track_stats` and the web dashboard use to group mogis by month (UTC until you
   set one)
 - `/overlay` — private link to a live OBS overlay of your current mogi (see [Stream overlay](#stream-overlay))
@@ -85,7 +90,8 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - To fix one instead, send `edit <race> <placement>` (e.g. `edit 5 3`), or name a course to change the track
   too: `edit 5 FO 3`. `edit race 5 3` also works. To fix an earlier mogi, use `/edit_race` with its `mogi_id`.
 - A mogi has a hard limit of 12 races.
-- After race 12 is recorded, the bot automatically closes and saves the mogi.
+- After race 12 is recorded, the bot automatically closes and saves the mogi, and posts its recap card. If the bot can't attach
+  files in that channel, it lists the races as text instead.
 
 ## Seeded tracks and aliases
 
@@ -102,6 +108,23 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 - To leave its races out too, press **Delete** on the `/mogi_stop` reply or use `/delete_mogi`. Mogis stopped with no
   races are cancelled.
 - `/track_stats` groups mogis by the month they started in your `/timezone` (UTC by default).
+
+## Practice
+
+`/practice` and the dashboard's "Practise these" panel rank tracks by points lost: the number of races on a track × how
+far your points per race there fall below your average over all tracks. So a track you race often can rank above one you
+do worse on. Tracks need at least 3 races, routes are left out, and races from mogis stopped early count.
+
+## Leaderboard and comparing
+
+`/leaderboard` ranks a server's players by average score over the last 30 days. It needs at least 5 completed mogis in
+that time, and mogis count wherever they were tracked. 12p and 24p are ranked separately. The top 10 are shown, plus your
+own place if you're further down. People who have left the server are skipped.
+
+Nobody is listed until they press **Join**, separately in each server. Joining also lets others who joined there use
+`/compare` with them; **Leave** undoes both. `/compare` covers all time: averages, best score, the last 5 mogis, and the
+tracks where each player has the better average place (both need 3+ races on a track). Both commands only work in servers
+the bot has been added to.
 
 ## Points
 
@@ -158,8 +181,9 @@ abbreviations instead.
 
 Users can log in with Discord at `<OVERLAY_PUBLIC_URL>/dashboard` (production:
 <https://overlay.mogitracker.com/dashboard>) to see their stats in the browser: headline numbers, points per
-mogi, placement spread, best and worst tracks, every track and route (by month or all time, with each one's
-placement history), and every mogi with its races. It has a sidebar on desktop and a single column with tabs
+mogi, placement spread, best and worst tracks, tracks to practise, every track and route (by month or all time, with each one's
+placement history), and every mogi with its races. Open a completed mogi there to fix its tracks and placements, or to
+delete it. It has a sidebar on desktop and a single column with tabs
 on phones.
 
 It's served by the overlay's web server and only reads the user's Discord id, name and avatar (`identify`

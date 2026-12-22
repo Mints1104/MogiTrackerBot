@@ -333,7 +333,7 @@ function renderUsage() {
   const blank = name => ({ name, uses: 0, failed: 0, people: new Set(), last: "" });
   for (const name of data.commands || []) commands.set(name, blank(name));
   // Typed entries always get a row too, so it's clear when nobody types them.
-  for (const name of ["typed:race", "typed:edit race", "typed:delete race", "button:undo stop", "button:delete stopped"]) {
+  for (const name of ["typed:race", "typed:edit race", "typed:delete race", "button:undo stop", "button:delete stopped", "button:join leaderboard", "button:leave leaderboard"]) {
     commands.set(name, blank(name));
   }
   const people = new Set();

@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import discord
 import pytest
 from discord import app_commands
 
@@ -79,6 +80,8 @@ def test_record_race_entry_saves_mogi_after_final_race(bot: MogiTrackerBot) -> N
     replies = bot.record_race_entry(active, "FO", 1)
 
     assert len(replies) == 2
+    # The recap card lists the races, so this reply doesn't.
+    assert replies[0] == "Race 12\nFaraway Oasis\nPlacement : 1\nPoints : +15 (Total: 103)"
     # 11 x 5th (8 points each) + 1st (15 points)
     assert replies[1].splitlines() == [
         f"**Mogi #{active.mogi_id} has been saved successfully. Total: 103 pts**",
@@ -394,3 +397,39 @@ def test_replies_never_ping_from_typed_text_and_stay_within_discords_limit(bot: 
     # Both sides of a route are reported the same way.
     _, reply = bot.edit_race_entry(1, 12, 1, 3, "WS -> " + "x" * 6000)
     assert reply.startswith("Unknown track") and len(reply) < 2000
+
+
+def finished_mogi(bot: MogiTrackerBot) -> int:
+    active = start_mogi(bot)
+    for _ in range(MAX_MOGI_RACES):
+        bot.record_race_entry(active, "FO", 5)
+    return active.mogi_id
+
+
+def racer() -> MagicMock:
+    user = MagicMock(id=42, display_name="Racer")
+    user.name = "racer"
+    return user
+
+
+def test_saved_message_has_the_recap_card(bot: MogiTrackerBot) -> None:
+    mogi_id = finished_mogi(bot)
+    send = AsyncMock()
+
+    asyncio.run(bot.send_mogi_saved(send, "Saved", racer(), mogi_id))
+
+    send.assert_awaited_once()
+    assert send.await_args.args == ("Saved",)
+    assert send.await_args.kwargs["file"].filename == f"mogi_{mogi_id}.png"
+
+
+def test_saved_message_lists_races_when_the_card_cannot_be_sent(bot: MogiTrackerBot) -> None:
+    mogi_id = finished_mogi(bot)
+    forbidden = discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "Missing Permissions")
+    send = AsyncMock(side_effect=[forbidden, None])
+
+    asyncio.run(bot.send_mogi_saved(send, "Saved", racer(), mogi_id))
+
+    text = send.await_args.args[0]
+    assert text.startswith("Saved\n\nRaces\n1: 5th (FO)") and text.endswith("12: 5th (FO)")
+    assert "file" not in send.await_args.kwargs

@@ -67,6 +67,11 @@ select, .search { background: var(--raised); border: 1px solid var(--line); bord
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
 .panel { background: var(--raised); border-radius: 12px; padding: 16px; min-width: 0; }
 .panel h2 { font-size: 18px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: baseline; }
+.panel h2 small { font: 400 13px Barlow, sans-serif; color: var(--muted); }
+.practice { margin-top: 12px; }
+.practice tbody tr:last-child td { border: 0; }
+.practice td a { text-decoration: none; }
+.practice td a:hover { text-decoration: underline; }
 .panel h2 a { font: 400 13px Barlow, sans-serif; color: var(--muted); }
 .row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .row:last-child { border: 0; }
@@ -91,12 +96,34 @@ tbody tr.item:hover td { background: #20242c; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .abbr { display: inline-block; min-width: 52px; font-weight: 600; }
 .bar { display: inline-block; height: 6px; border-radius: 3px; background: var(--accent); vertical-align: middle; }
+.bar.lost { display: block; background: var(--bad); }
 tr.open td, tr.detail td { background: var(--raised); }
 tr.detail td { padding: 6px 12px 14px; }
 .detail small { color: var(--muted); }
 .races { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 16px; font-size: 14px; }
 .races div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 4px 0; }
 .races em { color: var(--muted); font-style: normal; }
+.edit { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 28px; font-size: 14px; padding-top: 6px; }
+.edit div { display: grid; grid-template-columns: 22px 1fr 62px 52px; gap: 8px; align-items: center; }
+.edit span { color: var(--muted); }
+.edit input { width: 100%; min-width: 0; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.edit input.changed { border-color: var(--accent); }
+.edit input.wrong { border-color: var(--bad); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; font-size: 14px; }
+.actions button, dialog button { background: var(--line); border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+.actions .save { background: var(--accent); color: #fff; }
+.actions button:disabled { opacity: .45; cursor: default; }
+.actions .delete { background: none; color: var(--bad); margin-left: auto; }
+.status { color: var(--muted); }
+#notice { margin: 0 0 12px; }
+#notice:empty { margin: 0; }
+.status.ok { color: var(--good); } .status.err { color: var(--bad); }
+dialog { background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 20px; max-width: 380px; }
+dialog::backdrop { background: rgba(0, 0, 0, .6); }
+dialog h2 { font-size: 20px; }
+dialog p { color: var(--muted); margin: 6px 0 18px; }
+dialog form { display: flex; justify-content: flex-end; gap: 10px; }
+dialog .danger { background: #da373c; color: #fff; }
 .good { color: var(--good); } .bad { color: var(--bad); }
 .foot { color: var(--muted); font-size: 13px; margin-top: 24px; }
 
@@ -164,9 +191,17 @@ tr.detail td { padding: 6px 12px 14px; }
         <select id="month" aria-label="Period"></select>
       </div>
     </div>
+    <p class="status ok" id="notice" role="status"></p>
     <div id="content"></div>
   </main>
 </div>
+
+<datalist id="courses"></datalist>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Delete this mogi?</h2>
+  <p id="confirm-text"></p>
+  <form method="dialog"><button value="no" autofocus>Keep it</button><button value="yes" class="danger">Delete mogi</button></form>
+</dialog>
 
 <script>
 "use strict";
@@ -194,8 +229,8 @@ function monthName(ym) {
   return ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][m - 1] + " " + y;
 }
 
-async function api(path) {
-  const response = await fetch("/dashboard/api/" + path, { credentials: "same-origin" });
+async function api(path, options) {
+  const response = await fetch("/dashboard/api/" + path, { credentials: "same-origin", ...options });
   if (response.status === 401) { showLogin(); throw new Error("logged out"); }
   if (!response.ok) throw new Error("HTTP " + response.status);
   return response.json();
@@ -226,6 +261,17 @@ function lineChart(values, { lo, hi, invert = false, height = 180, labels = [] }
 function emptyMessage() {
   const when = state.month === "all" ? "" : " in " + monthName(state.month);
   return `<p class="empty">No completed ${state.mode}p mogis${when} yet. Start one in Discord with <b>/mogi_start</b>.</p>`;
+}
+
+// The tracks costing the most points; `lost` is measured against `average_points` per race.
+function practicePanel({ average_points, tracks }) {
+  if (!tracks.length) return "";
+  const most = tracks[0].lost;
+  const rows = tracks.map((t) => `<tr><td><a href="#tracks" data-open="${esc(t.abbr)}"><span class="abbr">${esc(t.abbr)}</span> <span class="hide-sm">${esc(t.name)}</span></a></td><td class="num">${t.races}</td><td class="num hide-sm">${fixed(t.average, 1)}</td><td class="num">${fixed(t.points, 1)}</td><td class="hide-sm"><span class="bar lost" style="width:${(100 * t.lost) / most}%"></span></td><td class="num bad">−${Math.round(t.lost)}</td></tr>`).join("");
+  return `
+    <div class="panel practice"><h2>Practise these <small>Your average: ${fixed(average_points, 1)} pts per race</small></h2>
+      <table><thead><tr><th>Track</th><th class="num">Races</th><th class="num hide-sm">Avg place</th><th class="num">Pts per race</th><th class="hide-sm" style="width:30%"></th><th class="num">Points lost</th></tr></thead><tbody>${rows}</tbody></table>
+    </div>`;
 }
 
 async function renderOverview() {
@@ -259,7 +305,8 @@ async function renderOverview() {
       <div class="panel"><h2>Best tracks <a href="#tracks">All</a></h2>${trackRows(data.best_tracks)}</div>
       <div class="panel"><h2>Worst tracks <a href="#tracks">All</a></h2>${data.worst_tracks.length ? trackRows(data.worst_tracks) : `<p class="empty" style="padding:6px 0">Not enough ranked tracks yet.</p>`}</div>
       <div class="panel"><h2>Recent mogis <a href="#mogis">All</a></h2>${data.recent.map((m) => `<a class="row" href="#mogis" data-open="${m.id}"><span>${shortDate(m.date)}</span><em>${m.points} pts · ${fixed(m.average, 1)}</em></a>`).join("")}</div>
-    </div>`;
+    </div>
+    ${practicePanel(data.practice)}`;
 }
 
 function sortRows(rows) {
@@ -320,22 +367,137 @@ async function renderMogis() {
   if (!rows.length) return emptyMessage();
   return `<table><thead><tr><th>Date</th><th class="num">Score</th><th class="num">Avg</th><th class="num hide-sm">Best</th><th class="num hide-sm">Worst</th></tr></thead>
     <tbody>${rows.map((m) => `<tr class="item" data-mogi="${m.id}"><td>${shortDate(m.date)}</td><td class="num">${m.points}</td><td class="num">${fixed(m.average, 2)}</td><td class="num hide-sm">${m.best}</td><td class="num hide-sm">${m.worst}</td></tr>`).join("")}</tbody></table>
-    <p class="foot">Click a mogi to see its races.</p>`;
+    <p class="foot">Click a mogi to see, edit or delete it.</p>`;
 }
 async function toggleMogi(tr) {
   const next = tr.nextElementSibling;
-  if (next && next.classList.contains("detail")) { next.remove(); tr.classList.remove("open"); return; }
+  if (next && next.classList.contains("detail")) {
+    // Closing would lose unsaved changes, so an open editor needs Save or Cancel first.
+    if (next.querySelector(".edit")) return;
+    next.remove(); tr.classList.remove("open"); return;
+  }
   const mogi = await api("mogi/" + tr.dataset.mogi);
+  // A second click while that loaded may have opened it already.
+  if (tr.classList.contains("open")) return;
   const detail = document.createElement("tr");
   detail.className = "detail";
-  detail.innerHTML = `<td colspan="5"><div class="races">${mogi.races.map((r) => `<div><span>${r.number}. <b>${esc(r.abbr)}</b></span><em>${ordinal(r.placement)} · ${r.points}</em></div>`).join("")}</div></td>`;
+  detail.innerHTML = `<td colspan="5"></td>`;
   tr.after(detail);
   tr.classList.add("open");
+  showRaces(tr, detail, mogi);
+}
+
+const mogiScore = (races) => races.reduce((sum, r) => sum + r.points, 0);
+
+function showRaces(tr, detail, mogi, message = "") {
+  const cell = detail.firstElementChild;
+  cell.innerHTML = `<div class="races">${mogi.races.map((r) => `<div><span>${r.number}. <b>${esc(r.abbr)}</b></span><em>${ordinal(r.placement)} · ${r.points}</em></div>`).join("")}</div>
+    <div class="actions"><button type="button" class="start">Edit</button><span class="status ok" role="status">${esc(message)}</span><button type="button" class="delete">Delete mogi</button></div>`;
+  const status = cell.querySelector(".status");
+  const fail = (text) => { status.className = "status err"; status.textContent = text; };
+  cell.querySelector(".start").onclick = () => editRaces(tr, detail, mogi).catch(() => fail("Couldn't open the editor. Please try again."));
+  cell.querySelector(".delete").onclick = () => deleteMogi(tr, mogi).catch(() => fail("Couldn't delete this mogi. Please try again."));
+}
+
+// Every track and route, and the points tables. Loaded the first time someone edits.
+let editOptions = null;
+async function loadEditOptions() {
+  if (editOptions) return editOptions;
+  const { courses, points } = await api("edit_options");
+  const byText = new Map();
+  for (const [abbr, name] of Object.entries(courses)) byText.set(name.toLowerCase(), abbr);
+  for (const abbr of Object.keys(courses)) byText.set(abbr.toLowerCase(), abbr);
+  $("courses").innerHTML = Object.entries(courses).map(([abbr, name]) => `<option value="${esc(abbr)}">${esc(name)}</option>`).join("");
+  return editOptions = { byText, points };
+}
+
+async function editRaces(tr, detail, mogi) {
+  const { byText, points } = await loadEditOptions();
+  const table = points[mogi.gamemode];
+  const cell = detail.firstElementChild;
+  cell.innerHTML = `<div class="edit">${mogi.races.map((r) => `<div><span>${r.number}.</span><input list="courses" value="${esc(r.abbr)}" autocomplete="off" aria-label="Race ${r.number} track"><input type="number" min="1" max="${mogi.gamemode}" value="${r.placement}" aria-label="Race ${r.number} placement"><span></span></div>`).join("")}</div>
+    <div class="actions"><button type="button" class="save">Save</button><button type="button" class="cancel">Cancel</button><span class="status" role="status"></span></div>`;
+  const form = cell.querySelector(".edit"), save = cell.querySelector(".save"), cancel = cell.querySelector(".cancel"), status = cell.querySelector(".status");
+
+  function read() {
+    let error = "", total = 0;
+    const changes = [];
+    [...form.children].forEach((row, i) => {
+      const race = mogi.races[i];
+      const [track, place] = row.querySelectorAll("input");
+      const text = track.value.trim();
+      const abbr = text === race.abbr ? text : byText.get(text.toLowerCase());
+      const placement = Number(place.value);
+      const placeOk = Number.isInteger(placement) && placement >= 1 && placement <= mogi.gamemode;
+      const newTrack = Boolean(abbr) && abbr !== race.abbr, newPlace = placeOk && placement !== race.placement;
+      track.classList.toggle("wrong", !abbr);
+      track.classList.toggle("changed", newTrack);
+      place.classList.toggle("wrong", !placeOk);
+      place.classList.toggle("changed", newPlace);
+      track.setAttribute("aria-invalid", !abbr);
+      place.setAttribute("aria-invalid", !placeOk);
+      row.lastElementChild.textContent = placeOk ? table[placement - 1] + " pts" : "–";
+      if (placeOk) total += table[placement - 1];
+      if (!error && !abbr) error = `Race ${race.number}: pick a track or route from the list.`;
+      if (!error && !placeOk) error = `Race ${race.number}: placement must be 1 to ${mogi.gamemode}.`;
+      if (newTrack || newPlace) changes.push({ number: race.number, placement, ...(newTrack ? { abbr } : {}) });
+    });
+    return { error, total, changes };
+  }
+  function check() {
+    const { error, total, changes } = read();
+    save.disabled = Boolean(error) || !changes.length;
+    status.className = "status" + (error ? " err" : "");
+    status.textContent = error || (changes.length ? `New score: ${total} (was ${mogiScore(mogi.races)})` : "");
+  }
+
+  form.oninput = check;
+  cancel.onclick = () => { showRaces(tr, detail, mogi); cell.querySelector(".start").focus(); };
+  save.onclick = async () => {
+    const { changes } = read();
+    const controls = [save, cancel, ...form.querySelectorAll("input")];
+    controls.forEach((control) => { control.disabled = true; });
+    let saved;
+    try {
+      saved = await api("mogi/" + mogi.id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ races: changes }) });
+    } catch (error) {
+      controls.forEach((control) => { control.disabled = false; });
+      status.className = "status err";
+      status.textContent = error.message === "HTTP 404" ? "This mogi was deleted, so it can't be changed." : "Couldn't save. Please try again.";
+      return;
+    }
+    historyCache.clear();
+    const places = saved.races.map((r) => r.placement);
+    [mogiScore(saved.races), fixed(places.reduce((a, b) => a + b, 0) / places.length, 2), Math.min(...places), Math.max(...places)]
+      .forEach((value, i) => { tr.children[i + 1].textContent = value; });
+    showRaces(tr, detail, saved, "Saved");
+    cell.querySelector(".start").focus();
+  };
+  check();
+  form.querySelector("input").focus();
+}
+
+function confirmDelete(text) {
+  const dialog = $("confirm");
+  $("confirm-text").textContent = text;
+  dialog.returnValue = "";  // Escape closes it without setting one
+  dialog.showModal();
+  return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue === "yes"), { once: true }));
+}
+async function deleteMogi(tr, mogi) {
+  const date = tr.firstElementChild.textContent;
+  if (!await confirmDelete(`Your ${date} mogi (${mogiScore(mogi.races)} pts) and its ${mogi.races.length} races will stop counting toward your stats. You can't undo this.`)) return;
+  await api("mogi/" + mogi.id, { method: "DELETE" });
+  historyCache.clear();
+  try { state.me = await api("me"); } catch (error) { if (error.message === "logged out") return; }
+  await render();
+  $("notice").textContent = `Your ${date} mogi was deleted.`;
 }
 
 let renderToken = 0;
 async function render() {
   const token = ++renderToken;
+  $("notice").textContent = "";
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === state.page));
   document.querySelectorAll("#modes button").forEach((b) => b.classList.toggle("on", Number(b.dataset.mode) === state.mode));
   $("title").textContent = TITLES[state.page];

@@ -119,6 +119,15 @@ class RaceEntry:
 
 
 @dataclass(frozen=True)
+class RaceChange:
+    """A corrected race. `track_abbr` is None to keep its track."""
+
+    race_number: int
+    placement: int
+    track_abbr: str | None = None
+
+
+@dataclass(frozen=True)
 class MogiRecord:
     mogi_id: int
     gamemode: int
@@ -147,6 +156,15 @@ class TrackStatsRow:
     average_placement: float
     best_placement: int
     worst_placement: int
+
+
+@dataclass(frozen=True)
+class TrackPlacement:
+    """One race's result on a track."""
+
+    track_abbr: str
+    track_name: str
+    placement: int
 
 
 @dataclass(frozen=True)
@@ -310,6 +328,13 @@ class Database:
                     avatar TEXT,
                     created_at TEXT NOT NULL,
                     expires_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS leaderboard_members (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    joined_at TEXT NOT NULL,
+                    PRIMARY KEY (guild_id, user_id)
                 );
                 """
             )
@@ -749,6 +774,82 @@ class Database:
             )
             return result.rowcount > 0
 
+    def edit_completed_mogi(self, user_id: int, mogi_id: int, changes: list[RaceChange]) -> bool:
+        """Change some races in one of the user's completed mogis: all of them, or none if the mogi isn't
+        theirs, isn't completed, or lacks one of the races."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            owned = conn.execute(
+                "SELECT 1 FROM mogis WHERE id = ? AND user_id = ? AND status = 'COMPLETED'",
+                (mogi_id, str(user_id)),
+            ).fetchone()
+            if owned is None:
+                return False
+            for change in changes:
+                updated = conn.execute(
+                    """
+                    UPDATE race_entries
+                    SET placement = ?, track_abbr = COALESCE(?, track_abbr)
+                    WHERE mogi_id = ?
+                      AND race_number = ?
+                    """,
+                    (change.placement, change.track_abbr, mogi_id, change.race_number),
+                ).rowcount
+                if updated == 0:
+                    conn.rollback()
+                    return False
+        return True
+
+    def join_leaderboard(self, guild_id: int, user_id: int) -> bool:
+        """Opt in to a server's leaderboard and /compare. False if they already had."""
+        with self.connect() as conn:
+            added = conn.execute(
+                "INSERT OR IGNORE INTO leaderboard_members (guild_id, user_id, joined_at) VALUES (?, ?, ?)",
+                (str(guild_id), str(user_id), _utc_now()),
+            ).rowcount
+        return added == 1
+
+    def leave_leaderboard(self, guild_id: int, user_id: int) -> bool:
+        """False if they weren't on it."""
+        with self.connect() as conn:
+            removed = conn.execute(
+                "DELETE FROM leaderboard_members WHERE guild_id = ? AND user_id = ?",
+                (str(guild_id), str(user_id)),
+            ).rowcount
+        return removed == 1
+
+    def is_on_leaderboard(self, guild_id: int, user_id: int) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM leaderboard_members WHERE guild_id = ? AND user_id = ?",
+                (str(guild_id), str(user_id)),
+            ).fetchone()
+        return row is not None
+
+    def get_leaderboard_scores(self, guild_id: int, gamemode: int, since_utc: str) -> dict[int, list[int]]:
+        """The points of each completed mogi started since then, by user, for people who joined this
+        server's leaderboard. Their mogis count wherever they were tracked."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT mogis.user_id AS user_id, GROUP_CONCAT(race_entries.placement) AS placements
+                FROM leaderboard_members
+                JOIN mogis ON mogis.user_id = leaderboard_members.user_id
+                JOIN race_entries ON race_entries.mogi_id = mogis.id
+                WHERE leaderboard_members.guild_id = ?
+                  AND mogis.status = 'COMPLETED'
+                  AND mogis.gamemode = ?
+                  AND julianday(mogis.created_at) >= julianday(?)
+                GROUP BY mogis.id, mogis.user_id
+                """,
+                (str(guild_id), gamemode, since_utc),
+            ).fetchall()
+        scores: dict[int, list[int]] = {}
+        for row in rows:
+            placements = [int(value) for value in row["placements"].split(",")]
+            scores.setdefault(int(row["user_id"]), []).append(total_points(gamemode, placements))
+        return scores
+
     def count_user_data(self, user_id: int) -> tuple[int, int]:
         """How many mogis and races reset_user_data would delete."""
         with self.connect() as conn:
@@ -900,6 +1001,41 @@ class Database:
             )
             for row in rows
         ]
+
+    def get_track_placements_for_user(
+        self,
+        user_id: int,
+        gamemode: int,
+        month: str | None = None,
+        tz: tzinfo = timezone.utc,
+    ) -> list[TrackPlacement]:
+        """Every race on a track (routes left out) in completed and partial mogis, or only those started
+        in `month` (YYYY-MM, in `tz`)."""
+        month_filter = ""
+        params: list[object] = [str(user_id), gamemode, TRACK_KIND]
+        if month is not None:
+            month_filter = """
+                  AND julianday(mogis.created_at) >= julianday(?)
+                  AND julianday(mogis.created_at) < julianday(?)"""
+            params.extend(_month_bounds_utc(month, tz))
+
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT race_entries.track_abbr AS track_abbr, tracks.full_name AS track_name,
+                       race_entries.placement AS placement
+                FROM race_entries
+                JOIN tracks ON tracks.abbr = race_entries.track_abbr
+                JOIN mogis ON mogis.id = race_entries.mogi_id
+                WHERE mogis.user_id = ?
+                  AND mogis.status IN ('COMPLETED', 'PARTIAL')
+                  AND mogis.gamemode = ?
+                  AND tracks.kind = ?{month_filter}
+                """,
+                params,
+            ).fetchall()
+
+        return [TrackPlacement(row["track_abbr"], row["track_name"], int(row["placement"])) for row in rows]
 
     def get_track_stats_months_for_user(
         self,

@@ -332,7 +332,10 @@
         <section id="finishing">
           <h2>Finishing a mogi</h2>
           <p>
-            A mogi ends by itself after race 12. To end it early, use
+            A mogi ends by itself after race 12, and the bot posts a recap card:
+            an image with your score, every race and how you did against your
+            average. You can get the card again later with
+            <code>/view_mogi</code>. To end a mogi early, use
             <code>/mogi_stop</code>. If you stopped it by accident, press
             <strong>Undo</strong> within 5 minutes.
           </p>
@@ -369,8 +372,30 @@
               <code>/track_history</code> graphs your placements on one track or
               route.
             </li>
-            <li><code>/view_mogi</code> shows the races in one mogi.</li>
+            <li>
+              <code>/practice</code> lists the tracks costing you the most
+              points. It looks at how often you race a track and how far below
+              your average you score there.
+            </li>
+            <li>
+              <code>/view_mogi</code> shows the races in one mogi, and its recap
+              card.
+            </li>
           </ul>
+          <h3>Leaderboard and comparing</h3>
+          <p>
+            <code>/leaderboard</code> ranks the players in your server by average
+            score over the last 30 days. Press <strong>Join</strong> to be on it.
+            You need at least 5 completed mogis in that time to be ranked, and
+            they count wherever you tracked them.
+          </p>
+          <p>
+            Once you’ve joined, people in that server can see your averages, and
+            others who joined can use <code>/compare</code> to put your all-time
+            stats next to theirs. Press <strong>Leave</strong> at any time to
+            come off it. Each server has its own leaderboard, so joining one
+            doesn’t add you to the others.
+          </p>
           <p>
             Months in <code>/track_stats</code> start at midnight UTC until you
             set your own timezone with <code>/timezone</code>.
@@ -381,7 +406,8 @@
             <a href="https://overlay.mogitracker.com/dashboard">dashboard</a>: log in
             with Discord to see your scores, placements and every track and route
             on one page, by month or all time. Click a track to see its history, or
-            a mogi to see its races. It also shows a mogi in progress. Logging in
+            a mogi to see its races. You can also edit a completed mogi there if a
+            track or placement is wrong, or delete it. It also shows a mogi in progress. Logging in
             only shares your Discord name and avatar, and you stay logged in for 30
             days unless you log out.
           </p>
@@ -580,6 +606,25 @@
               >
             </dt>
             <dd>A graph of your placements on one track or route over time.</dd>
+            <dt><code>/practice gamemode:&lt;12|24&gt;</code></dt>
+            <dd>
+              The tracks costing you the most points, based on how often you
+              race them and how far below your average you score there.
+            </dd>
+            <dt><code>/leaderboard gamemode:&lt;12|24&gt;</code></dt>
+            <dd>
+              This server’s best average scores over the last 30 days. Press Join
+              to be on it; you need 5 completed mogis in that time to be ranked.
+            </dd>
+            <dt>
+              <code
+                >/compare user:&lt;player&gt; gamemode:&lt;12|24&gt;</code
+              >
+            </dt>
+            <dd>
+              Your stats side by side with someone else’s. You both need to have
+              joined this server’s /leaderboard.
+            </dd>
             <dt><code>/timezone [zone:&lt;name&gt;]</code></dt>
             <dd>
               Sets your timezone, so /track_stats months start at your midnight.

@@ -10,7 +10,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
 from typing import Any, Awaitable, Callable
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiohttp
@@ -27,11 +27,17 @@ from mogi_tracker.database import (
     STATUS_COMPLETED,
     STATUS_PARTIAL,
     TRACK_KIND,
+    TRACK_SEED,
     Database,
+    MogiRecord,
     MogiSummary,
+    RaceChange,
     WebSession,
+    route_full_name,
 )
-from mogi_tracker.points import placement_points
+from mogi_tracker.points import POINTS_BY_GAMEMODE, placement_points
+from mogi_tracker.practice import find_practice_tracks
+from mogi_tracker.routes import ROUTES, route_abbr
 
 DISCORD_API = "https://discord.com/api/v10"
 SESSION_COOKIE = "mt_session"
@@ -42,8 +48,14 @@ STATE_MAX_AGE = 600
 # Same rules as /profile: tracks need this many races to be ranked best or worst, and this many are shown.
 MIN_RANKED_RACES = 3
 RANKED_TRACKS_SHOWN = 5
+PRACTICE_TRACKS_SHOWN = 5
 RECENT_MOGIS_SHOWN = 5
 MONTH_PATTERN = re.compile(r"20[0-9]{2}-(0[1-9]|1[0-2])")
+# Every track and route a race can be changed to, by abbreviation.
+COURSE_NAMES = {
+    **dict(TRACK_SEED),
+    **{route_abbr(origin, destination): route_full_name(origin, destination) for origin, destination in ROUTES},
+}
 NO_STORE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"}
 
 
@@ -216,6 +228,9 @@ def build_overview(
     best_tracks = ranked[:RANKED_TRACKS_SHOWN]
     worst_tracks = ranked[RANKED_TRACKS_SHOWN:][-RANKED_TRACKS_SHOWN:][::-1]
 
+    races = db.get_track_placements_for_user(user_id, gamemode, month, tz)
+    practice = find_practice_tracks(races, gamemode, PRACTICE_TRACKS_SHOWN)
+
     def track_json(track: Any) -> dict[str, Any]:
         return {"abbr": track.track_abbr, "name": track.track_name, "average": track.average_placement}
 
@@ -228,6 +243,18 @@ def build_overview(
         "spread": spread,
         "best_tracks": [track_json(track) for track in best_tracks],
         "worst_tracks": [track_json(track) for track in worst_tracks],
+        "practice": {
+            "average_points": practice.average_points,
+            "tracks": [
+                {
+                    **track_json(track),
+                    "races": track.races,
+                    "points": track.average_points,
+                    "lost": track.points_lost,
+                }
+                for track in practice.tracks
+            ],
+        },
         "recent": [mogi_json(m, tz) for m in mogis[::-1][:RECENT_MOGIS_SHOWN]],
     }
 
@@ -279,6 +306,30 @@ def build_mogi(db: Database, user_id: int, mogi_id: int) -> dict[str, Any] | Non
     }
 
 
+def parse_race_changes(body: Any, gamemode: int) -> list[RaceChange]:
+    """The edited races from a request body, {"races": [{"number", "placement", "abbr"?}]}. `abbr` is only
+    there when the track changed. Raises ValueError if anything is off."""
+    races = body.get("races") if isinstance(body, dict) else None
+    if not isinstance(races, list) or not 1 <= len(races) <= MAX_MOGI_RACES:
+        raise ValueError("races must list the changed races")
+    changes = []
+    for race in races:
+        if not isinstance(race, dict):
+            raise ValueError("each race must be an object")
+        number, placement, abbr = race.get("number"), race.get("placement"), race.get("abbr")
+        # type() rather than isinstance(), because True counts as an int.
+        if type(number) is not int or not 1 <= number <= MAX_MOGI_RACES:
+            raise ValueError("number must be a race number")
+        if type(placement) is not int or not 1 <= placement <= gamemode:
+            raise ValueError(f"placement must be 1 to {gamemode}")
+        if abbr is not None and (not isinstance(abbr, str) or abbr not in COURSE_NAMES):
+            raise ValueError("abbr must be a track or route")
+        changes.append(RaceChange(number, placement, abbr))
+    if len({change.race_number for change in changes}) != len(changes):
+        raise ValueError("a race is listed twice")
+    return changes
+
+
 def add_dashboard_routes(
     app: web.Application,
     db: Database,
@@ -305,6 +356,20 @@ def add_dashboard_routes(
         if session is None:
             raise web.HTTPUnauthorized(headers=NO_STORE)
         return session
+
+    def require_own_page(request: web.Request) -> None:
+        """Refuse changes sent by another website. The SameSite cookie already blocks most of those, but not
+        ones from other mogitracker.com subdomains."""
+        origin = urlsplit(request.headers.get("Origin", ""))
+        if not origin.netloc or origin.netloc != request.host:
+            raise web.HTTPForbidden(text="wrong origin")
+
+    def completed_mogi(request: web.Request, session: WebSession) -> MogiRecord:
+        """The mogi in the URL, if it's one of the user's completed ones."""
+        found = db.get_mogi_for_user(0, session.user_id, int(request.match_info["mogi_id"]))
+        if found is None or found.status != STATUS_COMPLETED:
+            raise web.HTTPNotFound()
+        return found
 
     def is_admin(session: WebSession) -> bool:
         return admin_data is not None and session.user_id in settings.admin_user_ids
@@ -402,6 +467,30 @@ def add_dashboard_routes(
             raise web.HTTPNotFound()
         return web.json_response(data, headers=NO_STORE)
 
+    async def edit_mogi(request: web.Request) -> web.Response:
+        session = require_session(request)
+        require_own_page(request)
+        found = completed_mogi(request, session)
+        try:
+            changes = parse_race_changes(await request.json(), found.gamemode)
+        except ValueError as error:  # includes invalid JSON
+            raise web.HTTPBadRequest(text=str(error))
+        if not db.edit_completed_mogi(session.user_id, found.mogi_id, changes):
+            raise web.HTTPNotFound()
+        return web.json_response(build_mogi(db, session.user_id, found.mogi_id), headers=NO_STORE)
+
+    async def delete_mogi(request: web.Request) -> web.Response:
+        session = require_session(request)
+        require_own_page(request)
+        found = completed_mogi(request, session)
+        if not db.soft_delete_mogi_for_user(0, session.user_id, found.mogi_id):
+            raise web.HTTPNotFound()
+        return web.json_response({"deleted": found.mogi_id}, headers=NO_STORE)
+
+    async def edit_options(request: web.Request) -> web.Response:
+        require_session(request)
+        return web.json_response({"courses": COURSE_NAMES, "points": POINTS_BY_GAMEMODE}, headers=NO_STORE)
+
     async def admin_page(request: web.Request) -> web.Response:
         session = session_for(request)
         if session is None:
@@ -429,4 +518,8 @@ def add_dashboard_routes(
         app.router.add_get(f"{COOKIE_PATH}/admin", admin_page)
         app.router.add_get(f"{COOKIE_PATH}/api/admin", admin_api)
     # 18 digits at most, so the ID always fits in an SQLite integer.
-    app.router.add_get(COOKIE_PATH + "/api/mogi/{mogi_id:[0-9]{1,18}}", mogi)
+    mogi_path = COOKIE_PATH + "/api/mogi/{mogi_id:[0-9]{1,18}}"
+    app.router.add_get(mogi_path, mogi)
+    app.router.add_put(mogi_path, edit_mogi)
+    app.router.add_delete(mogi_path, delete_mogi)
+    app.router.add_get(f"{COOKIE_PATH}/api/edit_options", edit_options)

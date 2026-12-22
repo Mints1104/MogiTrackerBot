@@ -11,11 +11,12 @@ from mogi_tracker.config import OverlaySettings
 from mogi_tracker.dashboard import (
     SESSION_COOKIE,
     STATE_COOKIE,
+    COURSE_NAMES,
     DiscordUser,
     add_dashboard_routes,
     build_overview,
 )
-from mogi_tracker.database import MAX_MOGI_RACES, Database
+from mogi_tracker.database import MAX_MOGI_RACES, STATUS_ACTIVE, STATUS_COMPLETED, STATUS_DELETED, Database, RaceChange
 from mogi_tracker.overlay import create_overlay_app
 
 USER = 77
@@ -230,3 +231,137 @@ def test_track_history_follows_the_chosen_month(tmp_path: Path) -> None:
         assert (await client.get("/dashboard/api/history?mode=12&abbr=FO&month=bad")).status == 400
 
     run(db, scenario)
+
+
+def own_origin(client: TestClient) -> dict[str, str]:
+    return {"Origin": str(client.make_url("/")).rstrip("/")}
+
+
+def placements(db: Database, mogi_id: int) -> list[int]:
+    return [entry.placement for entry in db.list_entries(mogi_id)]
+
+
+def test_editing_a_mogi_changes_only_the_listed_races(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id = complete_mogi(db)
+
+    async def scenario(client: TestClient) -> None:
+        await log_in(client)
+        races = [{"number": 3, "placement": 7}, {"number": 5, "placement": 1, "abbr": "WS→rKTB"}]
+        response = await client.put(
+            f"/dashboard/api/mogi/{mogi_id}", json={"races": races}, headers=own_origin(client)
+        )
+        assert response.status == 200
+        saved = (await response.json())["races"]
+        assert (saved[2]["abbr"], saved[2]["placement"], saved[2]["points"]) == ("FO", 7, 6)
+        assert (saved[4]["abbr"], saved[4]["placement"]) == ("WS→rKTB", 1)
+
+    run(db, scenario)
+    assert placements(db, mogi_id) == [1, 1, 7] + [1] * 9
+
+
+def test_bad_edits_change_nothing(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id = complete_mogi(db)
+    good = {"number": 1, "placement": 2}
+    bodies = [
+        None,
+        {},
+        {"races": []},
+        {"races": ["x"]},
+        {"races": [good, {"number": 2, "placement": 13}]},
+        {"races": [good, {"number": 2, "placement": True}]},
+        {"races": [good, {"number": 2, "placement": "3"}]},
+        {"races": [good, {"number": 13, "placement": 3}]},
+        {"races": [good, {"number": 2, "placement": 3, "abbr": "Nowhere"}]},
+        {"races": [good, {"number": 2, "placement": 3, "abbr": ["FO"]}]},
+        {"races": [good, good]},
+    ]
+
+    async def scenario(client: TestClient) -> None:
+        await log_in(client)
+        url = f"/dashboard/api/mogi/{mogi_id}"
+        for body in bodies:
+            response = await client.put(url, json=body, headers=own_origin(client))
+            assert response.status == 400, body
+        broken = await client.put(url, data=b"\xff{", headers=own_origin(client))
+        assert broken.status == 400
+
+    run(db, scenario)
+    assert placements(db, mogi_id) == [1] * MAX_MOGI_RACES
+
+
+def test_deleting_a_mogi_takes_it_out_of_the_stats(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id = complete_mogi(db)
+
+    async def scenario(client: TestClient) -> None:
+        await log_in(client)
+        url = f"/dashboard/api/mogi/{mogi_id}"
+        assert (await client.delete(url, headers=own_origin(client))).status == 200
+        assert (await (await client.get("/dashboard/api/mogis?mode=12")).json()) == []
+        assert (await client.delete(url, headers=own_origin(client))).status == 404
+
+    run(db, scenario)
+    assert db.get_mogi_for_user(0, USER, mogi_id).status == STATUS_DELETED
+
+
+def test_only_your_own_completed_mogis_can_be_changed(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    theirs = complete_mogi(db, OTHER)
+    active, _ = db.create_mogi_or_get_active(0, USER, 12)
+    db.add_race_entry(active, "FO", 1)
+
+    async def scenario(client: TestClient) -> None:
+        body = {"races": [{"number": 1, "placement": 9}]}
+        assert (await client.put(f"/dashboard/api/mogi/{theirs}", json=body)).status == 401
+        assert (await client.delete(f"/dashboard/api/mogi/{theirs}")).status == 401
+        await log_in(client)
+        for mogi_id in (theirs, active):
+            url = f"/dashboard/api/mogi/{mogi_id}"
+            assert (await client.put(url, json=body, headers=own_origin(client))).status == 404
+            assert (await client.delete(url, headers=own_origin(client))).status == 404
+
+    run(db, scenario)
+    assert placements(db, theirs) == [1] * MAX_MOGI_RACES
+    assert db.get_mogi_for_user(0, OTHER, theirs).status == STATUS_COMPLETED
+    assert db.get_mogi_for_user(0, USER, active).status == STATUS_ACTIVE
+
+
+def test_changes_from_other_websites_are_refused(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id = complete_mogi(db)
+
+    async def scenario(client: TestClient) -> None:
+        await log_in(client)
+        url = f"/dashboard/api/mogi/{mogi_id}"
+        body = {"races": [{"number": 1, "placement": 9}]}
+        for headers in ({}, {"Origin": "https://evil.example"}, {"Origin": "null"}):
+            assert (await client.put(url, json=body, headers=headers)).status == 403
+            assert (await client.delete(url, headers=headers)).status == 403
+
+    run(db, scenario)
+    assert placements(db, mogi_id) == [1] * MAX_MOGI_RACES
+
+
+def test_edit_missing_a_race_rolls_back(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id = complete_mogi(db)
+    assert not db.edit_completed_mogi(USER, mogi_id, [RaceChange(1, 5), RaceChange(99, 5)])
+    assert placements(db, mogi_id) == [1] * MAX_MOGI_RACES
+
+
+def test_edit_options_can_be_typed_in_any_case(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    async def scenario(client: TestClient) -> None:
+        assert (await client.get("/dashboard/api/edit_options")).status == 401
+        await log_in(client)
+        options = await (await client.get("/dashboard/api/edit_options")).json()
+        assert options["courses"] == COURSE_NAMES
+        assert options["points"]["12"][0] == 15 and len(options["points"]["24"]) == 24
+
+    run(db, scenario)
+    # The page looks up what was typed in lower case, so no two may only differ by case.
+    assert len({abbr.lower() for abbr in COURSE_NAMES}) == len(COURSE_NAMES)
+    assert len({name.lower() for name in COURSE_NAMES.values()}) == len(COURSE_NAMES)

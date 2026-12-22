@@ -514,7 +514,13 @@ def test_mogi_picker_pages_25_at_a_time_and_opens_a_mogi(tmp_path: Path) -> None
         assert fields["Score"] == "82 pts"
         assert fields["Best / worst"] == "1st / 12th"
         assert "FO" in fields["Races"] and "12th" in fields["Races"]
-        assert view.children == [view.back_button]
+        assert view.children == [view.back_button, view.recap_button]
+
+        recap = fake_interaction()
+        recap.response.defer = AsyncMock()
+        recap.user.display_name = recap.user.name = "Racer"
+        await view.on_recap(recap)
+        assert recap.followup.send.await_args.kwargs["file"].filename == f"mogi_{mogis[25].mogi_id}.png"
 
         back = fake_interaction()
         await view.on_back(back)

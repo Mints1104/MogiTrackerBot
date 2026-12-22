@@ -19,6 +19,9 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   abbreviations and names; `difflib` is too generous on short text, so it only covers longer input
   for typed messages).
 - `mogi_tracker/charts.py` — matplotlib rendering for `/track_history` and `/mogi_history`.
+- `mogi_tracker/recap.py` — the recap card image, posted after race 12 (`send_mogi_saved`) and from `/view_mogi`.
+- `mogi_tracker/practice.py` — ranks tracks by points lost, for `/practice` and the dashboard.
+- `mogi_tracker/leaderboard.py` — rankings for `/leaderboard` and the side-by-side numbers for `/compare`.
 - `mogi_tracker/overlay.py` — the live OBS overlay: an aiohttp web server started in `setup_hook`
   (`/overlay/<token>` page, `/overlay/<token>/state.json`, `/icons/<abbr>.png`) and the page's HTML/JS.
 - `mogi_tracker/customise.py` — HTML/JS for `/overlay/<token>/customise`, where users change their overlay's look.
@@ -98,6 +101,12 @@ same messages, each with its own database.
 - Button views live in memory and die on restart, except /mogi_stop's: `UndoMogiStopButton` and
   `DeleteStoppedMogiButton` are `DynamicItem`s (user and mogi in the custom_id, registered in `__init__`). Undo checks
   the message's age itself.
+- `/leaderboard`'s `LeaderboardView` is the exception: anyone can press Join or Leave, and it never times out
+  (`setup_hook` registers it for both gamemodes, so old messages work after a restart). Its message keeps showing the
+  place of whoever ran the command.
+- Leaderboard membership (`leaderboard_members`, per server) is the only consent to show someone's stats to others, for
+  both `/leaderboard` and `/compare`. Anything new that shows another user's stats must check it too. Members are looked
+  up with `guild.query_members(user_ids=...)`, which needs no members intent.
 - Command usage: every slash command (and typed race/edit/delete message) adds a `command_usage` row with only its
   name, user and time, never its options; rows older than a year are deleted on startup. Recording failures are
   logged and never break the command. The /mogi_stop Undo button counts as `button:undo stop`, and its
@@ -147,7 +156,8 @@ same messages, each with its own database.
   parameters override saved settings. The customise page previews the real overlay page (`?preview`).
 - Dashboard: the session cookie (`mt_session`, path `/dashboard`, HttpOnly, SameSite=Lax) is the only access
   control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`,
-  except the admin page's. The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
+  except the admin page's. Requests that change data must also call `require_own_page` (Origin check). Mogi edits go
+  through `edit_completed_mogi`, which checks the owner. The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
 - Admin page: every admin route must check `is_admin(session)` on the server (hiding the link isn't enough). Its
   queries (`get_all_*`, `get_command_usage`) cover every user, so nothing else may call them. The page sets names
   with `textContent`, never `innerHTML`.
