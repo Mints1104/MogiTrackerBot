@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -59,7 +61,10 @@ def test_dashboard_counts_partial_mogis_but_not_routes_or_other_users(tmp_path: 
 
     assert practice["average_points"] == (6 * 15 + 3) / 9
     assert [(track["abbr"], track["races"], track["points"]) for track in practice["tracks"]] == [("RR", 3, 1)]
-    assert build_overview(db, USER, 12, "2020-01")["practice"] == {"average_points": None, "tracks": []}
+    assert practice["days"] == 60
+    assert build_overview(db, USER, 12, "2020-01")["practice"] == {
+        "days": None, "average_points": None, "tracks": []
+    }
 
 
 def test_practice_command(tmp_path: Path) -> None:
@@ -76,10 +81,15 @@ def test_practice_command(tmp_path: Path) -> None:
         return interaction.response.send_message
 
     empty = reply()
-    assert empty.await_args.kwargs["ephemeral"] and "at least 3 races" in empty.await_args.args[0]
+    assert empty.await_args.kwargs["ephemeral"] and "at least 3 races in the last 60 days" in empty.await_args.args[0]
 
     play(db, [("FO", 1)] * 9 + [("RR", 12)] * 3)
+    # A bad track from longer ago no longer counts.
+    play(db, [("BC", 12)] * 12)
+    old = (datetime.now(timezone.utc) - timedelta(days=61)).isoformat()
+    with sqlite3.connect(db.db_path) as conn:
+        conn.execute("UPDATE mogis SET created_at = ? WHERE id = (SELECT MAX(id) FROM mogis)", (old,))
     embed = reply().await_args.kwargs["embed"]
     # 11.5 points per race on average, 1 per race on RR.
     assert embed.description == "**1. Rainbow Road** · 32 pts lost\n12.0 avg place · 3 races"
-    assert embed.footer.text == "Points lost compared with your average of 11.5 per race"
+    assert embed.footer.text == "Last 60 days · points lost compared with your average of 11.5 per race"

@@ -77,6 +77,13 @@ th[aria-sort] button { color: var(--text); }
 th[aria-sort="descending"] button::after { content: " ↓"; }
 th[aria-sort="ascending"] button::after { content: " ↑"; }
 tr.unused td { color: var(--muted); }
+.errors { margin-top: 28px; }
+.errors td { vertical-align: top; }
+.errors .what { width: 50%; }
+.errors details { margin: 0; font-size: inherit; }
+.errors summary { color: var(--text); }
+.errors pre { margin: 8px 0 0; padding: 10px; max-height: 320px; overflow: auto; background: var(--bg); border-radius: 7px;
+  font-size: 12px; white-space: pre-wrap; }
 .tracks { margin-top: 28px; }
 .tracks .tiles { grid-template-columns: repeat(3, 1fr); }
 .toggle { display: inline-flex; }
@@ -139,6 +146,14 @@ tr.unused td { color: var(--muted); }
         <th data-key="last"><button>Last used</button></th>
       </tr></thead>
       <tbody id="commands"></tbody>
+    </table></div>
+  </section>
+  <section class="errors">
+    <div class="bar"><h2>Recent errors <span class="count" id="error-count"></span></h2></div>
+    <p class="sub" id="no-errors" hidden>No errors.</p>
+    <div class="panel" id="errors" hidden><table>
+      <thead><tr><th>Last seen</th><th>Where</th><th>User</th><th>Error</th></tr></thead>
+      <tbody id="error-rows"></tbody>
     </table></div>
   </section>
   <section class="tracks">
@@ -333,7 +348,7 @@ function renderUsage() {
   const blank = name => ({ name, uses: 0, failed: 0, people: new Set(), last: "" });
   for (const name of data.commands || []) commands.set(name, blank(name));
   // Typed entries always get a row too, so it's clear when nobody types them.
-  for (const name of ["typed:race", "typed:edit race", "typed:delete race", "button:undo stop", "button:delete stopped", "button:join leaderboard", "button:leave leaderboard"]) {
+  for (const name of ["typed:race", "typed:edit race", "typed:delete race", "button:undo stop", "button:delete stopped", "button:join leaderboard", "button:leave leaderboard", "web:edit mogi", "web:delete mogi"]) {
     commands.set(name, blank(name));
   }
   const people = new Set();
@@ -369,7 +384,7 @@ function renderUsage() {
   });
   $("commands").replaceChildren(...rows.map(entry => {
     const kind = entry.name.startsWith("typed:") ? "typed message"
-      : entry.name.startsWith("button:") ? "button" : "";
+      : entry.name.startsWith("button:") ? "button" : entry.name.startsWith("web:") ? "dashboard" : "";
     const tr = row(
       cell(commandLabel(entry.name), "", kind),
       cell(entry.uses.toLocaleString(), "num"),
@@ -385,9 +400,30 @@ function renderUsage() {
   }
 }
 
-// "typed:race" → "race", "button:undo stop" → "Undo stop", "race" → "/race".
+// "typed:race" → "race", "button:undo stop" → "Undo stop", "web:edit mogi" → "Edit mogi", "race" → "/race".
 const commandLabel = name => name.startsWith("typed:") ? name.slice(6)
-  : name.startsWith("button:") ? name[7].toUpperCase() + name.slice(8) : "/" + name;
+  : name.startsWith("button:") ? name[7].toUpperCase() + name.slice(8)
+  : name.startsWith("web:") ? name[4].toUpperCase() + name.slice(5) : "/" + name;
+
+const formatTime = iso => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function renderErrors() {
+  const errors = data.errors || [];
+  $("error-count").textContent = "· last 30 days";
+  $("no-errors").hidden = errors.length > 0;
+  $("errors").hidden = !errors.length;
+  $("error-rows").replaceChildren(...errors.map(entry => {
+    const what = element("td", "what");
+    const more = element("details");
+    more.append(element("summary", "", entry.message), element("pre", "", entry.details));
+    what.append(more);
+    return row(
+      cell(formatTime(entry.last), "date"),
+      cell(entry.source, "", entry.times > 1 ? plural(entry.times, "time") : ""),
+      cell(entry.user ? entry.name || "Unknown user" : "–", "", entry.user && !entry.name ? entry.user : ""),
+      what);
+  }));
+}
 
 function renderActivity() {
   // Everything is in this device's timezone, by when each mogi started.
@@ -519,6 +555,7 @@ function render() {
   if (!data) return;
   renderActivity();
   renderUsage();
+  renderErrors();
   renderTracks();
   $("user-count").textContent = data.users.length;
   $("server-count").textContent = data.servers.length;

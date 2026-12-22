@@ -374,7 +374,7 @@
             </li>
             <li>
               <code>/practice</code> lists the tracks costing you the most
-              points. It looks at how often you race a track and how far below
+              points over the last 60 days. It looks at how often you race a track and how far below
               your average you score there.
             </li>
             <li>
@@ -385,16 +385,17 @@
           <h3>Leaderboard and comparing</h3>
           <p>
             <code>/leaderboard</code> ranks the players in your server by average
-            score over the last 30 days. Press <strong>Join</strong> to be on it.
+            score over the last 30 days. In DMs it shows the global leaderboard,
+            which anyone who uses the bot can see. Press <strong>Join</strong> to be on it.
             You need at least 5 completed mogis in that time to be ranked, and
             they count wherever you tracked them.
           </p>
           <p>
-            Once you’ve joined, people in that server can see your averages, and
+            Once you’ve joined, people there can see your averages, and
             others who joined can use <code>/compare</code> to put your all-time
             stats next to theirs. Press <strong>Leave</strong> at any time to
-            come off it. Each server has its own leaderboard, so joining one
-            doesn’t add you to the others.
+            come off it. Each server has its own leaderboard, separate from the
+            global one, so joining one doesn’t add you to the others.
           </p>
           <p>
             Months in <code>/track_stats</code> start at midnight UTC until you
@@ -608,22 +609,22 @@
             <dd>A graph of your placements on one track or route over time.</dd>
             <dt><code>/practice gamemode:&lt;12|24&gt;</code></dt>
             <dd>
-              The tracks costing you the most points, based on how often you
-              race them and how far below your average you score there.
+              The tracks costing you the most points over the last 60 days,
+              based on how often you race them and how far below your average you score there.
             </dd>
             <dt><code>/leaderboard gamemode:&lt;12|24&gt;</code></dt>
             <dd>
-              This server’s best average scores over the last 30 days. Press Join
-              to be on it; you need 5 completed mogis in that time to be ranked.
+              The best average scores over the last 30 days, in this server or, in
+              DMs, globally. Press Join to be on it; you need 5 completed mogis in that time to be ranked.
             </dd>
             <dt>
               <code
-                >/compare user:&lt;player&gt; gamemode:&lt;12|24&gt;</code
+                >/compare player:&lt;pick from list&gt; gamemode:&lt;12|24&gt;</code
               >
             </dt>
             <dd>
               Your stats side by side with someone else’s. You both need to have
-              joined this server’s /leaderboard.
+              joined the /leaderboard where you use it.
             </dd>
             <dt><code>/timezone [zone:&lt;name&gt;]</code></dt>
             <dd>

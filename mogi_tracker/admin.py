@@ -41,13 +41,17 @@ class AdminData:
     async def load(self) -> dict[str, Any]:
         # In a thread, because these read every user's races and the bot has to keep answering meanwhile.
         data = await asyncio.to_thread(self._read_database)
-        names, servers = await asyncio.gather(
-            self._find_names([int(user["id"]) for user in data["users"]]), self._servers()
-        )
+        user_ids = [int(user["id"]) for user in data["users"]]
+        # Someone can hit an error before tracking their first mogi.
+        user_ids += [int(error["user"]) for error in data["errors"] if error["user"] is not None]
+        names, servers = await asyncio.gather(self._find_names(list(dict.fromkeys(user_ids))), self._servers())
         for user in data["users"]:
             found = names.get(int(user["id"]))
             user["name"] = found.name if found else None
             user["username"] = found.username if found else None
+        for error in data["errors"]:
+            found = names.get(int(error["user"])) if error["user"] is not None else None
+            error["name"] = found.name if found else None
         return {**data, "servers": servers, "commands": sorted(self.source.command_names())}
 
     def _read_database(self) -> dict[str, Any]:
@@ -56,6 +60,7 @@ class AdminData:
             "mogis": self.db.get_all_mogi_starts(),
             "usage": self.db.get_command_usage(),
             "tracks": self.db.get_all_track_totals(),
+            "errors": self.db.get_all_errors(),
         }
 
     async def _servers(self) -> list[dict[str, Any]]:

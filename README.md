@@ -25,10 +25,10 @@ Website: [mogitracker.com](https://mogitracker.com)
 - `/mogi_history` (with gamemode: 12 or 24) — graph of your points per mogi over time
 - `/profile` (with gamemode: 12 or 24) — summary of your completed mogis: average points and placement,
   best mogi, last 5 results, and your best and worst 5 tracks (tracks with 3+ races)
-- `/practice` (with gamemode: 12 or 24) — the 3 tracks costing you the most points (see [Practice](#practice))
-- `/leaderboard` (with gamemode: 12 or 24) — the server's top 10 by average score, for people who press **Join** (see
+- `/practice` (with gamemode: 12 or 24) — the 3 tracks costing you the most points lately (see [Practice](#practice))
+- `/leaderboard` (with gamemode: 12 or 24) — top 10 by average score, per server and globally in DMs, for people who press **Join** (see
   [Leaderboard and comparing](#leaderboard-and-comparing))
-- `/compare` (user + gamemode) — your stats side by side with another player's
+- `/compare` (player + gamemode) — your stats side by side with another player's
 - Recap card — an image of your score, races and how you did against your average, posted when a mogi finishes
 - `/timezone` — set the timezone `/track_stats` and the web dashboard use to group mogis by month (UTC until you
   set one)
@@ -111,20 +111,26 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 
 ## Practice
 
-`/practice` and the dashboard's "Practise these" panel rank tracks by points lost: the number of races on a track × how
-far your points per race there fall below your average over all tracks. So a track you race often can rank above one you
-do worse on. Tracks need at least 3 races, routes are left out, and races from mogis stopped early count.
+`/practice` and the dashboard's "Practise these" panel rank tracks by points lost: the number of races on a track ×
+how far your points per race there fall below your average over all tracks. So a track you race often can rank above
+one you do worse on. They look at the last 60 days, so tracks you've since got better at drop off; picking a month on
+the dashboard uses that month instead. Tracks need at least 3 races, routes are left out, and races from mogis stopped
+early count.
 
 ## Leaderboard and comparing
 
-`/leaderboard` ranks a server's players by average score over the last 30 days. It needs at least 5 completed mogis in
-that time, and mogis count wherever they were tracked. 12p and 24p are ranked separately. The top 10 are shown, plus your
-own place if you're further down. People who have left the server are skipped.
+`/leaderboard` ranks a server's players, or everyone on the global leaderboard when used in DMs, by average score over
+the last 30 days. It needs at least 5 completed mogis in that time, and mogis count wherever they were tracked. 12p
+and 24p are ranked separately. The top 10 are shown, plus your own place if you're further down.
 
-Nobody is listed until they press **Join**, separately in each server. Joining also lets others who joined there use
-`/compare` with them; **Leave** undoes both. `/compare` covers all time: averages, best score, the last 5 mogis, and the
-tracks where each player has the better average place (both need 3+ races on a track). Both commands only work in servers
-the bot has been added to.
+Nobody is listed until they press **Join**, separately in each server and for the global leaderboard. Joining also
+lets others who joined there use `/compare` with them; **Leave** undoes both. `/compare` covers all time: averages,
+best score, the last 5 mogis, and the tracks where each player has the better average place (both need 3+ races on a
+track).
+
+Both commands also work in servers where the app is only installed on people's accounts. Discord doesn't tell the bot who
+is in those, so names come from when each player last used either command there, and anyone who leaves the server stays
+listed until they press **Leave**. In servers the bot is in, names are current and people who left are skipped.
 
 ## Points
 
@@ -191,8 +197,8 @@ scope). To turn it on, set `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` (Disc
 app → OAuth2) and add `<OVERLAY_PUBLIC_URL>/dashboard/callback` there as a redirect. Logins last 30 days and
 are stored as hashes in the `web_sessions` table.
 
-`<OVERLAY_PUBLIC_URL>/dashboard/admin` is a view-only page for whoever runs the bot: activity, command usage, track
-stats across everyone, users and servers. Only the Discord user IDs in `ADMIN_USER_IDS` (comma-separated) can open it;
+`<OVERLAY_PUBLIC_URL>/dashboard/admin` is a view-only page for whoever runs the bot: activity, command usage, recent
+errors (kept for 30 days), track stats across everyone, users and servers. Only the Discord user IDs in `ADMIN_USER_IDS` (comma-separated) can open it;
 anyone else who is logged in gets a 404. It's off when that is empty.
 
 ## Running Tests

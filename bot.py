@@ -8,6 +8,7 @@ from functools import lru_cache
 import io
 import logging
 import re
+import sys
 from typing import Final, Literal, Optional, TypeVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
@@ -41,6 +42,7 @@ from mogi_tracker.database import (
     TrackStatsRow,
     route_full_name,
 )
+from mogi_tracker.errors import save_error
 from mogi_tracker.leaderboard import (
     LEADERBOARD_DAYS,
     MIN_COMPARE_RACES,
@@ -55,7 +57,13 @@ from mogi_tracker.leaderboard import (
 )
 from mogi_tracker.overlay import customise_url, overlay_url, start_overlay_server
 from mogi_tracker.points import placement_points, total_points
-from mogi_tracker.practice import MIN_PRACTICE_RACES, Practice, find_practice_tracks
+from mogi_tracker.practice import (
+    MIN_PRACTICE_RACES,
+    PRACTICE_DAYS,
+    Practice,
+    find_practice_tracks,
+    practice_since,
+)
 from mogi_tracker.recap import build_recap, render_recap_card
 from mogi_tracker.suggestions import suggest_tracks
 from mogi_tracker.routes import (
@@ -117,6 +125,8 @@ COMPARE_TRACKS_SHOWN: Final[int] = 5
 COMPARE_NAME_LENGTH: Final[int] = 10
 # Discord's limit on user IDs in one member lookup.
 MEMBER_LOOKUP_SIZE: Final[int] = 100
+# /compare has to answer within Discord's 3 seconds.
+COMPARE_LOOKUP_SECONDS: Final[float] = 1.5
 # Stored as the mogi's guild_id when it is started from a DM; stats are per user, not per guild.
 DM_GUILD_ID: Final[int] = 0
 # Typed messages in command_usage. Slash commands are stored by their own name, which never has a ":".
@@ -129,7 +139,6 @@ BUTTON_TIMEOUT_SECONDS: Final[int] = 300
 MAX_SHOWN_COURSE_LENGTH: Final[int] = 100
 ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
 NOT_YOUR_BUTTONS_MESSAGE: Final[str] = "Only the user who ran this command can use these buttons."
-SERVER_ONLY_MESSAGE: Final[str] = "This only works in servers Mogi Tracker has been added to."
 NO_ACTIVE_MOGI_MESSAGE: Final[str] = "You have no active mogi. Start one with `/mogi_start`."
 # How often the custom status counts are recounted. The presence is only resent when the text
 # changes, so this stays well inside Discord's gateway rate limits.
@@ -228,17 +237,17 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="practice",
         usage="/practice gamemode:<12|24>",
-        use_case="The tracks costing you the most points, based on how often you race them and how far below your average you score there.",
+        use_case="The tracks costing you the most points over the last 60 days, based on how often you race them and how far below your average you score there.",
     ),
     HelpCommandInfo(
         name="leaderboard",
         usage="/leaderboard gamemode:<12|24>",
-        use_case="This server's best average scores over the last 30 days. Press Join to be on it; you need 5 completed mogis in that time to be ranked.",
+        use_case="The best average scores over the last 30 days, in this server or, in DMs, globally. Press Join to be on it; you need 5 completed mogis in that time to be ranked.",
     ),
     HelpCommandInfo(
         name="compare",
-        usage="/compare user:<player> gamemode:<12|24>",
-        use_case="Your stats side by side with someone else's. You both need to have joined this server's /leaderboard.",
+        usage="/compare player:<pick from list> gamemode:<12|24>",
+        use_case="Your stats side by side with someone else's. You both need to have joined the /leaderboard where you use it.",
     ),
     HelpCommandInfo(
         name="overlay",
@@ -311,6 +320,8 @@ class AuthorOnlyView(discord.ui.View):
         item: discord.ui.Item,
     ) -> None:
         logging.error("Button %s failed in %s", item, type(self).__name__, exc_info=error)
+        label = getattr(item, "label", None) or "menu"
+        save_error(interaction.client.db, f"button: {label} ({type(self).__name__})", error, interaction.user.id)
         await send_error_notice(interaction)
 
 
@@ -382,8 +393,9 @@ class UndoMogiStopButton(
         # discord.py only logs errors from these buttons, so reply here like the other views do.
         try:
             await interaction.client.undo_mogi_stop(interaction, self.user_id, self.mogi_id)
-        except Exception:
+        except Exception as error:
             logging.exception("Undo failed for mogi #%s", self.mogi_id)
+            interaction.client.button_failed("undo stop", error, interaction.user.id)
             await send_error_notice(interaction)
 
 
@@ -423,8 +435,9 @@ class DeleteStoppedMogiButton(
     async def callback(self, interaction: discord.Interaction) -> None:
         try:
             await interaction.client.delete_stopped_mogi(interaction, self.user_id, self.mogi_id)
-        except Exception:
+        except Exception as error:
             logging.exception("Delete failed for stopped mogi #%s", self.mogi_id)
+            interaction.client.button_failed("delete stopped", error, interaction.user.id)
             await send_error_notice(interaction)
 
 
@@ -479,6 +492,7 @@ class LeaderboardView(discord.ui.View):
         self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item
     ) -> None:
         logging.error("Leaderboard button %s failed", item, exc_info=error)
+        interaction.client.button_failed(f"{item.label.lower()} leaderboard", error, interaction.user.id)
         await send_error_notice(interaction)
 
 
@@ -695,8 +709,9 @@ async def recap_file(
         if recap is None:
             return None
         png = await asyncio.to_thread(render_recap_card, recap, [user.display_name, user.name])
-    except Exception:
+    except Exception as error:
         logging.exception("Could not make the recap card for mogi %s", mogi_id)
+        save_error(db, "recap card", error, user.id)
         return None
     return discord.File(io.BytesIO(png), filename=f"mogi_{mogi_id}.png")
 
@@ -1528,35 +1543,52 @@ class MogiTrackerBot(discord.Client):
         @self.tree.command(name="practice", description="Show the tracks costing you the most points.")
         @app_commands.describe(gamemode="Choose 12 or 24 player mogi stats")
         async def practice(interaction: discord.Interaction, gamemode: Gamemode) -> None:
-            races = self.db.get_track_placements_for_user(interaction.user.id, gamemode)
+            races = self.db.get_track_placements_for_user(
+                interaction.user.id, gamemode, since_utc=practice_since()
+            )
             found = find_practice_tracks(races, gamemode, PRACTICE_TRACKS_SHOWN)
             if not found.tracks:
                 await interaction.response.send_message(
                     f"No {gamemode}p tracks to practise yet. A track needs at least {MIN_PRACTICE_RACES} races "
-                    "to be compared with your average.",
+                    f"in the last {PRACTICE_DAYS} days to be compared with your average.",
                     ephemeral=True,
                 )
                 return
             await interaction.response.send_message(embed=build_practice_embed(found, gamemode))
 
-        @self.tree.command(name="leaderboard", description="This server's best average scores over the last 30 days.")
+        @self.tree.command(name="leaderboard", description="The best average scores over the last 30 days.")
         @app_commands.describe(gamemode="Choose 12 or 24 player mogis")
         async def leaderboard(interaction: discord.Interaction, gamemode: Gamemode) -> None:
-            guild = self.get_guild(guild_or_dm(interaction))
-            if guild is None:
-                await interaction.response.send_message(SERVER_ONLY_MESSAGE, ephemeral=True)
-                return
             await interaction.response.defer()
-            embed = await self.leaderboard_embed(guild, gamemode, interaction.user.id)
+            board_id = guild_or_dm(interaction)
+            self.db.refresh_leaderboard_name(board_id, interaction.user.id, interaction.user.display_name)
+            embed = await self.leaderboard_embed(board_id, gamemode, interaction.user.id)
             await interaction.followup.send(embed=embed, view=LeaderboardView(gamemode))
+
+        async def compare_autocomplete(
+            interaction: discord.Interaction, current: str
+        ) -> list[app_commands.Choice[str]]:
+            """The other players on this leaderboard, for someone who is on it too."""
+            names = self.db.get_leaderboard_names(guild_or_dm(interaction))
+            if names.pop(interaction.user.id, None) is None:
+                return []
+            needle = current.strip().casefold()
+            found = sorted(
+                (name.casefold(), name, user_id) for user_id, name in names.items() if needle in name.casefold()
+            )
+            return [
+                app_commands.Choice(name=name[:100], value=str(user_id))
+                for _, name, user_id in found[:AUTOCOMPLETE_LIMIT]
+            ]
 
         @self.tree.command(name="compare", description="Compare your stats with another player's.")
         @app_commands.describe(
-            user="Who to compare with (they need to have joined this server's leaderboard)",
+            player="Pick someone who has joined the leaderboard here",
             gamemode="Choose 12 or 24 player mogis",
         )
-        async def compare(interaction: discord.Interaction, user: discord.User, gamemode: Gamemode) -> None:
-            result = self.compare_players(interaction.guild_id, interaction.user, user, gamemode)
+        @app_commands.autocomplete(player=compare_autocomplete)
+        async def compare(interaction: discord.Interaction, player: str, gamemode: Gamemode) -> None:
+            result = await self.compare_players(guild_or_dm(interaction), interaction.user, player, gamemode)
             if isinstance(result, str):
                 await interaction.response.send_message(result, ephemeral=True)
                 return
@@ -1669,92 +1701,99 @@ class MogiTrackerBot(discord.Client):
         )
         self.count_command_use("button:delete stopped", user_id)
 
-    async def leaderboard_embed(self, guild: discord.Guild, gamemode: int, viewer_id: int) -> discord.Embed:
-        """The top players, plus the viewer's own place if it's further down."""
-        scores = self.leaderboard_scores(guild.id, gamemode)
-        names = await find_member_names(guild, enough_mogis(scores))
-        return build_leaderboard_embed(rank_players(scores, names), names, gamemode, viewer_id)
+    async def leaderboard_embed(self, board_id: int, gamemode: int, viewer_id: int) -> discord.Embed:
+        """The top players, plus the viewer's own place if it's further down. `board_id` is a server's ID,
+        or DM_GUILD_ID for the global leaderboard."""
+        scores = self.leaderboard_scores(board_id, gamemode)
+        guild = self.get_guild(board_id)
+        # Discord only says who is in a server when the bot is too. Elsewhere, use the names saved on Join.
+        if guild is not None:
+            names = await find_member_names(guild, enough_mogis(scores))
+        else:
+            names = self.db.get_leaderboard_names(board_id)
+        return build_leaderboard_embed(
+            rank_players(scores, names), names, gamemode, viewer_id, is_global=board_id == DM_GUILD_ID
+        )
 
-    def leaderboard_scores(self, guild_id: int, gamemode: int) -> dict[int, list[int]]:
+    def leaderboard_scores(self, board_id: int, gamemode: int) -> dict[int, list[int]]:
         since = datetime.now(timezone.utc) - timedelta(days=LEADERBOARD_DAYS)
-        return self.db.get_leaderboard_scores(guild_id, gamemode, since.isoformat())
+        return self.db.get_leaderboard_scores(board_id, gamemode, since.isoformat())
 
     async def change_leaderboard_membership(
         self, interaction: discord.Interaction, gamemode: int, joining: bool
     ) -> None:
-        guild = self.get_guild(guild_or_dm(interaction))
-        # Leaving still works if the bot has since been removed from the server.
-        if interaction.guild_id is None or (joining and guild is None):
-            await interaction.response.send_message(SERVER_ONLY_MESSAGE, ephemeral=True)
-            return
-
         # Deferring a button click makes edit_original_response mean the leaderboard message itself.
         await interaction.response.defer()
+        board_id = guild_or_dm(interaction)
         user_id = interaction.user.id
         if joining:
-            self.db.join_leaderboard(interaction.guild_id, user_id)
-            mogis = len(self.leaderboard_scores(interaction.guild_id, gamemode).get(user_id, []))
-            text = format_leaderboard_joined(gamemode, mogis)
-        elif self.db.leave_leaderboard(interaction.guild_id, user_id):
-            text = "You've left this server's leaderboard. People here can no longer compare with you."
+            self.db.join_leaderboard(board_id, user_id, interaction.user.display_name)
+            mogis = len(self.leaderboard_scores(board_id, gamemode).get(user_id, []))
+            text = format_leaderboard_joined(gamemode, mogis, is_global=board_id == DM_GUILD_ID)
+        elif self.db.leave_leaderboard(board_id, user_id):
+            text = f"You've left {leaderboard_name(board_id)}. People on it can no longer compare with you."
         else:
-            text = "You're not on this server's leaderboard."
+            text = f"You're not on {leaderboard_name(board_id)}."
         await interaction.followup.send(text, ephemeral=True)
         self.count_command_use(f"button:{'join' if joining else 'leave'} leaderboard", user_id)
 
-        message = interaction.message
-        if guild is None or message is None:
-            return
         # The message keeps showing the place of whoever ran the command.
-        metadata = message.interaction_metadata
+        metadata = interaction.message.interaction_metadata if interaction.message is not None else None
         viewer_id = metadata.user.id if metadata is not None else user_id
         try:
-            embed = await self.leaderboard_embed(guild, gamemode, viewer_id)
+            embed = await self.leaderboard_embed(board_id, gamemode, viewer_id)
             await interaction.edit_original_response(embed=embed)
         except (discord.HTTPException, asyncio.TimeoutError):
             logging.warning("Could not refresh a leaderboard message", exc_info=True)
 
-    def compare_players(
-        self,
-        guild_id: int | None,
-        author: discord.User | discord.Member,
-        other: discord.User | discord.Member,
-        gamemode: int,
+    async def compare_players(
+        self, board_id: int, author: discord.User | discord.Member, player: str, gamemode: int
     ) -> discord.Embed | str:
-        """/compare's embed, or why the two can't be compared."""
-        if guild_id is None or self.get_guild(guild_id) is None:
-            return SERVER_ONLY_MESSAGE
-        if other.id == author.id:
+        """/compare's embed, or why the two can't be compared. `player` is a user ID from the list, or
+        whatever was typed instead of picking one."""
+        board = leaderboard_name(board_id)
+        if not self.db.is_on_leaderboard(board_id, author.id):
+            return (
+                f"You need to join {board} before you can compare. Run `/leaderboard` here and press **Join**."
+            )
+        self.db.refresh_leaderboard_name(board_id, author.id, author.display_name)
+        names = self.db.get_leaderboard_names(board_id)
+        other_id = find_player(names, player)
+        if other_id == author.id:
             return "Pick someone else to compare with. `/profile` shows your own stats."
-        if not self.db.is_on_leaderboard(guild_id, author.id):
+        if other_id is not None and not await self.still_in_server(board_id, other_id):
+            other_id = None
+        if other_id is None:
             return (
-                "You need to join this server's leaderboard before you can compare. "
-                "Run `/leaderboard` and press **Join**."
+                f"I couldn't find that player on {board}. Pick someone from the list. "
+                "If they aren't there, they need to run `/leaderboard` here and press **Join**."
             )
-        other_name = discord.utils.escape_markdown(other.display_name)
-        # Discord gives a plain User for someone who isn't in the server (any more).
-        if not isinstance(other, discord.Member) or not self.db.is_on_leaderboard(guild_id, other.id):
-            return (
-                f"{other_name} hasn't joined this server's leaderboard, so you can't compare with them yet. "
-                "They can join with `/leaderboard`."
-            )
-        mine = self.db.get_mogi_stats_for_user(guild_id, author.id, gamemode)
+        mine = self.db.get_mogi_stats_for_user(board_id, author.id, gamemode)
         if not mine:
             return no_completed_mogis_message(gamemode, "compare")
-        theirs = self.db.get_mogi_stats_for_user(guild_id, other.id, gamemode)
+        theirs = self.db.get_mogi_stats_for_user(board_id, other_id, gamemode)
         if not theirs:
-            return f"{other_name} hasn't completed any {gamemode}p mogis yet."
-        ahead, behind = compare_tracks(
-            self.db.get_track_stats_for_user(guild_id, author.id, gamemode),
-            self.db.get_track_stats_for_user(guild_id, other.id, gamemode),
-            COMPARE_TRACKS_SHOWN,
-        )
+            return f"{discord.utils.escape_markdown(names[other_id])} hasn't completed any {gamemode}p mogis yet."
         return build_compare_embed(
-            (author.display_name, other.display_name),
+            (author.display_name, names[other_id]),
             (summarise_player(mine, COMPARE_RECENT_MOGIS), summarise_player(theirs, COMPARE_RECENT_MOGIS)),
-            (ahead, behind),
+            compare_tracks(
+                self.db.get_track_stats_for_user(board_id, author.id, gamemode),
+                self.db.get_track_stats_for_user(board_id, other_id, gamemode),
+                COMPARE_TRACKS_SHOWN,
+            ),
             gamemode,
         )
+
+    async def still_in_server(self, board_id: int, user_id: int) -> bool:
+        """Whether someone who joined a leaderboard is still in its server. True when Discord can't say."""
+        guild = self.get_guild(board_id)
+        if guild is None:
+            return True
+        try:
+            return bool(await asyncio.wait_for(find_member_names(guild, [user_id]), COMPARE_LOOKUP_SECONDS))
+        except asyncio.TimeoutError:
+            return True
 
     def count_command_use(self, command: str, user_id: int, ok: bool = True) -> None:
         """Record a use for the dashboard. Never lets a failed write break the command itself."""
@@ -1762,6 +1801,20 @@ class MogiTrackerBot(discord.Client):
             self.db.record_command_use(command, user_id, ok)
         except Exception:
             logging.exception("Could not record a use of %s", command)
+
+    def button_failed(self, name: str, error: Exception, user_id: int) -> None:
+        """Count and save a failure of a button that has its own row on the admin page."""
+        self.count_command_use(f"button:{name}", user_id, ok=False)
+        save_error(self.db, f"button: {name}", error, user_id)
+
+    async def on_error(self, event_method: str, *args: object, **kwargs: object) -> None:
+        """Errors in event handlers, which includes typed races (on_message)."""
+        error = sys.exc_info()[1]
+        logging.exception("Error in %s", event_method)
+        if error is not None:
+            author = getattr(args[0], "author", None) if args else None
+            source = "typed entry" if event_method == "on_message" else event_method
+            save_error(self.db, source, error, getattr(author, "id", None))
 
     async def on_app_command_completion(
         self,
@@ -1779,6 +1832,7 @@ class MogiTrackerBot(discord.Client):
         logging.error("/%s failed", name, exc_info=error)
         if interaction.command is not None:
             self.count_command_use(name, interaction.user.id, ok=False)
+        save_error(self.db, f"/{name}", error, interaction.user.id)
         await send_error_notice(interaction)
 
     async def refresh_status(self) -> None:
@@ -2400,7 +2454,10 @@ def build_practice_embed(practice: Practice, gamemode: int) -> discord.Embed:
         description="\n\n".join(blocks),
         color=discord.Color.blurple(),
     )
-    embed.set_footer(text=f"Points lost compared with your average of {practice.average_points:.1f} per race")
+    embed.set_footer(
+        text=f"Last {PRACTICE_DAYS} days · points lost compared with your average of "
+        f"{practice.average_points:.1f} per race"
+    )
     return embed
 
 
@@ -2414,8 +2471,20 @@ async def find_member_names(guild: discord.Guild, user_ids: list[int]) -> dict[i
     return names
 
 
+def leaderboard_name(board_id: int) -> str:
+    return "the global leaderboard" if board_id == DM_GUILD_ID else "this server's leaderboard"
+
+
+def find_player(names: dict[int, str], text: str) -> int | None:
+    """The player on a leaderboard with this user ID or name. None if there isn't exactly one."""
+    text = text.strip()
+    by_id = [user_id for user_id in names if str(user_id) == text]
+    found = by_id or [user_id for user_id, name in names.items() if name.casefold() == text.casefold()]
+    return found[0] if len(found) == 1 else None
+
+
 def build_leaderboard_embed(
-    standings: list[Standing], names: dict[int, str], gamemode: int, viewer_id: int
+    standings: list[Standing], names: dict[int, str], gamemode: int, viewer_id: int, is_global: bool = False
 ) -> discord.Embed:
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
 
@@ -2427,7 +2496,7 @@ def build_leaderboard_embed(
     lines = [line(item) for item in standings[:LEADERBOARD_SHOWN]]
     lines += ["\n" + line(item) for item in standings[LEADERBOARD_SHOWN:] if item.user_id == viewer_id]
     embed = discord.Embed(
-        title=f"Mogi leaderboard ({gamemode}p)",
+        title=f"{'Global mogi' if is_global else 'Mogi'} leaderboard ({gamemode}p)",
         description="\n".join(lines) or "Nobody is ranked yet. Press **Join** to be on it.",
         color=discord.Color.blurple(),
     )
@@ -2438,12 +2507,19 @@ def build_leaderboard_embed(
     return embed
 
 
-def format_leaderboard_joined(gamemode: int, mogis: int) -> str:
+def format_leaderboard_joined(gamemode: int, mogis: int, is_global: bool = False) -> str:
     """The reply to Join. `mogis` is how many of the user's recent mogis count."""
-    text = (
-        "You're on this server's leaderboard. People here can see your averages and compare with you using "
-        "`/compare`. Press **Leave** any time to come off it."
-    )
+    if is_global:
+        text = (
+            "You're on the global leaderboard. **Anyone who uses Mogi Tracker** can see your name and averages, "
+            "and others on it can compare with you using `/compare` in DMs."
+        )
+    else:
+        text = (
+            "You're on this server's leaderboard. People here can see your averages, and others on it can "
+            "compare with you using `/compare`."
+        )
+    text += " Press **Leave** any time to come off it."
     missing = MIN_LEADERBOARD_MOGIS - mogis
     if missing > 0:
         text += (

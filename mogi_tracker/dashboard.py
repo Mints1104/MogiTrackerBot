@@ -35,8 +35,9 @@ from mogi_tracker.database import (
     WebSession,
     route_full_name,
 )
+from mogi_tracker.errors import save_error
 from mogi_tracker.points import POINTS_BY_GAMEMODE, placement_points
-from mogi_tracker.practice import find_practice_tracks
+from mogi_tracker.practice import PRACTICE_DAYS, find_practice_tracks, practice_since
 from mogi_tracker.routes import ROUTES, route_abbr
 
 DISCORD_API = "https://discord.com/api/v10"
@@ -50,6 +51,9 @@ MIN_RANKED_RACES = 3
 RANKED_TRACKS_SHOWN = 5
 PRACTICE_TRACKS_SHOWN = 5
 RECENT_MOGIS_SHOWN = 5
+# Names in command_usage, next to the bot's commands.
+WEB_EDIT = "web:edit mogi"
+WEB_DELETE = "web:delete mogi"
 MONTH_PATTERN = re.compile(r"20[0-9]{2}-(0[1-9]|1[0-2])")
 # Every track and route a race can be changed to, by abbreviation.
 COURSE_NAMES = {
@@ -228,7 +232,9 @@ def build_overview(
     best_tracks = ranked[:RANKED_TRACKS_SHOWN]
     worst_tracks = ranked[RANKED_TRACKS_SHOWN:][-RANKED_TRACKS_SHOWN:][::-1]
 
-    races = db.get_track_placements_for_user(user_id, gamemode, month, tz)
+    # Practice looks at recent races unless a month is picked.
+    since = practice_since() if month is None else None
+    races = db.get_track_placements_for_user(user_id, gamemode, month, tz, since)
     practice = find_practice_tracks(races, gamemode, PRACTICE_TRACKS_SHOWN)
 
     def track_json(track: Any) -> dict[str, Any]:
@@ -244,6 +250,7 @@ def build_overview(
         "best_tracks": [track_json(track) for track in best_tracks],
         "worst_tracks": [track_json(track) for track in worst_tracks],
         "practice": {
+            "days": PRACTICE_DAYS if month is None else None,
             "average_points": practice.average_points,
             "tracks": [
                 {
@@ -374,6 +381,36 @@ def add_dashboard_routes(
     def is_admin(session: WebSession) -> bool:
         return admin_data is not None and session.user_id in settings.admin_user_ids
 
+    def count_use(action: str, user_id: int, ok: bool = True) -> None:
+        """Count a dashboard edit or delete next to the bot's commands. Never breaks the request."""
+        try:
+            db.record_command_use(action, user_id, ok)
+        except Exception:
+            logging.exception("Could not record a use of %s", action)
+
+    @web.middleware
+    async def save_failures(request: web.Request, handler: Any) -> web.StreamResponse:
+        """Save unexpected errors for the admin page. aiohttp still logs them and answers with a 500."""
+        try:
+            return await handler(request)
+        except (web.HTTPException, ConnectionError):  # normal replies, and visitors who disconnected
+            raise
+        except Exception as error:
+            # The route's pattern, because the real path can hold an overlay's secret token.
+            resource = request.match_info.route.resource
+            route = resource.canonical if resource is not None else "?"
+            try:
+                session = session_for(request)
+            except Exception:
+                session = None
+            save_error(db, f"web: {request.method} {route}", error, session.user_id if session else None)
+            action = {"PUT": WEB_EDIT, "DELETE": WEB_DELETE}.get(request.method)
+            if action is not None and session is not None:
+                count_use(action, session.user_id, ok=False)
+            raise
+
+    app.middlewares.append(save_failures)
+
     async def page(request: web.Request) -> web.Response:
         return web.Response(text=DASHBOARD_PAGE, content_type="text/html", headers=NO_STORE)
 
@@ -410,8 +447,9 @@ def add_dashboard_routes(
         try:
             user = await fetch(code)
         # asyncio.TimeoutError isn't a ClientError on Python 3.9.
-        except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, ValueError):
+        except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, ValueError) as error:
             logging.exception("Dashboard login failed talking to Discord")
+            save_error(db, "web: login", error)
             response = redirect(f"{COOKIE_PATH}?login=failed")
             response.del_cookie(STATE_COOKIE, path=COOKIE_PATH)
             return response
@@ -477,6 +515,7 @@ def add_dashboard_routes(
             raise web.HTTPBadRequest(text=str(error))
         if not db.edit_completed_mogi(session.user_id, found.mogi_id, changes):
             raise web.HTTPNotFound()
+        count_use(WEB_EDIT, session.user_id)
         return web.json_response(build_mogi(db, session.user_id, found.mogi_id), headers=NO_STORE)
 
     async def delete_mogi(request: web.Request) -> web.Response:
@@ -485,6 +524,7 @@ def add_dashboard_routes(
         found = completed_mogi(request, session)
         if not db.soft_delete_mogi_for_user(0, session.user_id, found.mogi_id):
             raise web.HTTPNotFound()
+        count_use(WEB_DELETE, session.user_id)
         return web.json_response({"deleted": found.mogi_id}, headers=NO_STORE)
 
     async def edit_options(request: web.Request) -> web.Response:

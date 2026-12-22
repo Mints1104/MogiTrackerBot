@@ -87,6 +87,14 @@ def add_example_players(db: Database) -> None:
     conn.close()
 
 
+def add_example_errors(db: Database) -> None:
+    trace = 'Traceback (most recent call last):\n  File "bot.py", line 1, in race\n    ...\n'
+    for _ in range(3):
+        db.record_error("/leaderboard", "TimeoutError: ", trace + "TimeoutError", 2)
+    db.record_error("recap card", "ValueError: <b>bad</b> glyph", trace + "ValueError: <b>bad</b> glyph", 4)
+    db.record_error("web: login", "ClientError: Discord did not answer", trace + "ClientError")
+
+
 async def example_name(user_id: int) -> UserName:
     return UserName(PLAYERS[user_id], f"player{user_id}")
 
@@ -110,6 +118,7 @@ def main() -> None:
         conn.close()
         add_example_history(db)
         add_example_players(db)
+        add_example_errors(db)
         mogi_id, _ = db.create_mogi_or_get_active(0, USER_ID, 12)
         for track, placement in RACES:
             db.add_race_entry(mogi_id, track, placement)

@@ -28,6 +28,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/dashboard.py` — the web dashboard on the overlay server under `/dashboard`: Discord OAuth login
   (`identify` scope, sessions in `web_sessions`), and a JSON API (`/dashboard/api/*`) over the stats queries.
   `dashboard_page.py` holds its HTML/JS. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
+- `mogi_tracker/errors.py` — `save_error`, which keeps errors in `error_log` for the admin page.
 - `mogi_tracker/admin.py` — data for the owner's admin page (`/dashboard/admin`): everyone's activity, with names and
   servers from the bot (`AdminSource`). `admin_page.py` holds its HTML/JS; `dashboard.py` serves both. On only when
   `ADMIN_USER_IDS` is also set.
@@ -104,13 +105,16 @@ same messages, each with its own database.
 - `/leaderboard`'s `LeaderboardView` is the exception: anyone can press Join or Leave, and it never times out
   (`setup_hook` registers it for both gamemodes, so old messages work after a restart). Its message keeps showing the
   place of whoever ran the command.
-- Leaderboard membership (`leaderboard_members`, per server) is the only consent to show someone's stats to others, for
-  both `/leaderboard` and `/compare`. Anything new that shows another user's stats must check it too. Members are looked
-  up with `guild.query_members(user_ids=...)`, which needs no members intent.
+- Leaderboard membership (`leaderboard_members`, per server, with `DM_GUILD_ID` as the separate global leaderboard used
+  in DMs) is the only consent to show someone's stats to others, for both `/leaderboard` and `/compare`. Anything new
+  that shows another user's stats must check it too, for the same leaderboard.
+- In servers the bot is in, leaderboard names are looked up live with `guild.query_members(user_ids=...)`, which needs no
+  members intent and shows who has left. In DMs and user-install servers they're the names saved in `leaderboard_members`.
 - Command usage: every slash command (and typed race/edit/delete message) adds a `command_usage` row with only its
   name, user and time, never its options; rows older than a year are deleted on startup. Recording failures are
   logged and never break the command. The /mogi_stop Undo button counts as `button:undo stop`, and its
-  Delete button as `button:delete stopped`.
+  Delete button as `button:delete stopped`. Leaderboard buttons (`button:join leaderboard`, `button:leave leaderboard`)
+  and dashboard changes (`web:edit mogi`, `web:delete mogi`) count too.
 - The custom status (`refresh_status`, run by `status_loop` every minute) is only resent when its text
   changes. It also sets `self.activity`, because `change_presence` alone is lost on a new gateway session.
 
@@ -158,6 +162,9 @@ same messages, each with its own database.
   control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`,
   except the admin page's. Requests that change data must also call `require_own_page` (Origin check). Mogi edits go
   through `edit_completed_mogi`, which checks the owner. The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
+- Errors: anything that catches and logs an unexpected error should also call `save_error`. Its `source` is shown on the
+  admin page, so keep tokens and typed text out of it (web requests use the route's pattern, since real overlay paths
+  hold the token). Repeats count up on one row; rows go after 30 days, and only the newest 500 are kept.
 - Admin page: every admin route must check `is_admin(session)` on the server (hiding the link isn't enough). Its
   queries (`get_all_*`, `get_command_usage`) cover every user, so nothing else may call them. The page sets names
   with `textContent`, never `innerHTML`.

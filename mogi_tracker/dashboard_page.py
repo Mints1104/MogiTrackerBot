@@ -263,13 +263,13 @@ function emptyMessage() {
   return `<p class="empty">No completed ${state.mode}p mogis${when} yet. Start one in Discord with <b>/mogi_start</b>.</p>`;
 }
 
-// The tracks costing the most points; `lost` is measured against `average_points` per race.
-function practicePanel({ average_points, tracks }) {
+// The tracks costing the most points, over the last `days` unless a month is picked; `lost` is measured against `average_points` per race.
+function practicePanel({ days, average_points, tracks }) {
   if (!tracks.length) return "";
   const most = tracks[0].lost;
   const rows = tracks.map((t) => `<tr><td><a href="#tracks" data-open="${esc(t.abbr)}"><span class="abbr">${esc(t.abbr)}</span> <span class="hide-sm">${esc(t.name)}</span></a></td><td class="num">${t.races}</td><td class="num hide-sm">${fixed(t.average, 1)}</td><td class="num">${fixed(t.points, 1)}</td><td class="hide-sm"><span class="bar lost" style="width:${(100 * t.lost) / most}%"></span></td><td class="num bad">−${Math.round(t.lost)}</td></tr>`).join("");
   return `
-    <div class="panel practice"><h2>Practise these <small>Your average: ${fixed(average_points, 1)} pts per race</small></h2>
+    <div class="panel practice"><h2>Practise these <small>${days ? `Last ${days} days · your` : "Your"} average: ${fixed(average_points, 1)} pts per race</small></h2>
       <table><thead><tr><th>Track</th><th class="num">Races</th><th class="num hide-sm">Avg place</th><th class="num">Pts per race</th><th class="hide-sm" style="width:30%"></th><th class="num">Points lost</th></tr></thead><tbody>${rows}</tbody></table>
     </div>`;
 }

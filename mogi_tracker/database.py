@@ -83,6 +83,10 @@ TRACK_NAMES: dict[str, str] = dict(TRACK_SEED)
 
 # Command usage rows are deleted after this long (on startup), so the table doesn't grow forever.
 COMMAND_USAGE_KEEP_DAYS = 365
+ERROR_KEEP_DAYS = 30
+# Something failing over and over must not fill the disk.
+MAX_SAVED_ERRORS = 500
+ERRORS_SHOWN = 50
 # How long a web dashboard login lasts.
 WEB_SESSION_DAYS = 30
 # Indexes from earlier versions that no query needs any more: idx_race_entries_mogi duplicated
@@ -330,10 +334,21 @@ class Database:
                     expires_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS error_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    details TEXT NOT NULL,
+                    user_id TEXT,
+                    times INTEGER NOT NULL DEFAULT 1,
+                    last_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS leaderboard_members (
                     guild_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
                     joined_at TEXT NOT NULL,
+                    name TEXT,
                     PRIMARY KEY (guild_id, user_id)
                 );
                 """
@@ -341,9 +356,11 @@ class Database:
             self._migrate_legacy_statuses(conn)
             self._migrate_global_user_scope(conn)
             self._migrate_track_kind(conn)
+            self._migrate_leaderboard_names(conn)
             self._drop_obsolete_indexes(conn)
             self._seed_tracks(conn)
             self._prune_command_usage(conn)
+            self._prune_errors(conn)
             self._prune_web_sessions(conn)
 
     def _prune_command_usage(self, conn: sqlite3.Connection) -> None:
@@ -352,6 +369,33 @@ class Database:
 
     def _prune_web_sessions(self, conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM web_sessions WHERE expires_at < ?", (_utc_now(),))
+
+    def _prune_errors(self, conn: sqlite3.Connection) -> None:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=ERROR_KEEP_DAYS)
+        conn.execute("DELETE FROM error_log WHERE last_at < ?", (cutoff.isoformat(),))
+        conn.execute(
+            "DELETE FROM error_log WHERE id NOT IN (SELECT id FROM error_log ORDER BY last_at DESC, id DESC LIMIT ?)",
+            (MAX_SAVED_ERRORS,),
+        )
+
+    def record_error(self, source: str, message: str, details: str, user_id: int | None = None) -> None:
+        """Save an error for the admin page. The same one again for the same user counts up instead."""
+        user = None if user_id is None else str(user_id)
+        with self.connect() as conn:
+            repeated = conn.execute(
+                """
+                UPDATE error_log
+                SET times = times + 1, last_at = ?, details = ?
+                WHERE source = ? AND message = ? AND user_id IS ?
+                """,
+                (_utc_now(), details, source, message, user),
+            ).rowcount
+            if repeated == 0:
+                conn.execute(
+                    "INSERT INTO error_log (source, message, details, user_id, last_at) VALUES (?, ?, ?, ?, ?)",
+                    (source, message, details, user, _utc_now()),
+                )
+                self._prune_errors(conn)
 
     def create_web_session(self, user_id: int, name: str, avatar: str | None) -> str:
         """Log a user in to the web dashboard. Returns the session token for their cookie; only its
@@ -407,6 +451,11 @@ class Database:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)")}
         if "kind" not in columns:
             conn.execute("ALTER TABLE tracks ADD COLUMN kind TEXT NOT NULL DEFAULT 'track'")
+
+    def _migrate_leaderboard_names(self, conn: sqlite3.Connection) -> None:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(leaderboard_members)")}
+        if "name" not in columns:
+            conn.execute("ALTER TABLE leaderboard_members ADD COLUMN name TEXT")
 
     def _migrate_global_user_scope(self, conn: sqlite3.Connection) -> None:
         # Keep only the newest ACTIVE mogi per user when moving from guild-scoped to global scope.
@@ -800,14 +849,36 @@ class Database:
                     return False
         return True
 
-    def join_leaderboard(self, guild_id: int, user_id: int) -> bool:
-        """Opt in to a server's leaderboard and /compare. False if they already had."""
+    # Leaderboards are per server. guild_id 0 is the global one, used in DMs.
+
+    def join_leaderboard(self, guild_id: int, user_id: int, name: str) -> None:
+        """Opt in to a leaderboard and its /compare, or update the name shown there."""
         with self.connect() as conn:
-            added = conn.execute(
-                "INSERT OR IGNORE INTO leaderboard_members (guild_id, user_id, joined_at) VALUES (?, ?, ?)",
-                (str(guild_id), str(user_id), _utc_now()),
-            ).rowcount
-        return added == 1
+            conn.execute(
+                """
+                INSERT INTO leaderboard_members (guild_id, user_id, joined_at, name)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET name = excluded.name
+                """,
+                (str(guild_id), str(user_id), _utc_now(), name),
+            )
+
+    def refresh_leaderboard_name(self, guild_id: int, user_id: int, name: str) -> None:
+        """Update the name shown for someone on this leaderboard. Does nothing if they aren't on it."""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE leaderboard_members SET name = ? WHERE guild_id = ? AND user_id = ? AND name IS NOT ?",
+                (name, str(guild_id), str(user_id), name),
+            )
+
+    def get_leaderboard_names(self, guild_id: int) -> dict[int, str]:
+        """The saved name of everyone on this leaderboard."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT user_id, name FROM leaderboard_members WHERE guild_id = ? AND name IS NOT NULL",
+                (str(guild_id),),
+            ).fetchall()
+        return {int(row["user_id"]): row["name"] for row in rows}
 
     def leave_leaderboard(self, guild_id: int, user_id: int) -> bool:
         """False if they weren't on it."""
@@ -828,7 +899,7 @@ class Database:
 
     def get_leaderboard_scores(self, guild_id: int, gamemode: int, since_utc: str) -> dict[int, list[int]]:
         """The points of each completed mogi started since then, by user, for people who joined this
-        server's leaderboard. Their mogis count wherever they were tracked."""
+        leaderboard. Their mogis count wherever they were tracked."""
         with self.connect() as conn:
             rows = conn.execute(
                 """
@@ -1008,16 +1079,21 @@ class Database:
         gamemode: int,
         month: str | None = None,
         tz: tzinfo = timezone.utc,
+        since_utc: str | None = None,
     ) -> list[TrackPlacement]:
         """Every race on a track (routes left out) in completed and partial mogis, or only those started
-        in `month` (YYYY-MM, in `tz`)."""
-        month_filter = ""
+        in `month` (YYYY-MM, in `tz`) or from `since_utc` on."""
+        date_filter = ""
         params: list[object] = [str(user_id), gamemode, TRACK_KIND]
         if month is not None:
-            month_filter = """
+            date_filter = """
                   AND julianday(mogis.created_at) >= julianday(?)
                   AND julianday(mogis.created_at) < julianday(?)"""
             params.extend(_month_bounds_utc(month, tz))
+        if since_utc is not None:
+            date_filter += """
+                  AND julianday(mogis.created_at) >= julianday(?)"""
+            params.append(since_utc)
 
         with self.connect() as conn:
             rows = conn.execute(
@@ -1030,7 +1106,7 @@ class Database:
                 WHERE mogis.user_id = ?
                   AND mogis.status IN ('COMPLETED', 'PARTIAL')
                   AND mogis.gamemode = ?
-                  AND tracks.kind = ?{month_filter}
+                  AND tracks.kind = ?{date_filter}
                 """,
                 params,
             ).fetchall()
@@ -1238,6 +1314,22 @@ class Database:
                 """
             ).fetchall()
         return [list(row) for row in rows]
+
+    def get_all_errors(self) -> list[dict[str, Any]]:
+        """The latest errors from the last ERROR_KEEP_DAYS, newest first."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=ERROR_KEEP_DAYS)
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT source, message, details, user_id AS user, times, last_at AS last
+                FROM error_log
+                WHERE last_at >= ?
+                ORDER BY last_at DESC, id DESC
+                LIMIT ?
+                """,
+                (cutoff.isoformat(), ERRORS_SHOWN),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def get_all_track_totals(self) -> dict[str, Any]:
         """Races in completed and partial mogis, as /track_stats counts them, but for everyone.

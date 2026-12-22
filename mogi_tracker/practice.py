@@ -3,12 +3,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 from mogi_tracker.database import TrackPlacement
 from mogi_tracker.points import placement_points
 
 # A track raced once or twice says little.
 MIN_PRACTICE_RACES = 3
+# Older races would keep listing tracks the user has since got better at.
+PRACTICE_DAYS = 60
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,11 @@ class Practice:
     average_points: float | None
     # Most points lost first.
     tracks: list[PracticeTrack]
+
+
+def practice_since() -> str:
+    """The UTC timestamp PRACTICE_DAYS ago, for get_track_placements_for_user."""
+    return (datetime.now(timezone.utc) - timedelta(days=PRACTICE_DAYS)).isoformat()
 
 
 def find_practice_tracks(races: Sequence[TrackPlacement], gamemode: int, limit: int) -> Practice:
