@@ -404,7 +404,7 @@ def add_dashboard_routes(
             except Exception:
                 session = None
             save_error(db, f"web: {request.method} {route}", error, session.user_id if session else None)
-            action = {"PUT": WEB_EDIT, "DELETE": WEB_DELETE}.get(request.method)
+            action = {"PUT": WEB_EDIT, "DELETE": WEB_DELETE}.get(request.method) if route.endswith("{mogi_id}") else None
             if action is not None and session is not None:
                 count_use(action, session.user_id, ok=False)
             raise
@@ -544,6 +544,31 @@ def add_dashboard_routes(
             raise web.HTTPNotFound()
         return web.json_response(await admin_data.load(), headers=NO_STORE)
 
+    def require_auto_user(request: web.Request) -> WebSession:
+        """Auto mode is only for the bot's owner so far."""
+        session = require_session(request)
+        if not is_admin(session):
+            raise web.HTTPNotFound()
+        return session
+
+    async def auto_key(request: web.Request) -> web.Response:
+        session = require_auto_user(request)
+        created = db.get_auto_key_created(session.user_id)
+        if created is not None:
+            created = datetime.fromisoformat(created).astimezone(user_tz(db, session.user_id)).strftime("%Y-%m-%d")
+        return web.json_response({"created": created}, headers=NO_STORE)
+
+    async def make_auto_key(request: web.Request) -> web.Response:
+        session = require_auto_user(request)
+        require_own_page(request)
+        return web.json_response({"key": db.create_auto_key(session.user_id)}, headers=NO_STORE)
+
+    async def delete_auto_key(request: web.Request) -> web.Response:
+        session = require_auto_user(request)
+        require_own_page(request)
+        db.delete_auto_key(session.user_id)
+        return web.json_response({"created": None}, headers=NO_STORE)
+
     app.router.add_get(COOKIE_PATH, page)
     app.router.add_get(f"{COOKIE_PATH}/", to_dashboard)
     app.router.add_get(f"{COOKIE_PATH}/login", login)
@@ -557,6 +582,9 @@ def add_dashboard_routes(
     if admin_data is not None:
         app.router.add_get(f"{COOKIE_PATH}/admin", admin_page)
         app.router.add_get(f"{COOKIE_PATH}/api/admin", admin_api)
+        app.router.add_get(f"{COOKIE_PATH}/api/auto_key", auto_key)
+        app.router.add_post(f"{COOKIE_PATH}/api/auto_key", make_auto_key)
+        app.router.add_delete(f"{COOKIE_PATH}/api/auto_key", delete_auto_key)
     # 18 digits at most, so the ID always fits in an SQLite integer.
     mogi_path = COOKIE_PATH + "/api/mogi/{mogi_id:[0-9]{1,18}}"
     app.router.add_get(mogi_path, mogi)

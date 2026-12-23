@@ -7,6 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
+from mogi_tracker.auto_races import OnAutoRace, add_auto_routes
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.customise import CUSTOMISE_PAGE
 from mogi_tracker.admin import AdminSource
@@ -89,9 +90,10 @@ def create_overlay_app(
     icons_dir: str,
     dashboard: OverlaySettings | None = None,
     admin_source: AdminSource | None = None,
+    on_auto_race: OnAutoRace | None = None,
 ) -> web.Application:
     """The overlay's web server. With `dashboard` (settings that have Discord OAuth credentials), it
-    also serves the web dashboard under /dashboard."""
+    also serves the web dashboard under /dashboard. With `on_auto_race`, it takes races from auto mode."""
     icons = Path(icons_dir)
     no_store = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"}
 
@@ -141,13 +143,19 @@ def create_overlay_app(
     app.router.add_put("/overlay/{token}/settings", save_settings)
     if dashboard is not None and dashboard.dashboard_enabled:
         add_dashboard_routes(app, db, dashboard, admin_source=admin_source)
+    if on_auto_race is not None:
+        add_auto_routes(app, db, on_auto_race)
     return app
 
 
 async def start_overlay_server(
-    db: Database, settings: OverlaySettings, admin_source: AdminSource | None = None
+    db: Database,
+    settings: OverlaySettings,
+    admin_source: AdminSource | None = None,
+    on_auto_race: OnAutoRace | None = None,
 ) -> web.AppRunner | None:
-    runner = web.AppRunner(create_overlay_app(db, settings.icons_dir, settings, admin_source), access_log=None)
+    app = create_overlay_app(db, settings.icons_dir, settings, admin_source, on_auto_race)
+    runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     try:
         await web.TCPSite(runner, settings.host, settings.port).start()

@@ -28,6 +28,8 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/dashboard.py` — the web dashboard on the overlay server under `/dashboard`: Discord OAuth login
   (`identify` scope, sessions in `web_sessions`), and a JSON API (`/dashboard/api/*`) over the stats queries.
   `dashboard_page.py` holds its HTML/JS. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
+- `mogi_tracker/auto_races.py` — takes races from auto mode at `/auto/race` on the overlay server; the bot saves and posts
+  them (`MogiTrackerBot.add_auto_race`).
 - `mogi_tracker/errors.py` — `save_error`, which keeps errors in `error_log` for the admin page.
 - `mogi_tracker/admin.py` — data for the owner's admin page (`/dashboard/admin`): everyone's activity, with names and
   servers from the bot (`AdminSource`). `admin_page.py` holds its HTML/JS; `dashboard.py` serves both. On only when
@@ -36,8 +38,8 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   `LOG_LEVEL`, `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`, and the dashboard's
   `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `ADMIN_USER_IDS`).
 - `auto_mode/` — auto mode, a separate program for the user's PC (`python -m auto_mode.watch`): reads the track and place
-  from OBS (12p, 1080p, English) and prints each race, plus team scores worked out from name tags (`teams.py`). Version 1
-  sends nothing to the bot. `auto_mode/samples/` holds
+  from OBS (12p, 1080p, English) and prints each race, plus team scores worked out from name tags (`teams.py`). With a
+  `BOT_KEY` it sends each race to the bot (`sender.py`). `auto_mode/samples/` holds
   cut-down game pictures for its tests: like the icons, never commit them (the tests skip without them).
 - `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
 - `scripts/backup_db.py` — consistent SQLite backup (backup API) with pruning; run daily by cron on the VM.
@@ -168,6 +170,11 @@ same messages, each with its own database.
   control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`,
   except the admin page's. Requests that change data must also call `require_own_page` (Origin check). Mogi edits go
   through `edit_completed_mogi`, which checks the owner. The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
+- Auto mode: each user's key (`auto_keys`, only its hash stored, made on the dashboard) is the only access control on
+  `/auto/*`, so those routes may only add races to that user's own active mogi. Only admins can make one so far. Races it
+  added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
+  within 10 minutes correct it. They're posted in the mogi's `channel_id`. It's private for now, so it isn't in
+  `HELP_COMMANDS`, the README or the docs.
 - Errors: anything that catches and logs an unexpected error should also call `save_error`. Its `source` is shown on the
   admin page, so keep tokens and typed text out of it (web requests use the route's pattern, since real overlay paths
   hold the token). Repeats count up on one row; rows go after 30 days, and only the newest 500 are kept.

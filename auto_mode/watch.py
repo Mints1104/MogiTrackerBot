@@ -1,4 +1,4 @@
-"""Auto mode, version 1: watches Mario Kart World in OBS and shows each race it reads. It sends nothing anywhere.
+"""Auto mode: watches Mario Kart World in OBS, shows each race it reads and, with a BOT_KEY, adds it to your mogi.
 
     .venv/Scripts/python.exe -m auto_mode.watch
 
@@ -25,6 +25,7 @@ from PIL import Image
 from auto_mode.obs import ObsError, ObsSource
 from auto_mode.races import Race, RaceTracker
 from auto_mode.recognise import ResultsRow, find_map_label, find_place, label_image, match_track, read_rows
+from auto_mode.sender import DEFAULT_URL, Sender
 from auto_mode.teams import TeamScores, format_name, ordinal, parse_format
 from auto_mode.text_reader import TextReader
 from mogi_tracker.database import TRACK_SEED
@@ -43,11 +44,18 @@ UK_NAMES = {"Wario's Galleon": "Wario Shipyard"}
 class Watcher:
     """Takes pictures one at a time and calls `show` with the text to print."""
 
-    def __init__(self, read_text: Callable[[Image.Image], str], show: Callable[[str], None]) -> None:
+    def __init__(
+        self,
+        read_text: Callable[[Image.Image], str],
+        show: Callable[[str], None],
+        send: Callable[[str, int, float, float], None] | None = None,
+    ) -> None:
+        """`send` gets each race that was fully read: its track, place, and when its map and result were seen."""
         self.tracker = RaceTracker()
         self.races: list[Race] = []
         self._read_text = read_text
         self._show = show
+        self._send = send
         self._announced: str | None = None
         # The latest map picture whose name couldn't be matched, kept in case the race ends up without a track.
         self._unread_map: np.ndarray | None = None
@@ -64,7 +72,7 @@ class Watcher:
                 self._unread_map = frame
             missed = self.tracker.see_map(at, name)
             if missed is not None:
-                self._finish(missed)
+                self._finish(missed, at)
             track = self.tracker.track
             if track is not None and track != self._announced:
                 self._announced = track
@@ -74,7 +82,7 @@ class Watcher:
             self._collect(frame, place)
         race = self.tracker.see_place(place)
         if race is not None:
-            self._finish(race, frame)
+            self._finish(race, at, frame)
             self._results = [read_rows(frame)]
 
     def typed(self, text: str) -> None:
@@ -101,7 +109,7 @@ class Watcher:
     def _race_number(self) -> int:
         return (len(self.races) - 1) % RACES_IN_MOGI + 1
 
-    def _finish(self, race: Race, frame: np.ndarray | None = None) -> None:
+    def _finish(self, race: Race, at: float, frame: np.ndarray | None = None) -> None:
         self.races.append(race)
         self._announced = None
         number = self._race_number()
@@ -110,6 +118,11 @@ class Watcher:
         track = race.track or "? (couldn't read the track)"
         place = ordinal(race.place) if race.place is not None else "? (didn't see the result)"
         self._show(f"Race {number:<3} {track:<24} {place}")
+        if self._send is not None:
+            if race.track is not None and race.place is not None:
+                self._send(race.track, race.place, self.tracker.map_seen_at, at)
+            else:
+                self._show("         Not sent. Type this race in Discord before the next one finishes.")
         if race.track is None:
             self._save(self._unread_map if self._unread_map is not None else frame)
         self._unread_map = None
@@ -123,13 +136,16 @@ class Watcher:
         self._show(f"         Saved the picture as {path.name} in auto_mode/unsure")
 
 
-async def watch(source_name: str, password: str, port: int) -> None:
-    show = lambda text: print(text, flush=True)  # noqa: E731
+async def watch(source_name: str, password: str, port: int, sender: Sender | None) -> None:
     team_size = _ask_format()
+    if sender is None:
+        show("Races won't be sent to the bot, because there's no BOT_KEY in settings.env.")
+    else:
+        sender.start()
     typed: queue.Queue[str] = queue.Queue()
     threading.Thread(target=_read_typed, args=(typed,), daemon=True).start()
     with TextReader() as reader:
-        watcher = Watcher(reader.read, show)
+        watcher = Watcher(reader.read, show, None if sender is None else sender.send)
         watcher.teams.team_size = team_size
         while True:
             try:
@@ -139,6 +155,10 @@ async def watch(source_name: str, password: str, port: int) -> None:
             except (aiohttp.ClientError, ConnectionError, asyncio.TimeoutError):
                 show("Lost OBS. Trying again...")
                 await asyncio.sleep(3)
+
+
+def show(text: str) -> None:
+    print(text, flush=True)
 
 
 def _ask_format() -> int | None:
@@ -173,12 +193,15 @@ async def _watch_source(source: ObsSource, watcher: Watcher, typed: queue.Queue[
 
 def main() -> int:
     settings = dotenv_values(FOLDER / "settings.env")
+    key = settings.get("BOT_KEY")
+    sender = Sender(settings.get("BOT_URL") or DEFAULT_URL, key, show) if key else None
     try:
         asyncio.run(
             watch(
                 settings.get("OBS_SOURCE") or "Nintendo Switch",
                 settings.get("OBS_PASSWORD") or "",
                 int(settings.get("OBS_PORT") or 4455),
+                sender,
             )
         )
     except KeyboardInterrupt:
@@ -186,6 +209,9 @@ def main() -> int:
     except (ObsError, RuntimeError) as error:
         print(error)
         return 1
+    finally:
+        if sender is not None and sender.unsent:
+            print(f"{sender.unsent} race(s) didn't reach the bot. Type them in Discord.")
     return 0
 
 

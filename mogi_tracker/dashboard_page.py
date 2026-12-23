@@ -126,6 +126,7 @@ tr.detail td { padding: 6px 12px 14px; }
 .actions .save { background: var(--accent); color: #fff; }
 .actions button:disabled { opacity: .45; cursor: default; }
 .actions .delete { background: none; color: var(--bad); margin-left: auto; }
+.autokey { width: 100%; max-width: 480px; font-family: monospace; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 .status { color: var(--muted); }
 #notice { margin: 0 0 12px; }
 #notice:empty { margin: 0; }
@@ -184,6 +185,7 @@ dialog .danger { background: #da373c; color: #fff; }
       <a href="#tracks" data-page="tracks">Tracks</a>
       <a href="#routes" data-page="routes">Routes</a>
       <a href="#mogis" data-page="mogis">Mogis</a>
+      <a href="#auto" data-page="auto" id="auto-link" hidden>Auto mode</a>
       <a href="/dashboard/admin" id="admin-link" hidden>Admin</a>
     </nav>
     <div class="site">
@@ -220,7 +222,7 @@ dialog .danger { background: #da373c; color: #fff; }
 
 <script>
 "use strict";
-const TITLES = { overview: "Overview", tracks: "Tracks", routes: "Routes", mogis: "Mogis" };
+const TITLES = { overview: "Overview", tracks: "Tracks", routes: "Routes", mogis: "Mogis", auto: "Auto mode" };
 const state = { me: null, mode: 12, month: "all", page: "overview", sort: { key: "average", dir: 1 }, rows: [] };
 const historyCache = new Map();
 const $ = (id) => document.getElementById(id);
@@ -519,6 +521,34 @@ async function deleteMogi(tr, mogi) {
   $("notice").textContent = `Your ${date} mogi was deleted.`;
 }
 
+function autoPage(created, key) {
+  const actions = created
+    ? `<button data-auto="make">Replace key</button><button class="delete" data-auto="delete">Turn off</button>`
+    : `<button class="save" data-auto="make">Make a key</button>`;
+  const status = key
+    ? `<p class="status">Copy it now, because it's only shown once. Paste it after <code>BOT_KEY=</code> in <code>auto_mode/settings.env</code>, then restart auto mode.</p>
+       <p><input class="autokey" value="${esc(key)}" readonly aria-label="Your auto mode key"></p>`
+    : `<p class="status">${created ? `You have a key, made on ${shortDate(created)}. Replacing it stops the old one working.` : "You don't have a key yet."}</p>`;
+  return `<div class="panel"><p>Auto mode runs on your PC, reads each race from OBS and adds it to your current 12p mogi. It needs a private key, which can only add races to your own mogi.</p>
+    ${status}<div class="actions">${key ? `<button class="save" data-auto="copy">Copy</button>` : ""}${actions}</div></div>`;
+}
+async function renderAuto() {
+  return autoPage((await api("auto_key")).created);
+}
+async function changeAutoKey(action) {
+  if (action === "copy") {
+    const field = document.querySelector(".autokey");
+    field.select();
+    await navigator.clipboard.writeText(field.value);
+    $("notice").textContent = "Copied.";
+    return;
+  }
+  const made = await api("auto_key", { method: action === "make" ? "POST" : "DELETE" });
+  if (state.page !== "auto") return;
+  $("notice").textContent = action === "make" ? "Your new key is ready." : "Auto mode is off. Its key no longer works.";
+  $("content").innerHTML = autoPage((await api("auto_key")).created, made.key);
+}
+
 let renderToken = 0;
 async function render() {
   const token = ++renderToken;
@@ -526,6 +556,7 @@ async function render() {
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === state.page));
   document.querySelectorAll("#modes button").forEach((b) => b.classList.toggle("on", Number(b.dataset.mode) === state.mode));
   $("title").textContent = TITLES[state.page];
+  $("modes").hidden = $("month").hidden = state.page === "auto";
   const courses = state.page === "tracks" || state.page === "routes";
   $("search").hidden = !courses;
   $("search").placeholder = state.page === "routes" ? "Find a route" : "Find a track";
@@ -535,7 +566,7 @@ async function render() {
   $("month").value = state.month;
   let html;
   try {
-    html = await ({ overview: renderOverview, tracks: renderCourses, routes: renderCourses, mogis: renderMogis })[state.page]();
+    html = await ({ overview: renderOverview, tracks: renderCourses, routes: renderCourses, mogis: renderMogis, auto: renderAuto })[state.page]();
   } catch (error) {
     if (error.message === "logged out") return;
     html = `<p class="empty">Couldn't load your stats. Please refresh the page.</p>`;
@@ -557,7 +588,7 @@ function renderLive() {
 
 function pageFromHash() {
   const page = location.hash.slice(1);
-  return TITLES[page] ? page : "overview";
+  return TITLES[page] && (page !== "auto" || state.me.admin) ? page : "overview";
 }
 
 async function start() {
@@ -572,7 +603,7 @@ async function start() {
   $("app").hidden = false;
   $("avatar").src = state.me.user.avatar;
   $("name").textContent = state.me.user.name;
-  $("admin-link").hidden = !state.me.admin;
+  $("admin-link").hidden = $("auto-link").hidden = !state.me.admin;
   if (!state.me.modes["12"].track_mogis && state.me.modes["24"].track_mogis) state.mode = 24;
   state.page = pageFromHash();
   renderLive();
@@ -596,6 +627,12 @@ $("content").addEventListener("click", (event) => {
     const key = header.dataset.sort;
     state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : (key === "races" ? -1 : 1) };
     $("content").innerHTML = courseTable();
+    return;
+  }
+  const auto = event.target.closest("[data-auto]");
+  if (auto) {
+    auto.disabled = true;
+    changeAutoKey(auto.dataset.auto).catch(() => { $("notice").textContent = "That didn't work. Please try again."; }).finally(() => { auto.disabled = false; });
     return;
   }
   const link = event.target.closest("[data-open]");

@@ -93,6 +93,9 @@ WEB_SESSION_DAYS = 30
 # the unique (mogi_id, race_number) index, and idx_mogis_user_status led with guild_id.
 OBSOLETE_INDEXES = ("idx_race_entries_mogi", "idx_mogis_user_status")
 
+# How long after auto mode adds a race that typing its track still means that race.
+SAME_RACE_TIME = timedelta(minutes=10)
+
 _RACE_ENTRY_SELECT = """
     SELECT race_entries.race_number, race_entries.track_abbr, race_entries.placement,
            tracks.full_name AS track_name
@@ -150,6 +153,17 @@ class StopMogiResult:
 class AddRaceResult:
     entry: RaceEntry | None
     reason: str
+
+
+@dataclass(frozen=True)
+class AutoRaceResult:
+    """What happened to a race from auto mode. `status` is one of:
+    "saved"; "repeat" (this same race was saved by an earlier try); "typed" (the player already typed it, as `entry`);
+    "no_mogi"; "wrong_gamemode"; or "too_old" (it finished before the current mogi started)."""
+
+    status: str
+    mogi: ActiveMogi | None = None
+    entry: RaceEntry | None = None
 
 
 @dataclass(frozen=True)
@@ -351,6 +365,12 @@ class Database:
                     last_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS auto_keys (
+                    user_id TEXT PRIMARY KEY,
+                    key_hash TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS leaderboard_members (
                     guild_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -364,6 +384,7 @@ class Database:
             self._migrate_global_user_scope(conn)
             self._migrate_track_kind(conn)
             self._migrate_leaderboard_names(conn)
+            self._migrate_auto_mode(conn)
             self._drop_obsolete_indexes(conn)
             self._seed_tracks(conn)
             self._prune_command_usage(conn)
@@ -464,6 +485,16 @@ class Database:
         if "name" not in columns:
             conn.execute("ALTER TABLE leaderboard_members ADD COLUMN name TEXT")
 
+    def _migrate_auto_mode(self, conn: sqlite3.Connection) -> None:
+        """Where each mogi was started, and which races auto mode added (its ID for the race; NULL if typed)."""
+        if "channel_id" not in {row["name"] for row in conn.execute("PRAGMA table_info(mogis)")}:
+            conn.execute("ALTER TABLE mogis ADD COLUMN channel_id TEXT")
+        if "auto_id" not in {row["name"] for row in conn.execute("PRAGMA table_info(race_entries)")}:
+            conn.execute("ALTER TABLE race_entries ADD COLUMN auto_id TEXT")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_auto_id ON race_entries(auto_id) WHERE auto_id IS NOT NULL"
+        )
+
     def _migrate_global_user_scope(self, conn: sqlite3.Connection) -> None:
         # Keep only the newest ACTIVE mogi per user when moving from guild-scoped to global scope.
         conn.execute(
@@ -557,6 +588,43 @@ class Database:
             ).fetchone()
         return _mogi_record(row)
 
+    def create_auto_key(self, user_id: int) -> str:
+        """Make the user's auto mode key, replacing any earlier one. Only its hash is stored, so this is the only
+        time it can be shown."""
+        key = secrets.token_urlsafe(32)
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO auto_keys (user_id, key_hash, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET key_hash = excluded.key_hash, created_at = excluded.created_at
+                """,
+                (str(user_id), _token_hash(key), _utc_now()),
+            )
+        return key
+
+    def get_auto_key_created(self, user_id: int) -> str | None:
+        """When the user's auto mode key was made (ISO, UTC), or None if they have none."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT created_at FROM auto_keys WHERE user_id = ?", (str(user_id),)).fetchone()
+        return None if row is None else row["created_at"]
+
+    def get_auto_key_user(self, key: str) -> int | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT user_id FROM auto_keys WHERE key_hash = ?", (_token_hash(key),)).fetchone()
+        return None if row is None else int(row["user_id"])
+
+    def delete_auto_key(self, user_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM auto_keys WHERE user_id = ?", (str(user_id),))
+
+    def get_mogi_place(self, mogi_id: int) -> tuple[int, int | None]:
+        """The server (DM_GUILD_ID in DMs) and channel a mogi was started in. Mogis from before channels were saved
+        have None."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT guild_id, channel_id FROM mogis WHERE id = ?", (mogi_id,)).fetchone()
+        return int(row["guild_id"]), None if row["channel_id"] is None else int(row["channel_id"])
+
     def get_overlay_token(self, user_id: int, rotate: bool = False) -> str:
         """Return the user's secret overlay token, creating (or replacing, if rotate) it."""
         with self.connect() as conn:
@@ -643,6 +711,7 @@ class Database:
         guild_id: int,
         user_id: int,
         gamemode: int,
+        channel_id: int | None = None,
     ) -> tuple[int, bool]:
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -652,10 +721,16 @@ class Database:
 
             cursor = conn.execute(
                 """
-                INSERT INTO mogis (guild_id, user_id, gamemode, status, created_at)
-                VALUES (?, ?, ?, 'ACTIVE', ?)
+                INSERT INTO mogis (guild_id, user_id, gamemode, status, created_at, channel_id)
+                VALUES (?, ?, ?, 'ACTIVE', ?, ?)
                 """,
-                (str(guild_id), str(user_id), gamemode, _utc_now()),
+                (
+                    str(guild_id),
+                    str(user_id),
+                    gamemode,
+                    _utc_now(),
+                    None if channel_id is None else str(channel_id),
+                ),
             )
             return int(cursor.lastrowid), True
 
@@ -788,6 +863,83 @@ class Database:
             ),
             reason="ok",
         )
+
+    def add_auto_race(
+        self,
+        user_id: int,
+        gamemode: int,
+        auto_id: str,
+        track_abbr: str,
+        placement: int,
+        started_ago: float,
+        finished_ago: float,
+    ) -> AutoRaceResult:
+        """Add a race from auto mode to the user's active mogi, unless it's already there."""
+        now = datetime.now(timezone.utc)
+        started, finished = now - timedelta(seconds=started_ago), now - timedelta(seconds=finished_ago)
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            # Checked first, because an earlier try may have finished the mogi.
+            sent = conn.execute(
+                """
+                SELECT race_entries.mogi_id, race_entries.race_number, mogis.gamemode
+                FROM race_entries
+                JOIN mogis ON mogis.id = race_entries.mogi_id
+                WHERE race_entries.auto_id = ? AND mogis.user_id = ?
+                """,
+                (auto_id, str(user_id)),
+            ).fetchone()
+            if sent is not None:
+                mogi = ActiveMogi(sent["mogi_id"], sent["gamemode"])
+                return AutoRaceResult("repeat", mogi, _entry_at(conn, mogi.mogi_id, sent["race_number"]))
+
+            active = _active_mogi_row(conn, user_id)
+            if active is None:
+                return AutoRaceResult("no_mogi")
+            mogi = ActiveMogi(active["id"], active["gamemode"])
+            if mogi.gamemode != gamemode:
+                return AutoRaceResult("wrong_gamemode", mogi)
+            created = conn.execute("SELECT created_at FROM mogis WHERE id = ?", (mogi.mogi_id,)).fetchone()
+            if datetime.fromisoformat(created["created_at"]) > finished:
+                return AutoRaceResult("too_old", mogi)
+
+            rows = conn.execute(
+                "SELECT race_number, track_abbr, auto_id, created_at FROM race_entries WHERE mogi_id = ?",
+                (mogi.mogi_id,),
+            ).fetchall()
+            for row in rows:
+                typed_since_map = row["auto_id"] is None and datetime.fromisoformat(row["created_at"]) >= started
+                if typed_since_map and row["track_abbr"] == track_abbr:
+                    return AutoRaceResult("typed", mogi, _entry_at(conn, mogi.mogi_id, row["race_number"]))
+
+            race_number = max((row["race_number"] for row in rows), default=0) + 1
+            conn.execute(
+                """
+                INSERT INTO race_entries (mogi_id, race_number, track_abbr, placement, created_at, auto_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (mogi.mogi_id, race_number, track_abbr, placement, now.isoformat(), auto_id),
+            )
+            return AutoRaceResult("saved", mogi, _entry_at(conn, mogi.mogi_id, race_number))
+
+    def find_auto_race_to_replace(self, mogi_id: int, track_abbr: str) -> RaceEntry | None:
+        """The mogi's latest race, if auto mode added it recently and it's on this track. Someone typing that track
+        now means the same race."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT race_number, track_abbr, auto_id, created_at
+                FROM race_entries
+                WHERE mogi_id = ?
+                ORDER BY race_number DESC
+                LIMIT 1
+                """,
+                (mogi_id,),
+            ).fetchone()
+            if row is None or row["auto_id"] is None or row["track_abbr"] != track_abbr:
+                return None
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(row["created_at"])
+            return _entry_at(conn, mogi_id, row["race_number"]) if age <= SAME_RACE_TIME else None
 
     def list_entries(self, mogi_id: int) -> list[RaceEntry]:
         with self.connect() as conn:
@@ -1401,6 +1553,12 @@ def _mogi_record(row: sqlite3.Row | None) -> MogiRecord | None:
         status=row["status"],
         created_at=row["created_at"],
         stopped_at=row["stopped_at"],
+    )
+
+
+def _entry_at(conn: sqlite3.Connection, mogi_id: int, race_number: int) -> RaceEntry:
+    return _race_entry(
+        conn.execute(_RACE_ENTRY_SELECT + "AND race_entries.race_number = ?", (mogi_id, race_number)).fetchone()
     )
 
 

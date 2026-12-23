@@ -19,10 +19,12 @@ from discord.ext import tasks
 from dotenv import load_dotenv
 
 from mogi_tracker.admin import AdminSource, UserName
+from mogi_tracker.auto_races import AUTO_GAMEMODE, AUTO_RACE, AutoRace
 from mogi_tracker.charts import render_mogi_history_chart, render_track_history_chart
 from mogi_tracker.config import OverlaySettings, load_settings
 from mogi_tracker.database import (
     ActiveMogi,
+    AutoRaceResult,
     Database,
     MAX_MOGI_RACES,
     ROUTE_KIND,
@@ -1082,7 +1084,9 @@ class MogiTrackerBot(discord.Client):
             self.add_view(LeaderboardPromptView(gamemode))
         self.status_loop.start()
         if self.overlay is not None:
-            self.overlay_runner = await start_overlay_server(self.db, self.overlay, self.admin_source())
+            self.overlay_runner = await start_overlay_server(
+                self.db, self.overlay, self.admin_source(), self.add_auto_race
+            )
             if self.overlay_runner is None:
                 # The server couldn't listen (already logged), so /overlay links wouldn't load.
                 self.overlay = None
@@ -1135,6 +1139,7 @@ class MogiTrackerBot(discord.Client):
                 guild_id=guild_or_dm(interaction),
                 user_id=interaction.user.id,
                 gamemode=gamemode,
+                channel_id=interaction.channel_id,
             )
             if not created:
                 await interaction.response.send_message(
@@ -2077,6 +2082,15 @@ class MogiTrackerBot(discord.Client):
                 f"Invalid placement {placement}. For this mogi, use a value from 1 to {active.gamemode}."
             ]
 
+        added = self.db.find_auto_race_to_replace(active.mogi_id, track_abbr)
+        if added is not None:
+            if added.placement == placement:
+                return [f"Auto mode already added this as race {added.race_number}, so nothing changed."]
+            entry = self.db.update_race_entry(active.mogi_id, added.race_number, placement)
+            entries = self.db.list_entries(active.mogi_id)
+            confirmation = format_entry_confirmation(entry, entries, active.gamemode)
+            return [f"Changed the race auto mode added, from {ordinal(added.placement)}.\n\n{confirmation}"]
+
         add_result = self.db.add_race_entry(active.mogi_id, track_abbr, placement)
         if add_result.entry is None:
             if add_result.reason == "limit":
@@ -2088,7 +2102,10 @@ class MogiTrackerBot(discord.Client):
                 return ["This mogi is already closed. Start a new one with `/mogi_start`."]
             return ["Could not record this race. Please try again."]
 
-        entry = add_result.entry
+        return self.race_added(active, add_result.entry)
+
+    def race_added(self, active: ActiveMogi, entry: RaceEntry) -> list[str]:
+        """The replies for a race that was just added (see `record_race_entry`). Ends the mogi after the last one."""
         entries = self.db.list_entries(active.mogi_id)
         finished = entry.race_number == MAX_MOGI_RACES
         replies = [format_entry_confirmation(entry, entries, active.gamemode, show_races=not finished)]
@@ -2106,6 +2123,42 @@ class MogiTrackerBot(discord.Client):
                 )
             )
         return replies
+
+    async def add_auto_race(self, user_id: int, race: AutoRace) -> dict[str, object]:
+        """Save a race sent by auto mode and post it where the mogi was started. Returns the answer auto mode shows in
+        its window."""
+        result = self.db.add_auto_race(
+            user_id, AUTO_GAMEMODE, race.race_id, race.track_abbr, race.placement, race.started_ago, race.finished_ago
+        )
+        if result.status != "saved":
+            return {"status": result.status, "message": auto_race_message(result, race.placement)}
+
+        replies = self.race_added(result.mogi, result.entry)
+        self.count_command_use(AUTO_RACE, user_id)
+        message = auto_race_message(result, race.placement)
+        if not await self.post_auto_race(user_id, result.mogi, replies):
+            message += " It couldn't post in the channel where you started the mogi, though."
+        return {"status": result.status, "message": message}
+
+    async def post_auto_race(self, user_id: int, mogi: ActiveMogi, replies: list[str]) -> bool:
+        """Returns whether it could post. It can't in servers it isn't in, or without permission to."""
+        board_id, channel_id = self.db.get_mogi_place(mogi.mogi_id)
+        if channel_id is None:
+            return False
+        channel = self.get_partial_messageable(channel_id)
+        try:
+            await channel.send(f"**Auto mode** · <@{user_id}>\n{replies[0]}")
+            if len(replies) > 1:
+                user = await self.fetch_user(user_id)
+                for extra in replies[1:]:
+                    await self.send_mogi_saved(channel.send, extra, user, mogi, board_id)
+        except (discord.Forbidden, discord.NotFound):
+            return False
+        except Exception as error:  # the race is saved either way
+            logging.exception("Could not post a race from auto mode")
+            save_error(self.db, "auto mode: post", error, user_id)
+            return False
+        return True
 
     def edit_race_entry(
         self,
@@ -2152,6 +2205,22 @@ class MogiTrackerBot(discord.Client):
                 format_mogi_race_history(active.mogi_id, entries),
             ]
         )
+
+
+def auto_race_message(result: AutoRaceResult, placement: int) -> str:
+    """What auto mode shows in its window about a race it sent."""
+    if result.status == "no_mogi":
+        return "Not added: you have no mogi running. Run /mogi_start in Discord, then type this race there."
+    if result.status == "wrong_gamemode":
+        return "Not added: your current mogi is 24p, and auto mode only works in 12p."
+    if result.status == "too_old":
+        return "Not added: this race finished before you started your current mogi."
+    number, saved = result.entry.race_number, result.entry.placement
+    if result.status == "typed":
+        if saved == placement:
+            return f"You already typed this as race {number}."
+        return f"You already typed this as race {number}, in {ordinal(saved)}, so that was kept."
+    return f"Added to your mogi as race {number}."
 
 
 def format_entry_confirmation(

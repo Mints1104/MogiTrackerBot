@@ -1,7 +1,6 @@
-# Auto mode (version 1)
+# Auto mode
 
-Watches Mario Kart World in OBS and shows each race it reads. Nothing is sent to the bot yet, so keep entering races as
-normal. Works for 12-player mogis, with or without teams, with the game in English. Routes aren't recognised as routes yet.
+Watches Mario Kart World in OBS, shows each race it reads and adds it to your mogi in the bot. Works for 12-player mogis, with or without teams, with the game in English. Routes aren't recognised as routes yet.
 
 ## Set up (once)
 
@@ -9,10 +8,24 @@ normal. Works for 12-player mogis, with or without teams, with the game in Engli
 2. Press **Show Connect Info**, copy the password, and paste it between the quotes after `OBS_PASSWORD=` in
    `settings.env`. If that file is missing, copy `settings.env.example` and rename it.
 
+3. To have races added to your mogi, open **Auto mode** on the web dashboard, press **Make a key**, and paste it between
+   the quotes after `BOT_KEY=` in `settings.env`. Add that line if it isn't there. Without a key, races are only shown in
+   the window. Anyone with the key can add races to your mogi, so keep it private; **Replace key** stops the old one.
+
 ## Use
 
 Double-click `start.bat` before the mogi, type the format (like `2v2`), and leave the window open. If you just press Enter,
 it works the format out from the names. You can type a different format at any time, such as before your next mogi. Press Ctrl+C to stop.
+
+### Adding races to your mogi
+
+Run `/mogi_start` for a 12p mogi first, in a channel the bot can post in. After each race the bot saves it and posts it
+there. `edit race 5 3` and `delete race 5` work as usual.
+
+- If you type a race yourself, it isn't added twice, and your place is the one that's kept.
+- If a race can't be read, nothing is sent. Type it in Discord before the next race finishes, so the order stays right.
+- If the connection drops, it keeps trying until the bot answers. Closing the window loses races that haven't been sent.
+- Only the track and your place are sent. Team scores and other players' names stay on your PC.
 
 ### Team scores
 

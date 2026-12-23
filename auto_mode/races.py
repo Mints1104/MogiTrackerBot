@@ -32,6 +32,11 @@ class RaceTracker:
     _place: int | None = None
     _place_reads: int = 0
 
+    @property
+    def map_seen_at(self) -> float | None:
+        """When the latest map was last on screen, just before the race."""
+        return self._map_seen_at
+
     def see_map(self, at: float, name: str | None) -> Race | None:
         """A picture of the map. `name` is None if its label couldn't be matched to a track, so this may not be
         the map at all. Returns the previous race if its result was never seen."""
