@@ -117,15 +117,17 @@ export function findMapLabel(data) {
   return null;
 }
 
-// Where a route's name is: like a track's, but anywhere on the map. Null if there isn't one, or it's in a track's spot.
-const MAP_AREA = { left: 730, right: 1270, top: 20, bottom: 590 };
+// Where a route's name could be: like a track's, but anywhere on the map. Best first, because dark parts of the map can look
+// more like a name than the name does. Empty if there isn't one, or the best is in a track's spot.
+const MAP_AREA = { left: 730, right: 1270, top: 20, bottom: 620 };
+const MOST_LABELS = 3;
 const TRACK_NAME = { x: 1006, ys: [250, 226], within: 12 };
-export function findRouteLabel(data) {
+export function findRouteLabels(data) {
   let sum = 0;
   each(data, 60, 560, [20, 690], (r, g, b) => { sum += r + g + b; });
-  if (sum / (500 * 670 * 3) >= 80) return null;
+  if (sum / (500 * 670 * 3) >= 80) return [];
   const width = MAP_AREA.right - MAP_AREA.left;
-  let best = null;
+  const spots = [];
   for (let top = MAP_AREA.top; top < MAP_AREA.bottom; top += 2) {
     const dark = new Uint8Array(width), bright = new Uint8Array(width), edge = new Uint8Array(width);
     for (let x = 0; x < width; x++) {
@@ -136,32 +138,43 @@ export function findRouteLabel(data) {
         if (most > 190) bright[x]++;
       }
     }
+    const consider = (start, end, from, to) => {
+      let total = 0, white = 0, edges = 0;
+      for (let x = start; x < end; x++) { total += dark[x]; white += bright[x]; edges += edge[x]; }
+      const size = 18 * (end - start);
+      if (end - start < 60 || end - start >= 330 || white / size <= 0.08 || white / size >= 0.5 || total / size <= 0.35) return;
+      spots.push({ score: (total + white) / size + edges / (2 * (end - start)), top, left: from + MAP_AREA.left, right: to + MAP_AREA.left });
+    };
     // Each stretch of black, which letters can hide for a few columns.
     for (let start = 0; start < width; start++) {
       if (dark[start] <= 5) continue;
-      let end = start + 1, total = dark[start], white = bright[start], edges = edge[start];
+      let end = start + 1;
       for (let x = start + 1; x < width && x < end + 6; x++) if (dark[x] > 5) end = x + 1;
-      for (let x = start + 1; x < end; x++) { total += dark[x]; white += bright[x]; edges += edge[x]; }
-      const size = 18 * (end - start);
-      const score = (total + white) / size + edges / (2 * (end - start));
-      if (end - start >= 60 && end - start < 330 && white / size > 0.08 && white / size < 0.5 && total / size > 0.35 && (!best || score > best.score)) {
-        // From the letters, because the black can run on into dark ground. The widest gap between words is about 10.
-        let from = start, to = start, first = -1, last = -1;
-        for (let x = start; x < end; x++) {
-          if (bright[x] < 2) continue;
-          if (first < 0 || x - last > 16) first = x;
-          last = x;
-          if (last - first > to - from) [from, to] = [first, last];
-        }
-        if (to - from >= 40) best = { score, top, left: from + MAP_AREA.left, right: to + MAP_AREA.left };
+      // The letters in it, because the black can run on into dark ground. The widest gap between words is about 10.
+      const words = [];
+      for (let x = start; x < end; x++) {
+        if (bright[x] < 2) continue;
+        if (words.length && x - words.at(-1)[1] <= 16) words.at(-1)[1] = x;
+        else words.push([x, x]);
+      }
+      const wide = words.filter(([from, to]) => to - from >= 40).sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+      if (end - start < 330) {
+        if (wide.length) consider(start, end, ...wide[0]);
+      } else {  // too much black to be only a name, so just what's around the letters
+        for (const [from, to] of wide) consider(Math.max(start, from - 12), Math.min(end, to + 13), from, to);
       }
       start = end;
     }
   }
-  if (!best) return null;
-  const x = (best.left + best.right) / 2, y = best.top + 12;
-  if (Math.abs(x - TRACK_NAME.x) <= TRACK_NAME.within && TRACK_NAME.ys.some((at) => Math.abs(y - at) <= TRACK_NAME.within)) return null;
-  return { x, y, top: best.top - 3, left: Math.max(MAP_AREA.left, best.left - 30), right: best.right + 30 };
+  const labels = [];
+  for (const { top, left, right } of spots.sort((a, b) => b.score - a.score)) {
+    const x = (left + right) / 2, y = top + 12;
+    if (labels.some((label) => Math.abs(label.y - y) < 24 && left < label.right && right > label.left)) continue;
+    if (!labels.length && Math.abs(x - TRACK_NAME.x) <= TRACK_NAME.within && TRACK_NAME.ys.some((at) => Math.abs(y - at) <= TRACK_NAME.within)) return [];
+    labels.push({ x, y, top: top - 3, left: Math.max(MAP_AREA.left, left - 30), right: right + 30 });
+    if (labels.length === MOST_LABELS) break;
+  }
+  return labels;
 }
 
 // The 12 rows of a results screen, from 1st to 12th: each name's letters, from 0 (background) to 1, in the same spot

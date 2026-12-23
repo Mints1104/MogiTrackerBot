@@ -16,8 +16,9 @@ const count = (names, name) => names.set(name, (names.get(name) || 0) + 1);
 // Kept between connections, because they take a second to load.
 let readers;
 
-// `on` has map(), track(name), results(rows, place), standings(rows, final) and place(number, or null if it couldn't be
-// read). `newMap` tells the worker to expect a result. A route whose start isn't clear is named "? → Acorn Heights".
+// `on` has map(), track(name, spot), results(rows, place), standings(rows, final) and place(number, or null if it couldn't be
+// read). `newMap` tells the worker to expect a result. A route whose start isn't clear is named "? → Acorn Heights",
+// and `spot` is where its name was.
 export async function createRaceReader(on, newMap) {
   readers ??= Promise.all([createNumberReader(), createTrackReader()]);
   let readNumber, readTrack;
@@ -29,12 +30,16 @@ export async function createRaceReader(on, newMap) {
   }
   let map = null, busy = false, extraRows = [];
 
-  async function seeMap(label, spot, now) {
+  async function seeMap(labels, now) {
     if (busy || (map && map.done && now - map.last <= SAME_MAP_MS)) return;
     busy = true;
-    let track;
+    let track, spot;
     try {
-      ({ track } = await readTrack(label));
+      for (const found of labels) {
+        ({ track } = await readTrack(found.label));
+        spot = found.spot;
+        if (track) break;
+      }
     } finally {
       busy = false;
     }
@@ -49,7 +54,7 @@ export async function createRaceReader(on, newMap) {
     const name = mostRead(map.names);
     if (!name) return;
     map.done = true;
-    on.track(name);
+    on.track(name, spot);
   }
 
   async function finishExtraRows(reads) {
@@ -60,7 +65,7 @@ export async function createRaceReader(on, newMap) {
 
   return (message) => {
     if (message.type === "map") {
-      return seeMap(message.label, message.spot, performance.now());
+      return seeMap(message.labels, performance.now());
     } else if (message.type === "place") {
       on.place(message.place);
     } else if (message.type === "results") {

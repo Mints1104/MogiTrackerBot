@@ -19,7 +19,7 @@ from aiohttp import web
 
 from mogi_tracker.admin import AdminData, AdminSource
 from mogi_tracker.admin_page import ADMIN_PAGE
-from mogi_tracker.auto_races import OnAutoRace, parse_auto_race, parse_team_scores
+from mogi_tracker.auto_races import OnAutoRace, parse_auto_race, parse_team_scores, parse_unclear_route
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.dashboard_page import DASHBOARD_PAGE
 from mogi_tracker.database import (
@@ -625,6 +625,17 @@ def add_dashboard_routes(
             raise web.HTTPBadRequest(text=str(error))
         return web.json_response(await on_auto_race(session.user_id, race), headers=NO_STORE)
 
+    async def auto_unclear_route(request: web.Request) -> web.Response:
+        """Keeps where a route's name was with the errors, so its start can be fixed."""
+        session = require_auto_user(request)
+        require_own_page(request)
+        try:
+            finish, x, y = parse_unclear_route(await request.json())
+        except (ValueError, LookupError, RecursionError) as error:
+            raise web.HTTPBadRequest(text=str(error))
+        db.record_error("auto mode: route start", f"Route to {finish}, name at {x}, {y}", "", session.user_id)
+        return web.json_response({}, headers=NO_STORE)
+
     async def auto_teams(request: web.Request) -> web.Response:
         session = require_auto_user(request)
         require_own_page(request)
@@ -656,6 +667,7 @@ def add_dashboard_routes(
         app.router.add_get(COOKIE_PATH + "/auto/{name:[a-z_]+}.js", auto_file)
         app.router.add_get(f"{COOKIE_PATH}/api/auto/mogi", auto_mogi)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/teams", auto_teams)
+        app.router.add_post(f"{COOKIE_PATH}/api/auto/unclear_route", auto_unclear_route)
         if on_auto_race is not None:
             app.router.add_post(f"{COOKIE_PATH}/api/auto/race", auto_race)
     # 18 digits at most, so the ID always fits in an SQLite integer.

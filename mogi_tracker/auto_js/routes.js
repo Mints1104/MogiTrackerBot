@@ -1,41 +1,41 @@
 // Works out where a route starts. The map only names its finish, but it's centred halfway between the two, so how far
-// the name is from the centre gives the start.
+// the name is from the centre gives the start. All of these numbers were measured from 25 recorded maps.
 
 // Where each track is on the full world map, in pixels of a 1280x720 picture.
 const SPOTS = {
-  "Acorn Heights": [638, 70],
-  "Boo Cinema": [765, 108],
-  "Bowser's Castle": [428, 128],
-  "Dry Bones Burnout": [530, 127],
-  "Toad's Factory": [537, 257],
-  "Airship Fortress": [318, 235],
-  "Mario Circuit": [645, 198],
-  "Dandelion Depths": [748, 272],
-  "Starview Peak": [857, 173],
-  "Sky-High Sundae": [957, 260],
-  "Wario Shipyard": [970, 405],
-  "DK Pass": [855, 325],
-  "Cheep Cheep Falls": [755, 390],
-  "Moo Moo Meadows": [640, 310],
-  "Choco Mountain": [525, 385],
-  "Peach Stadium": [640, 440],
-  "Wario Stadium": [418, 320],
-  "Shy Guy Bazaar": [298, 378],
-  "Mario Bros Circuit": [393, 455],
-  "Desert Hills": [292, 535],
-  "Crown City": [530, 543],
-  "Whistlestop Summit": [400, 610],
-  "DK Spaceport": [405, 690],
-  "Faraway Oasis": [752, 528],
-  "Salty Salty Speedway": [858, 465],
-  "Peach Beach": [962, 533],
-  "Great ? Block Ruins": [885, 615],
-  "Koopa Troopa Beach": [640, 615],
-  "Dino Dino Jungle": [760, 680],
-  "Rainbow Road": [530, 440],
+  "Acorn Heights": [638.2, 64.4],
+  "Boo Cinema": [758.9, 113.2],
+  "Bowser's Castle": [432.2, 120.2],
+  "Dry Bones Burnout": [536, 120.1],
+  "Toad's Factory": [542.8, 249.8],
+  "Airship Fortress": [324.9, 225],
+  "Mario Circuit": [645.9, 194.9],
+  "Dandelion Depths": [747, 264.8],
+  "Starview Peak": [850.3, 167.6],
+  "Sky-High Sundae": [949.2, 248.1],
+  "Wario Shipyard": [959.2, 396.7],
+  "DK Pass": [847.4, 314.8],
+  "Cheep Cheep Falls": [755.2, 383],
+  "Moo Moo Meadows": [640.1, 304.8],
+  "Choco Mountain": [531.3, 379.3],
+  "Peach Stadium": [639.8, 418.5],
+  "Wario Stadium": [426, 308.9],
+  "Shy Guy Bazaar": [310.1, 367.5],
+  "Mario Bros Circuit": [400.1, 442.3],
+  "Desert Hills": [303.6, 520.5],
+  "Crown City": [534.4, 526.6],
+  "Whistlestop Summit": [407.3, 597.3],
+  "DK Spaceport": [544.3, 631.7],
+  "Faraway Oasis": [750.6, 510.9],
+  "Salty Salty Speedway": [852.7, 451.8],
+  "Peach Beach": [952.6, 515.1],
+  "Great ? Block Ruins": [879.1, 602.8],
+  "Koopa Troopa Beach": [636.8, 607.2],
+  "Dino Dino Jungle": [770.8, 652.1],
+  "Rainbow Road": [640, 525],
 };
 // The tracks each one can be reached from, copied from mogi_tracker/routes.py. tests/test_auto_page.py checks they match.
-const STARTS = {
+export const STARTS = {
   "Acorn Heights": ["Mario Circuit", "Boo Cinema", "Dandelion Depths", "Dry Bones Burnout", "Toad's Factory"],
   "Airship Fortress": ["Wario Stadium", "Bowser's Castle", "Toad's Factory", "Dry Bones Burnout", "Shy Guy Bazaar"],
   "Boo Cinema": ["Dandelion Depths", "Starview Peak", "Dry Bones Burnout", "Acorn Heights", "Mario Circuit"],
@@ -68,22 +68,32 @@ const STARTS = {
   "Whistlestop Summit": ["Crown City", "Mario Bros Circuit", "Desert Hills", "Choco Mountain", "DK Spaceport"],
 };
 const CENTRE = [1006, 360];
-// The name is this far above its track.
-const NAME_ABOVE = 77;
-// How much larger the map is here than the full world map.
-const ZOOM = 1.5;
-// In pixels. The closest two possible starts for one finish are 120 apart.
-const CLOSE_ENOUGH = 60;
+// The map is zoomed so the route fits the screen's width or height, whichever is tighter: 1 / (start + rate * distance).
+const FIT_WIDTH = [0.1395, 0.00228], FIT_HEIGHT = [0.1443, 0.00223];
+// A mogi's map is smaller than single player's, because the player list is next to it.
+const MOGI_ZOOM = 0.685;
+// How far the name is from its track, and how much of that grows with the zoom. It's on the side the road isn't: below the
+// track if the road comes from above.
+const NAME_ABOVE = [27.6, 28.9], NAME_BELOW = [45.7, 18.4];
+// In pixels. The routes measured were at most 10 off.
+const CLOSE_ENOUGH = 30;
+// Two starts can nearly fit, like Moo Moo Meadows and Mario Circuit to Peach Stadium, whose names are 10 apart. It's better to
+// ask than to save the wrong route.
+const CLEARLY_APART = 5;
+
+// Where the name of the route from `name` to `finish` is on the map.
+export function nameSpot(name, finish) {
+  const across = SPOTS[finish][0] - SPOTS[name][0], down = SPOTS[finish][1] - SPOTS[name][1];
+  const fit = ([start, rate], distance) => start + rate * Math.abs(distance);
+  const zoom = MOGI_ZOOM / Math.max(fit(FIT_WIDTH, across), fit(FIT_HEIGHT, down));
+  const side = down > 0 ? NAME_BELOW[0] + NAME_BELOW[1] * zoom : -NAME_ABOVE[0] - NAME_ABOVE[1] * zoom;
+  return [CENTRE[0] + (zoom * across) / 2, CENTRE[1] + (zoom * down) / 2 + side];
+}
 
 // The start of the route to `finish`, whose name's middle is at x, y. Null if it isn't clear.
 export function findStart(finish, x, y) {
   if (!STARTS[finish]) return null;
-  const across = 2 * (CENTRE[0] - x), down = 2 * (CENTRE[1] - y - NAME_ABOVE);
-  const [best, next] = STARTS[finish]
-    .map((name) => ({
-      name,
-      off: Math.hypot(across - ZOOM * (SPOTS[name][0] - SPOTS[finish][0]), down - ZOOM * (SPOTS[name][1] - SPOTS[finish][1])),
-    }))
-    .sort((a, b) => a.off - b.off);
-  return best.off <= CLOSE_ENOUGH && (!next || next.off >= 2 * best.off) ? best.name : null;
+  const distance = (name) => { const spot = nameSpot(name, finish); return Math.hypot(x - spot[0], y - spot[1]); };
+  const [best, next] = STARTS[finish].map((name) => ({ name, off: distance(name) })).sort((a, b) => a.off - b.off);
+  return best.off <= CLOSE_ENOUGH && (!next || next.off >= 2 * best.off + CLEARLY_APART) ? best.name : null;
 }

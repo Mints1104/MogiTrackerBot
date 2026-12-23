@@ -78,6 +78,17 @@ def parse_auto_race(body: Any) -> AutoRace:
     return AutoRace(race_id, gamemode, track_abbr, placement, *ages)
 
 
+def parse_unclear_route(body: Any) -> tuple[str, int, int]:
+    """The finish of a route whose start the page couldn't work out, and where its name was, from {"finish", "x", "y"}.
+    Raises ValueError if anything is off."""
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    finish, x, y = _course_abbr(body.get("finish")), body.get("x"), body.get("y")
+    if finish is None or type(x) is not int or type(y) is not int or not (0 <= x <= 1280 and 0 <= y <= 720):
+        raise ValueError("expected a track and a spot on the picture")
+    return finish, x, y
+
+
 def parse_team_scores(body: Any) -> tuple[int, int, list[dict[str, Any]] | None]:
     """The mogi, how many races the scores cover, and each team, from {"mogi", "races", "teams": [{"tag", "points",
     "own"}] or null}. Raises ValueError if anything is off."""

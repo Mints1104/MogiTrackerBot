@@ -1,5 +1,5 @@
 // Reads the camera's pictures away from the page, because browsers slow a hidden page's own timers down.
-import { EXTRA_ROW, EXTRA_ROW_NUMBER, LABEL, findMapLabel, findPlace, findRouteLabel, readRows } from "./recognise.js";
+import { EXTRA_ROW, EXTRA_ROW_NUMBER, LABEL, findMapLabel, findPlace, findRouteLabels, readRows } from "./recognise.js";
 import { readFinalStandings, readMapStandings } from "./standings.js";
 import { middle } from "./team_scores.js";
 
@@ -10,7 +10,7 @@ const EXTRA_ROW_PICTURES = 8;
 const RESULTS_PICTURES = 3;
 const canvas = new OffscreenCanvas(1280, 720);
 const context = canvas.getContext("2d", { willReadFrequently: true });
-let last = -Infinity, lastSpot = null;
+let last = -Infinity, lastSpots = [];
 // Between a map and its result, as in auto_mode/races.py. True at first, so a results screen from the gallery works too.
 // The page says when there's a new map, since only its name tells it from other dark pictures.
 let racing = true, place = null, reads = 0, extraRows = 0;
@@ -62,20 +62,17 @@ function look(frame, now) {
   context.drawImage(frame, 0, 0, 1280, 720);
   const { data } = context.getImageData(0, 0, 1280, 720);
   checkMoving(data, now);
-  const route = findRouteLabel(data), top = route ? null : findMapLabel(data);
+  const spots = findRouteLabels(data), top = spots.length ? null : findMapLabel(data);
   // The map stays still, unlike the many things in a race that look like a name for one picture.
-  const still = route && lastSpot && Math.hypot(route.x - lastSpot.x, route.y - lastSpot.y) < 4;
-  lastSpot = route;
-  if (route) {
-    if (still) {
-      const label = context.getImageData(route.left, route.top, route.right - route.left, LABEL.height);
-      postMessage({ type: "map", label, spot: [route.x, route.y] });
-    }
+  const still = spots.filter((spot) => lastSpots.some((other) => Math.hypot(spot.x - other.x, spot.y - other.y) < 4));
+  lastSpots = spots;
+  const picture = (left, right, from) => context.getImageData(left, from, right - left, LABEL.height);
+  if (still.length) {
+    postMessage({ type: "map", labels: still.map((spot) => ({ label: picture(spot.left, spot.right, spot.top), spot: [spot.x, spot.y] })) });
   } else if (top !== null) {
-    const label = context.getImageData(LABEL.left, top, LABEL.right - LABEL.left, LABEL.height);
-    postMessage({ type: "map", label });
+    postMessage({ type: "map", labels: [{ label: picture(LABEL.left, LABEL.right, top) }] });
   }
-  if (route || top !== null) lookAtMapStandings(data);
+  if (spots.length || top !== null) lookAtMapStandings(data);
   else {
     mapLists = [];
     lookAtFinalStandings(data);

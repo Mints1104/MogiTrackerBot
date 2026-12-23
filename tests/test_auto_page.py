@@ -165,6 +165,24 @@ def test_team_scores_go_to_the_users_own_mogi(tmp_path: Path) -> None:
     run(db, someone_else, admin=OTHER)
 
 
+def test_unclear_routes_are_kept_for_the_admin(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    path, body = "/dashboard/api/auto/unclear_route", {"finish": "Wario Shipyard", "x": 1016, "y": 539}
+    bad = [[], {}, {**body, "finish": "Nowhere"}, {**body, "x": "1"}, {**body, "x": True}, {**body, "y": 9999}]
+
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        assert (await client.post(path, json=body, headers=page)).status == 401
+        await log_in(client)
+        assert (await client.post(path, json=body)).status == 403
+        for data in bad:
+            assert (await client.post(path, json=data, headers=page)).status == 400, data
+        assert (await client.post(path, json=body, headers=page)).status == 200
+        with db.connect() as conn:
+            assert [row["message"] for row in conn.execute("SELECT message FROM error_log")] == ["Route to rWSh, name at 1016, 539"]
+
+    run(db, scenario)
+
+
 def test_scripts_are_served_as_javascript(tmp_path: Path) -> None:
     async def scenario(client: TestClient, page: dict[str, str]) -> None:
         for file in AUTO_JS.glob("*.js"):

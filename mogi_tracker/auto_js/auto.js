@@ -1,5 +1,6 @@
 // The dashboard's Auto mode page. It reads races from OBS's virtual camera and adds them to the player's mogi. Reading
 // carries on while other dashboard pages are open, so everything it knows is kept here and not in the page.
+import { STARTS } from "./routes.js";
 import { createRaceReader } from "./race_reader.js";
 import { createNameReader, nameUrl } from "./track_reader.js";
 import { ROOM, RoomScores } from "./room_scores.js";
@@ -54,27 +55,37 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     current = { track: null, started: mapSeen };
     draw("main");
   }
-  function onTrack(name) {
+  // The finish of a route whose start isn't clear, or null.
+  const routeEnd = (track) => (track?.startsWith("? → ") ? track.slice(4) : null);
+  const whereFrom = (finish) => `This route ends at ${finish}. Where did it start?`;
+  // Where the name was goes on the admin page, so the route can be fixed.
+  function reportRoute(finish, [x, y]) {
+    api("auto/unclear_route", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ finish, x: Math.round(x), y: Math.round(y) }) })
+      .catch((error) => console.warn("Couldn't report the route:", error));
+  }
+  function onTrack(name, spot) {
     if (current?.track) {
       if (current.track === name && mapSeen - current.started < SAME_RACE_MS) return;
       missed();
     }
     current = { track: name, started: mapSeen };
+    if (routeEnd(name)) reportRoute(routeEnd(name), spot);
     draw("main");
   }
   function onPlace(place) {
     const now = performance.now(), race = { id: newId(), track: current?.track ?? null, place, started: current?.started ?? now - RACE_MS, finished: now };
     current = null;
     lastRace = race;
-    if (race.track && !race.track.startsWith("?") && place) send(race);
-    else if (race.track && place) ask(race, "It saw where this route ends, but not where it starts. Pick the route, then add it.");
+    if (race.track && !routeEnd(race.track) && place) send(race);
+    else if (race.track && place) ask(race, whereFrom(routeEnd(race.track)));
+    else if (routeEnd(race.track)) ask(race, `${whereFrom(routeEnd(race.track))} Your place wasn't clear, so check that too.`);
     else if (race.track) ask(race, "The track was clear, but your place wasn't. Check it, then add it.");
     else ask(race, "Your place was clear, but the track wasn't. Check it, then add it.");
     draw("main");
   }
   function missed() {
     const race = { id: newId(), place: null, finished: performance.now(), ...current };
-    ask(race, "A new race started before it saw the result of this one. If you finished it, add your place.");
+    ask(race, `A new race started before it saw the result of this one. If you finished it, add your place.${routeEnd(race.track) ? " " + whereFrom(routeEnd(race.track)) : ""}`);
   }
   function ask(race, text, canAdd = true) {
     help.push({ ...race, text, canAdd });
@@ -371,12 +382,17 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     return `<div class="panel strip${unreachable || phase === "still" ? " warn" : ""}">${state}<span class="status">${note}</span><button data-auto-do="stop">Stop</button></div>`;
   }
 
+  // Picking a start gives the whole route.
+  function startPicker(finish) {
+    const starts = [...STARTS[finish]].sort().map((start) => `<option value="${esc(`${start} → ${finish}`)}">${esc(start)}</option>`).join("");
+    return `<select name="track" aria-label="Where the route started" required><option value="">Pick the start</option>${starts}<option value="${esc(finish)}">It wasn't a route</option></select>`;
+  }
   function helpHtml() {
     return help.map((race) => {
-      const track = race.track?.startsWith("?") ? "" : race.track || "";
-      const what = [race.track, race.place && ordinal(race.place)].filter(Boolean).join(", ");
+      const finish = routeEnd(race.track), track = finish ? "" : race.track || "";
+      const what = [track, race.place && ordinal(race.place)].filter(Boolean).join(", ");
       const form = race.canAdd
-        ? `<form class="fix" data-help="${race.id}"><input name="track" list="courses" value="${esc(track)}" placeholder="Track" aria-label="Track" autocomplete="off" required>
+        ? `<form class="fix" data-help="${race.id}">${finish ? startPicker(finish) : `<input name="track" list="courses" value="${esc(track)}" placeholder="Track" aria-label="Track" autocomplete="off" required>`}
            <input name="place" type="number" min="1" max="24" value="${race.place || ""}" placeholder="Place" aria-label="Place" required>
            <button class="save">Add race</button><button type="button" data-auto-do="skip">Skip</button></form>`
         : `<div class="fix" data-help="${race.id}"><button data-auto-do="skip">OK</button></div>`;
@@ -399,7 +415,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     let now = `<small>Race ${found.races.length + 1}</small><h2>Waiting for the map</h2><p class="status">The track shows here once the game picks it.</p>`;
     if (current) {
       const abbr = Object.keys(courses).find((key) => courses[key] === current.track);
-      now = `<small>Race ${found.races.length + 1}, racing now</small>${abbr ? courseIcon(abbr) : ""}<h2>${esc(current.track || "Reading the track...")}</h2><p class="status">Your place gets added when the results show.</p>`;
+      now = `<small>Race ${found.races.length + 1}, racing now</small>${abbr ? courseIcon(abbr) : ""}<h2>${esc(routeEnd(current.track) ? `Route to ${routeEnd(current.track)}` : current.track || "Reading the track...")}</h2><p class="status">Your place gets added when the results show.</p>`;
     }
     return `<div class="racing"><div class="panel now">${now}</div>${list}</div>`;
   }

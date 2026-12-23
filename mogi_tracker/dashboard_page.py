@@ -157,7 +157,7 @@ tr.detail td { padding: 6px 12px 14px; }
 .teamscores details { margin-top: 12px; }
 .teamscores .player { display: block; height: 30px; border-radius: 4px; }
 .fix { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.fix input { width: 260px; max-width: 100%; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.fix input, .fix select { width: 260px; max-width: 100%; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 .fix input[type=number] { width: 84px; }
 .automode label { display: block; margin-bottom: 10px; }
 .automode video { display: block; width: 100%; max-width: 420px; margin: 10px 0; border-radius: 8px; }
