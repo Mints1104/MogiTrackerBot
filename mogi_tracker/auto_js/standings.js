@@ -1,0 +1,148 @@
+// Reads all 24 players' names and totals in a 24p mogi: from the map before each race, and from the screen after the last
+// one. The race's own results only show 13 of them. A picture is 1280x720 RGBA, as canvas gives it.
+import { NAME } from "./recognise.js";
+
+const WIDTH = 1280, ROWS = 12;
+// Where the first row of each column is. `scale` is how big the letters are next to the race results', which is the size
+// `NAME` pictures have. Totals and stickers are given from the start of the names.
+const MAP = { top: 82, height: 50.67, names: [92.2, 427.6], scale: 0.852, totals: [205, 260], digits: 13, stickers: [-21, -8] };
+const FINAL = { top: 160, height: 42.67, names: [123.7, 471], scale: 0.757, totals: [180, 227], digits: 11, stickers: [-14, -7] };
+// Between names and totals on the final screen, where the player's own row is plain yellow.
+const PLAIN = [135, 165];
+// A digit is at least this tall, and its shape has to be this close to one of DIGITS and this much closer than to the next.
+const SHORTEST_DIGIT = 11, CLOSE_DIGIT = 0.2, CLEAR_DIGIT = 0.03;
+// How much the colours next to a character's icon vary. It's plain without a sticker, which only CPUs don't have.
+const PLAIN_STICKER = 6;
+
+const sorted = (values) => Float32Array.from(values).sort();
+const darkest = (data, x, y) => {
+  const i = (y * WIDTH + x) * 4;
+  return Math.min(data[i], data[i + 1], data[i + 2]);
+};
+
+// Each digit's average shape: 10 across and 14 down, each from 0 to f. Then how wide it is for its height.
+export const DIGIT = { width: 10, height: 14 };
+const DIGITS = {
+  0: [0.80, "0038bb8410", "03aeffeb40", "18effffe92", "3cffddefd5", "5efc65bee7", "8ee9217ee9", "9fe7106dfa", "9fe6005dfb", "8fe8117efa", "6efb55bee8", "3cfeddefd5", "18effffea2", "03aeffeb40", "0137aa8300"],
+  1: [0.52, "00126acca6", "0027ceffd8", "037cefffd8", "37ceffffc8", "8cefffffc7", "7acddeffc7", "13458cffc7", "00127cffc6", "00027cffc6", "00027cfeb5", "00028dfeb5", "00028dfeb5", "00028dfeb5", "000159bb83"],
+  2: [0.72, "026acca720", "28dffffe92", "6effedefe7", "affb55aefa", "8cc4006efb", "1451018efa", "000016dfd5", "00038dfe81", "015befd820", "17dfec6100", "5dffd84332", "afffecccb9", "cffffffffb", "abbbbbbbb9"],
+  3: [0.70, "036abcb840", "4aeffffeb4", "5dfeddefe8", "2ab744affa", "0331129fe9", "00158adfd5", "001aeffe81", "0019defea3", "000357dfe8", "132002affb", "6ca547dffb", "cffddeffe7", "7defffed82", "148aba8510"],
+  4: [0.78, "000016ab50", "00004bfe60", "00029efe70", "0016dffe70", "004beefe70", "018edbee70", "05cea7de70", "2aec56de70", "6dea36de71", "bfecabefc7", "cffffffffa", "7ddddeffe8", "244448ee82", "000005bc50"],
+  5: [0.72, "18cccccc71", "2bffffff81", "3cfdbaaa60", "4dfb432210", "5dfd998510", "6effffed71", "5dfeddffd5", "179645aef9", "0111005dfb", "1100005dfb", "574225bfe8", "aedbbdffc3", "9eefffec50", "269bba7300"],
+  6: [0.70, "00148bca50", "016cfffe81", "05dfeccb40", "2bfe954310", "6efd998510", "9fffeeed71", "bfffddefd4", "cffc649ef9", "cfe7104dfb", "bfe6004dfa", "8eea449ee7", "4cfeccefc3", "16ceffec50", "0148aa8300"],
+  7: [0.70, "8cccccccb5", "affffffffa", "9ccccdfffb", "344449efe7", "000029efa2", "00005dfd60", "00019efb30", "0004cfe710", "0017efc300", "003bfe9100", "005dfd6100", "018efc3000", "02bff92000", "029bb61000"],
+  8: [0.73, "0159aa7300", "18deffeb40", "5dfebcefa2", "8fe935cfd3", "9fe712bfe4", "6efb68dfb2", "2affeefe71", "4cffeefe81", "affb78dfd5", "dfd612aff9", "dfe724bff9", "affdabefe6", "4beffffe92", "038abba620"],
+  9: [0.71, "0159bb9410", "16cfffec50", "4cfecdefa2", "8ee955bfe5", "afd5017ee8", "afd5128ef9", "7eea68cff8", "4ceeddefe7", "16bccdefd5", "025889deb3", "02557aed71", "05bbcdda30", "18dddca410", "159a973000"],
+};
+const SHAPES = Object.entries(DIGITS).map(([digit, [ratio, ...rows]]) => (
+  { digit, ratio, shape: Float32Array.from(rows.join(""), (ink) => parseInt(ink, 16) / 15) }
+));
+
+// The digits in an area, from left to right: each one's shape at the size of DIGIT, and how wide it is for its height.
+export function findDigits(data, left, right, top, bottom) {
+  const width = right - left, height = bottom - top, ink = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) ink[y * width + x] = darkest(data, left + x, top + y);
+  const order = sorted(ink), plain = order[order.length >> 1], white = order[Math.floor(order.length * 0.98)];
+  if (white - plain < 20) return [];
+  for (let i = 0; i < ink.length; i++) ink[i] = Math.min(1, Math.max(0, (ink[i] - plain) / (white - plain)));
+  const filled = (x, y) => ink[y * width + x] > 0.4, digits = [];
+  let start = -1;
+  for (let x = 0; x <= width; x++) {
+    let any = false;
+    for (let y = 0; x < width && y < height; y++) if (filled(x, y)) any = true;
+    if (any && start < 0) start = x;
+    if (any || start < 0) continue;
+    let first = height, last = -1;
+    for (let y = 0; y < height; y++) for (let across = start; across < x; across++) if (filled(across, y)) { first = Math.min(first, y); last = y; }
+    const wide = x - start, tall = last - first + 1;
+    if (tall >= SHORTEST_DIGIT) digits.push({ ratio: wide / tall, shape: resize(ink, width, height, start, first, wide / DIGIT.width, tall / DIGIT.height, DIGIT) });
+    start = -1;
+  }
+  return digits;
+}
+
+// Part of a picture at another size, each value taken from between the four nearest.
+function resize(from, width, height, left, top, across, down, size) {
+  const to = new Float32Array(size.width * size.height);
+  const at = (x, y) => from[Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))];
+  for (let row = 0; row < size.height; row++) {
+    for (let column = 0; column < size.width; column++) {
+      const x = left + (column + 0.5) * across - 0.5, y = top + (row + 0.5) * down - 0.5;
+      const x0 = Math.floor(x), y0 = Math.floor(y), dx = x - x0, dy = y - y0;
+      to[row * size.width + column] = (at(x0, y0) * (1 - dx) + at(x0 + 1, y0) * dx) * (1 - dy) + (at(x0, y0 + 1) * (1 - dx) + at(x0 + 1, y0 + 1) * dx) * dy;
+    }
+  }
+  return to;
+}
+
+function readTotal(data, left, right, top, bottom) {
+  const digits = findDigits(data, left, right, top, bottom);
+  if (!digits.length || digits.length > 3) return null;
+  let text = "";
+  for (const { shape, ratio } of digits) {
+    const [best, next] = SHAPES
+      .map((known) => [known.shape.reduce((sum, ink, i) => sum + Math.abs(ink - shape[i]), 0) / shape.length + 0.3 * Math.abs(known.ratio - ratio), known.digit])
+      .sort((a, b) => a[0] - b[0]);
+    if (best[0] > CLOSE_DIGIT || next[0] - best[0] < CLEAR_DIGIT) return null;
+    text += best[1];
+  }
+  return Number(text);
+}
+
+// The letters from 0 to 1, whether they're white, grey, or on yellow.
+function readName(data, left, middle, scale) {
+  const x0 = Math.floor(left), y0 = middle - 16, width = Math.ceil(NAME.width * scale) + 2, height = 33;
+  const ink = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) ink[y * width + x] = darkest(data, x0 + x, y0 + y);
+  const order = sorted(ink), plain = order[order.length >> 1], bright = order[Math.floor(order.length * 0.995)];
+  if (bright - plain < 20) return { name: new Float32Array(NAME.width * NAME.height), bright };
+  const name = resize(ink, width, height, left - x0, 16.5 - (NAME.height / 2) * scale, scale, scale, NAME);
+  for (let i = 0; i < name.length; i++) name[i] = Math.min(1, Math.max(0, ((name[i] - plain) / (bright - plain) - 0.25) / 0.6));
+  return { name, bright };
+}
+
+export function stickerVariation(data, left, right, middle) {
+  const greens = [];
+  for (let y = middle; y < middle + 12; y++) for (let x = left; x < right; x++) greens.push(data[(y * WIDTH + x) * 4 + 1]);
+  const mean = greens.reduce((sum, value) => sum + value, 0) / greens.length;
+  return Math.sqrt(greens.reduce((sum, value) => sum + (value - mean) ** 2, 0) / greens.length);
+}
+
+function readRows(data, layout, isOwn) {
+  return layout.names.flatMap((left, column) => Array.from({ length: ROWS }, (_, row) => {
+    const middle = Math.round(layout.top + layout.height * row), start = Math.round(left);
+    const { name, bright } = readName(data, left, middle, layout.scale);
+    return {
+      name,
+      total: readTotal(data, start + layout.totals[0], start + layout.totals[1], middle - layout.digits, middle + layout.digits + 1),
+      own: isOwn(bright, column * ROWS + row),
+      cpu: stickerVariation(data, start + layout.stickers[0], start + layout.stickers[1], middle) < PLAIN_STICKER,
+    };
+  }));
+}
+
+// The list on the map, down the first column and then the second: each player's { name, total, own, cpu }. A total is null if
+// it can't be read. Null if there's no list. Call it only when the map is up.
+export function readMapStandings(data) {
+  const rows = readRows(data, MAP, (bright) => bright > 200);
+  return rows.filter((row) => row.total !== null).length >= 16 ? rows : null;
+}
+
+// The final standings after the last race, in the same way. Null if this isn't them.
+export function readFinalStandings(data) {
+  const yellow = [];
+  FINAL.names.forEach((left, column) => {
+    for (let row = 0; row < ROWS; row++) {
+      const y = Math.round(FINAL.top + FINAL.height * row);
+      let count = 0;
+      for (let x = Math.round(left) + PLAIN[0]; x < left + PLAIN[1]; x++) {
+        const i = (y * WIDTH + x) * 4;
+        if (data[i] > 215 && data[i + 1] > 140 && data[i + 2] < 90) count++;
+      }
+      if (count > (PLAIN[1] - PLAIN[0]) * 0.7) yellow.push(column * ROWS + row);
+    }
+  });
+  if (yellow.length !== 1) return null;
+  const rows = readRows(data, FINAL, (_, index) => index === yellow[0]);
+  return rows.filter((row) => row.total !== null).length >= 16 ? rows : null;
+}

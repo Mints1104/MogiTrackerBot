@@ -16,8 +16,8 @@ const count = (names, name) => names.set(name, (names.get(name) || 0) + 1);
 // Kept between connections, because they take a second to load.
 let readers;
 
-// `on` has map(), track(name), results(rows, place) and place(number, or null if it couldn't be read). `newMap` tells the worker to expect a
-// result. A route whose start isn't clear is named "? → Acorn Heights".
+// `on` has map(), track(name), results(rows, place), standings(rows, final) and place(number, or null if it couldn't be
+// read). `newMap` tells the worker to expect a result. A route whose start isn't clear is named "? → Acorn Heights".
 export async function createRaceReader(on, newMap) {
   readers ??= Promise.all([createNumberReader(), createTrackReader()]);
   let readNumber, readTrack;
@@ -65,6 +65,8 @@ export async function createRaceReader(on, newMap) {
       on.place(message.place);
     } else if (message.type === "results") {
       return on.results(message.pictures, message.place);
+    } else if (message.type === "standings") {
+      return on.standings(message.rows, message.final);
     } else if (message.type === "extraRow") {
       extraRows.push(readNumber(message.number).catch(() => null));
     } else if (message.type === "extraRowsEnd") {

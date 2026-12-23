@@ -1,0 +1,294 @@
+"""Team scores in a 24p mogi (auto_js/room_scores.js), which come from everyone's totals on the map before each race. These play
+made-up mogis with people leaving, coming back and being replaced, and check every team against what they really scored."""
+from __future__ import annotations
+
+import base64
+import json
+import random
+import shutil
+import subprocess
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mogi_tracker.dashboard import AUTO_JS
+from mogi_tracker.points import POINTS_BY_GAMEMODE
+from tests.test_auto_mode_teams import Names
+
+NODE = shutil.which("node")
+SAMPLES = Path(__file__).parent.parent / "auto_mode" / "samples"
+pytestmark = pytest.mark.skipif(NODE is None, reason="needs Node.js")
+SCRIPT = """
+import { readFileSync } from "node:fs";
+const { RoomScores } = await import(process.argv[1]);
+const { size, screens, pictures, reload, answers } = JSON.parse(readFileSync(0));
+const decoded = Object.entries(pictures).map(([name, text]) => [name, new Float32Array(new Uint8Array(Buffer.from(text, "base64")).buffer)]);
+const known = Object.fromEntries(decoded);
+const start = () => new RoomScores(async (picture) => decoded.find(([, other]) => other.every((ink, i) => Math.abs(ink - picture[i]) < 0.01))[0]);
+let scores = start();
+scores.teamSize = size;
+const out = [];
+for (const { rows, final } of screens) {
+  if (reload) {
+    const saved = JSON.stringify(scores.save());
+    scores = start();
+    scores.restore(JSON.parse(saved));
+  }
+  const result = await scores.addStandings(rows.map((row) => ({ ...row, name: known[row.name] })), final);
+  out.push({ result, races: scores.raceCount, teams: scores.teams(), guessed: scores.guessed, doubts: structuredClone(scores.openDoubts()) });
+}
+for (const [doubt, at, value] of answers) scores.answerDoubt(scores.openDoubts()[doubt], at, value);
+console.log(JSON.stringify([...out, { teams: scores.teams() }]));
+"""
+PAIRS = [f"{letter}{end}" for letter in "ABCDEFGHIJKL" for end in ("nn", "ob")]
+
+
+class Room:
+    """A 24p mogi. `points` is what each seat has really scored, and `shown` what the game says."""
+
+    def __init__(self, names: list[str] = PAIRS) -> None:
+        self.names = list(names)
+        self.points = [0] * 24
+        self.shown = [0] * 24
+        self.cpus: set[int] = set()
+        self.screens: list[dict[str, Any]] = []
+        self._random = random.Random(5)
+
+    def race(self, quit_race: tuple[int, ...] = (), order: list[int] | None = None) -> None:
+        """Everyone's shown points go up, except for those who leave before the end."""
+        order = order or self._random.sample(range(24), 24)
+        for points, seat in zip(POINTS_BY_GAMEMODE[24], order):
+            self.points[seat] += points
+            if seat not in quit_race:
+                self.shown[seat] += points
+
+    def join(self, seat: int, name: str, cpu: bool = False, shown: int = 0) -> None:
+        self.names[seat] = name
+        self.shown[seat] = shown
+        self.cpus = self.cpus | {seat} if cpu else self.cpus - {seat}
+
+    def show(self, final: bool = False) -> None:
+        rows = [{"name": self.names[i], "total": self.shown[i], "own": i == 0, "cpu": i in self.cpus} for i in range(24)]
+        if final:
+            rows.sort(key=lambda row: -row["total"])
+        self.screens.append({"rows": rows, "final": final})
+
+    def teams(self, size: int = 2) -> dict[int, int]:
+        return {start // size: sum(self.points[start:start + size]) for start in range(0, 24, size)}
+
+    def play(self, size: int | None = None, reload: bool = False, answers: list | None = None) -> list[dict[str, Any]]:
+        names = Names()
+        used = dict.fromkeys(row["name"] for screen in self.screens for row in screen["rows"])
+        pictures = {name: base64.b64encode(names.row(name).name.astype("<f4").tobytes()).decode() for name in used}
+        body = {"size": size, "screens": self.screens, "pictures": pictures, "reload": reload, "answers": answers or []}
+        done = subprocess.run(
+            [NODE, "--input-type=module", "-e", SCRIPT, (AUTO_JS / "room_scores.js").as_uri()],
+            input=json.dumps(body), capture_output=True, encoding="utf-8", timeout=60,
+        )
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+
+def points_of(teams: list[dict[str, Any]], tags: str = "ABCDEFGHIJKL") -> dict[int, int]:
+    assert [team["points"] for team in teams] == sorted((team["points"] for team in teams), reverse=True)
+    return {tags.index(team["tag"]): team["points"] for team in teams}
+
+
+@pytest.mark.parametrize("reload", [False, True])
+def test_a_whole_mogi_adds_up(reload: bool) -> None:
+    room, expected = Room(), []
+    room.show()  # everyone has 0 before race 1
+    for race in range(1, 13):
+        room.race()
+        room.show(final=race == 12)
+        expected.append(room.teams())
+    out = room.play(reload=reload)
+    assert out[0]["result"] == "same" and out[0]["teams"] is None
+    assert [points_of(step["teams"]) for step in out[1:13]] == expected
+    assert [step["races"] for step in out[1:13]] == list(range(1, 13)) and sum(expected[-1].values()) == 1728
+    assert [team["tag"] for team in out[-1]["teams"] if team["own"]] == ["A"]
+
+
+def test_people_who_leave_keep_their_points() -> None:
+    room = Room()
+    for _ in range(4):
+        room.race()
+        room.show()
+    room.race(quit_race=(5,))  # quits the race but stays in the lobby
+    room.show()
+    room.race(quit_race=(9,))  # disconnects, and is back before the next race
+    room.join(9, room.names[9])
+    room.show()
+    room.race()
+    room.show()
+    room.race(quit_race=(12,))  # a CPU takes over for two races
+    room.join(12, "Daisy", cpu=True)
+    room.show()
+    room.race()
+    room.show()
+    room.join(12, PAIRS[12])
+    room.race()
+    room.show()
+    room.race(quit_race=(17,))  # a substitute with the same tag plays the rest
+    room.join(17, "Izzy")
+    room.show()
+    room.race()
+    room.show(final=True)
+    for reload in (False, True):
+        out = room.play(reload=reload)
+        assert [step["result"] for step in out[:-1]] == ["added"] * 12
+        assert points_of(out[-1]["teams"]) == room.teams()
+        assert not out[-2]["doubts"] and not out[-2]["guessed"]
+
+
+def test_a_cpu_that_took_over_shows_its_points() -> None:
+    room = Room()
+    room.race()
+    room.show()
+    order = [seat for seat in range(24) if seat not in (4, 7)] + [4, 7]
+    room.race(quit_race=(4, 7), order=order)
+    room.join(4, "Daisy", cpu=True, shown=2)
+    room.join(7, PAIRS[7])
+    room.show()
+    out = room.play()
+    assert points_of(out[-1]["teams"]) == room.teams() and not out[1]["doubts"]
+
+
+def test_asks_who_got_what_when_two_teams_lose_someone_in_one_race() -> None:
+    room = Room()
+    room.race()
+    room.show()
+    order = [seat for seat in range(24) if seat not in (4, 7)]
+    room.race(quit_race=(4, 7), order=[*order[:18], 7, *order[18:], 4])  # 7 gets 3 and 4 gets 1
+    room.show()
+    [doubt] = room.play()[1]["doubts"]
+    assert sorted(doubt["values"]) == [1, 3] and doubt["race"] == 2
+    out = room.play(answers=[[0, doubt["seats"].index(7), 3]])
+    assert points_of(out[-1]["teams"]) == room.teams()
+
+    # Teammates' points go to the same team either way.
+    room = Room()
+    room.race()
+    room.show()
+    room.race(quit_race=(4, 5))
+    room.show()
+    out = room.play()
+    assert points_of(out[-1]["teams"]) == room.teams() and not out[1]["doubts"]
+
+
+def test_substitutes_take_the_seat_with_their_tag() -> None:
+    room = Room()
+    room.race()
+    room.show()
+    room.race(quit_race=(3, 20))
+    room.join(3, "Kim")  # the list could put them in each other's spots
+    room.join(20, "Bea")
+    room.names[3], room.names[20] = "Bea", "Kim"
+    room.show()
+    room.race()
+    room.show()
+    out = room.play()
+    assert out[-2]["result"] == "added" and {team["tag"] for team in out[-1]["teams"]} == set("ABCDEFGHIJKL")
+
+
+def test_catches_up_after_missing_a_map() -> None:
+    room = Room()
+    room.race()
+    room.show()
+    for _ in range(2):
+        room.race()
+    room.show()
+    room.race()
+    room.show()
+    out = room.play()
+    assert [step["races"] for step in out[:-1]] == [1, 3, 4]
+    assert points_of(out[-1]["teams"]) == room.teams()
+
+
+def test_totals_that_cannot_be_right_change_nothing() -> None:
+    room = Room()
+    room.race()
+    room.show()
+    room.race()
+    room.show()
+    good = json.loads(json.dumps(room.screens[-1]))
+    room.screens[-1]["rows"][6]["total"] += 6  # misread
+    covered = json.loads(json.dumps(good))
+    covered["rows"][23]["total"] = None
+    room.screens += [covered, good, good]
+    out = room.play()
+    assert [step["result"] for step in out[:-1]] == ["added", "unclear", "covered", "added", "same"]
+    assert out[1]["teams"] == out[2]["teams"] == out[0]["teams"]
+    assert points_of(out[-1]["teams"]) == room.teams()
+
+
+def test_teams_with_the_same_first_letter() -> None:
+    names = ["MKann", "MKbob", "MOcat", "MOdan", *PAIRS[:10], *PAIRS[14:24]]
+    room = Room(names)
+    for _ in range(2):
+        room.race()
+        room.show()
+    out = room.play()
+    tags = Counter(team["tag"] for team in out[-1]["teams"])
+    assert {"MK", "MO"} <= set(tags) and len(tags) == 12
+    found = {team["tag"]: team["points"] for team in out[-1]["teams"]}
+    assert (found["MK"], found["MO"]) == (room.teams()[0], room.teams()[1])
+
+
+@pytest.mark.parametrize("size", [3, 4, 6])
+def test_bigger_teams(size: int) -> None:
+    letters = "ABCDEFGH"[:24 // size]
+    room = Room([f"{letter}{end}" for letter in letters for end in ("nn", "ob", "ip", "us", "ez", "yo")[:size]])
+    room.race()
+    room.show()
+    assert points_of(room.play()[-1]["teams"]) == room.teams(size)
+
+
+def test_a_free_for_all_has_no_teams() -> None:
+    names = ["seri", "Sora", "nte", "Leaf", "yusi", "Meru", "Sunk", "Fire", "krom", "onar", "bind", "Rasu", "Knoc", "Nemo", "Gilg", "Erwa",
+             "Vani", "Drea", "poxe", "Unkn", "Sesa", "came", "Balu", "monz"]
+    room = Room(names)
+    room.race()
+    room.show()
+    assert room.play()[-1]["teams"] is None and room.play(size=1)[-1]["teams"] is None
+
+
+def test_a_new_room_starts_again() -> None:
+    first, second = Room(), Room([f"{name[0]}{end}" for name, end in zip(PAIRS, ["xx", "yy"] * 12)])
+    first.race()
+    first.show()
+    second.race()
+    second.show()
+    first.screens += second.screens
+    out = first.play()
+    assert out[1]["races"] == 1 and points_of(out[-1]["teams"]) == second.teams()
+
+
+READ_SCRIPT = """
+import { readFileSync } from "node:fs";
+const { readMapStandings, readFinalStandings } = await import(process.argv[1]);
+const data = new Uint8ClampedArray(readFileSync(0)), show = (rows) => rows && rows.map(({ total, own, cpu }) => [total, own, cpu]);
+console.log(JSON.stringify([show(readMapStandings(data)), show(readFinalStandings(data))]));
+"""
+# These were recorded with overlays covering a few players, so those have to come back as unreadable.
+MAP_TOTALS = [51, 44, 49, 63, 63, 40, 35, 46, 64, 50, 32, None, 38, 54, 41, 50, 53, 61, 38, 60, 48, 48, 38, None]
+FINAL_TOTALS = [90, 88, 84, 83, 83, 82, None, 78, 78, 77, 72, 72, 71, 71, 69, 68, 67, 66, 64, 64, 61, 55, 55, 51]
+
+
+@pytest.mark.skipif(not (SAMPLES / "24p_map.png").is_file(), reason="needs the game pictures, which aren't in the repo")
+def test_reads_totals_from_the_game() -> None:
+    from PIL import Image
+
+    def read(name: str) -> list:
+        data = Image.open(SAMPLES / name).convert("RGBA").tobytes()
+        done = subprocess.run([NODE, "--input-type=module", "-e", READ_SCRIPT, (AUTO_JS / "standings.js").as_uri()], input=data, capture_output=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+    on_map, not_final = read("24p_map.png")
+    assert [total for total, _, _ in on_map] == MAP_TOTALS and not any(cpu for _, _, cpu in on_map) and not_final is None
+    not_map, final = read("24p_final.png")
+    assert [total for total, _, _ in final] == FINAL_TOTALS and [own for _, own, _ in final].index(True) == 4
+    assert read("24p_results.png") == [None, None]

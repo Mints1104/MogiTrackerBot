@@ -1,5 +1,7 @@
 // Reads the camera's pictures away from the page, because browsers slow a hidden page's own timers down.
 import { EXTRA_ROW, EXTRA_ROW_NUMBER, LABEL, findMapLabel, findPlace, findRouteLabel, readRows } from "./recognise.js";
+import { readFinalStandings, readMapStandings } from "./standings.js";
+import { middle } from "./team_scores.js";
 
 const MS_BETWEEN_PICTURES = 250;
 // The results stay up for about 5 seconds before the overall standings, which have an extra row too.
@@ -14,6 +16,36 @@ let last = -Infinity, lastSpot = null;
 let racing = true, place = null, reads = 0, extraRows = 0;
 // The latest results' rows, while there are still pictures of them to collect, and whether to look for team colours.
 let results = null, teamColours = true;
+
+// Everyone's totals in a 24p mogi. The map's list has to stay the same for a few pictures, as it fades in. The final
+// screen's has confetti falling in front of it, so each total comes from the pictures that agree on it.
+const STANDINGS_PICTURES = 3, MOST_FINAL_PICTURES = 12;
+let mapLists = [], finalLists = [], finalSent = false;
+const totals = (rows) => rows.map((row) => row.total).join();
+function postStandings(lists, rows, final) {
+  const recent = lists.slice(-5);
+  postMessage({ type: "standings", final, rows: rows.map((row, i) => ({ ...row, name: middle(recent.map((list) => list[i].name)) })) });
+}
+function lookAtMapStandings(data) {
+  const rows = readMapStandings(data);
+  if (!rows || (mapLists.length && totals(rows) !== totals(mapLists[0]))) mapLists = [];
+  if (rows && mapLists.push(rows) === STANDINGS_PICTURES) postStandings(mapLists, rows, false);
+}
+function lookAtFinalStandings(data) {
+  const rows = finalSent ? null : readFinalStandings(data);
+  if (!rows) return;
+  finalLists = [...finalLists, rows].slice(-MOST_FINAL_PICTURES);
+  if (finalLists.length < STANDINGS_PICTURES) return;
+  const agreed = rows.map((row, i) => {
+    const counts = new Map();
+    for (const list of finalLists) if (list[i].total !== null) counts.set(list[i].total, (counts.get(list[i].total) || 0) + 1);
+    const [total, times] = [...counts].sort((a, b) => b[1] - a[1])[0] || [null, 0];
+    return { ...row, total: times >= 2 ? total : null };
+  });
+  if (agreed.some((row, i) => row.total === null || (i && row.total > agreed[i - 1].total))) return;
+  finalSent = true;
+  postStandings(finalLists, agreed, true);
+}
 
 // A few pixels of the last picture, and when they last changed: OBS keeps sending one picture when its camera is off.
 let sample = null, changed = 0;
@@ -42,6 +74,11 @@ function look(frame, now) {
   } else if (top !== null) {
     const label = context.getImageData(LABEL.left, top, LABEL.right - LABEL.left, LABEL.height);
     postMessage({ type: "map", label });
+  }
+  if (route || top !== null) lookAtMapStandings(data);
+  else {
+    mapLists = [];
+    lookAtFinalStandings(data);
   }
   const seen = findPlace(data, teamColours);
   if (results) {
@@ -83,6 +120,8 @@ onmessage = async ({ data: { readable, newMap, lookForColours } }) => {
   if (newMap) {
     racing = true;
     extraRows = 0;
+    finalLists = [];
+    finalSent = false;
     return;
   }
   const reader = readable.getReader();

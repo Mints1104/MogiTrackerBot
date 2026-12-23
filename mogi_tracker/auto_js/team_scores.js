@@ -5,17 +5,18 @@ import { NAME } from "./recognise.js";
 export const FREE_FOR_ALL = 1;
 const PLAYERS = 12, TEAM_SIZES = [2, 3, 4, 6], COLOURED_TEAM_SIZES = [3, 4, 6], TEAM_ROWS_NEEDED = 8;
 const POINTS = [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1], DISCONNECTED_POINTS = 1;
-const SAME_NAME = 0.65, COMPARED_HEIGHT = 25, MOST_NEW_PLAYERS = 5, RACES_TO_READ = 4, TAGGED_NEEDED = 9;
-const LETTER_WIDTH = 20, SAME_LETTER = 0.77, CLEAR_LEAD = 0.02;
+export const LETTER_WIDTH = 20, SAME_NAME = 0.65, SAME_LETTER = 0.77;
+const COMPARED_HEIGHT = 25, MOST_NEW_PLAYERS = 5, RACES_TO_READ = 4, TAGGED_NEEDED = 9;
+const CLEAR_LEAD = 0.02;
 const { width: WIDTH, height: HEIGHT } = NAME;
 
-const sum = (values) => values.reduce((total, value) => total + value, 0);
-const mean = (values) => sum(values) / values.length;
+export const sum = (values) => values.reduce((total, value) => total + value, 0);
+export const mean = (values) => sum(values) / values.length;
 const add = (counts, key, times = 1) => counts.set(key, (counts.get(key) || 0) + times);
 // [key, times], or undefined. The first one added wins a tie.
-const mostCommon = (counts) => [...counts].sort((a, b) => b[1] - a[1])[0];
+export const mostCommon = (counts) => [...counts].sort((a, b) => b[1] - a[1])[0];
 
-class Player {
+export class Player {
   readings = new Map();
   colours = new Map();
   racesRead = 0;
@@ -68,6 +69,9 @@ export class TeamScores {
     this.players = players.map(({ picture, readings, colours, ...others }) => (
       Object.assign(new Player(unpacked(picture)), others, { readings: new Map(readings), colours: new Map(colours) })
     ));
+  }
+  get raceCount() {
+    return this.races.length;
   }
   get couldHaveColours() {
     return this.teamSize === null || COLOURED_TEAM_SIZES.includes(this.teamSize);
@@ -191,7 +195,7 @@ export class TeamScores {
   // Teams called "#3" get their tag once enough of their players' names read the same. The PC program doesn't do this.
   nameUnread() {
     for (const tag of new Set(this.players.map((player) => player.tag))) {
-      if (!/^#\d$/.test(tag)) continue;
+      if (!/^#\d+$/.test(tag)) continue;
       const letters = new Map();
       for (const player of this.players) {
         if (player.tag === tag) for (const [reading, times] of player.readings) add(letters, [...reading][0].toUpperCase(), times);
@@ -209,7 +213,7 @@ export class TeamScores {
     for (const player of this.players) {
       if (player.tag !== null) continue;
       const [best, score] = [...teams]
-        .map(([tag, members]) => [tag, mean(members.map((mate) => alike(player.firstLetter, mate.firstLetter)))])
+        .map(([tag, members]) => [tag, mean(members.map((mate) => alike(player.firstLetter, mate.firstLetter, LETTER_WIDTH)))])
         .sort((a, b) => b[1] - a[1])[0];
       if (score >= SAME_LETTER) player.tag = best;
       else if (teams.has(player.likelyTag)) player.tag = player.likelyTag;
@@ -218,8 +222,8 @@ export class TeamScores {
 }
 
 // A picture as text, with a byte for each pixel.
-const packed = (picture) => btoa(String.fromCharCode(...Array.from(picture, (ink) => Math.round(ink * 255))));
-const unpacked = (text) => Float32Array.from(atob(text), (byte) => byte.charCodeAt(0) / 255);
+export const packed = (picture) => btoa(String.fromCharCode(...Array.from(picture, (ink) => Math.round(ink * 255))));
+export const unpacked = (text) => Float32Array.from(atob(text), (byte) => byte.charCodeAt(0) / 255);
 
 // The picture of just the first letter, up to the gap after it if there is one.
 export function firstLetter(picture) {
@@ -244,13 +248,14 @@ function teamsByColour(players) {
 }
 
 // Even teams of players with the same first letter. Null if there's no clear way to make them.
-function teamsByTag(players, sizes) {
+// `room` is how many players there are when nobody's missing.
+export function teamsByTag(players, sizes, room = PLAYERS, compare = likenesses) {
   const typed = players.map((player) => player.tag);
   for (const useReadings of [false, true]) {
-    const likeness = likenesses(players, useReadings);
+    const likeness = compare(players, useReadings);
     let best = null;
     for (const size of sizes) {
-      const groups = group(likeness, size), lead = leadOf(likeness, groups, size);
+      const groups = group(likeness, size, room), lead = leadOf(likeness, groups, size, room);
       if (lead !== null && (!best || lead > best.lead)) best = { lead, groups };
     }
     if (!best) continue;
@@ -262,7 +267,7 @@ function teamsByTag(players, sizes) {
 }
 
 // How alike every two players' tags are, from 0 to 1. Teams set by the user count for everything.
-function likenesses(players, useReadings) {
+export function likenesses(players, useReadings) {
   const likeness = players.map((_, row) => players.map((_, column) => (row === column ? 1 : 0)));
   players.forEach((one, first) => players.slice(0, first).forEach((other, second) => {
     let score;
@@ -278,9 +283,9 @@ function likenesses(players, useReadings) {
 }
 
 // Puts players in teams of up to `size`, joining the most alike first.
-function group(likeness, size) {
+function group(likeness, size, room) {
   const groups = likeness.map((_, index) => [index]);
-  while (groups.length > Math.floor(PLAYERS / size)) {
+  while (groups.length > Math.floor(room / size)) {
     let best = null;
     for (let first = 0; first < groups.length; first++) {
       for (let second = 0; second < first; second++) {
@@ -297,8 +302,8 @@ function group(likeness, size) {
 
 // How clear these teams are: the smallest gap between how alike a player is to their own team and to the next closest.
 // Null if they aren't right.
-function leadOf(likeness, groups, size) {
-  if (groups.length !== Math.floor(PLAYERS / size) || Math.max(...groups.map((members) => members.length)) !== size) return null;
+function leadOf(likeness, groups, size, room) {
+  if (groups.length !== Math.floor(room / size) || Math.max(...groups.map((members) => members.length)) !== size) return null;
   const meanTo = (index, members) => mean(members.filter((other) => other !== index).map((other) => likeness[index][other]));
   const leads = [];
   let unlike = 0;
@@ -335,6 +340,7 @@ function nameTeams(teams, fallbacks) {
 // Whether enough players share a first letter for this to be a team event, when the teams aren't clear.
 export function looksLikeTeams(scores) {
   if (scores.teamSize !== null) return scores.teamSize !== FREE_FOR_ALL;
+  if (scores.players.length > PLAYERS) return false;  // with 24 players, plenty share a letter anyway
   const players = [...scores.places.values()].map((index) => scores.players[index]);
   const paired = likenesses(players, true).filter((row, own) => Math.max(0, ...row.filter((_, i) => i !== own)) >= SAME_LETTER);
   return paired.length >= TAGGED_NEEDED;
@@ -372,7 +378,7 @@ function hasName(pictures) {
 }
 
 // The middle value of every pixel.
-function middle(pictures) {
+export function middle(pictures) {
   const half = pictures.length >> 1;
   return pictures[0].map((_, i) => {
     const values = pictures.map((picture) => picture[i]).sort((a, b) => a - b);

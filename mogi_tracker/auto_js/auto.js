@@ -2,6 +2,7 @@
 // carries on while other dashboard pages are open, so everything it knows is kept here and not in the page.
 import { createRaceReader } from "./race_reader.js";
 import { createNameReader, nameUrl } from "./track_reader.js";
+import { ROOM, RoomScores } from "./room_scores.js";
 import { FREE_FOR_ALL, TeamScores, looksLikeTeams } from "./team_scores.js";
 
 const NO_PICTURE_MS = 5000, STILL_MS = 30000, REFRESH_MS = 20000;
@@ -29,12 +30,16 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   let help = [], courses = {};
   let stream = null, worker = null, cameras = [], cameraId = "", lastPicture = 0, audio = null;
   let sending = Promise.resolve();
-  // Team scores, for 12p mogis: the mogi they're for, the latest race with a result, and what the overlay was last sent.
+  // Team scores: the mogi they're for, the latest race with a result, and what the overlay was last sent.
   let nameReader, scoresMogi = null, lastRace = null, sentTeams = "";
   // Whether the scores from before a reload have been looked for, and when the latest race was added to them.
   let lookedForSaved = false, addedAt = 0;
   const loadNameReader = () => (nameReader ??= createNameReader().catch((error) => { nameReader = undefined; throw error; }));
-  const scores = new TeamScores(async (...name) => (await loadNameReader())(...name));
+  const readName = async (...name) => (await loadNameReader())(...name);
+  // 12p scores come from each race's results, and 24p ones from everyone's totals on the next map or the final screen.
+  const smallScores = new TeamScores(readName), roomScores = new RoomScores(readName);
+  let scores = smallScores, covered = false;
+  const pickScores = () => { if (mogi) scores = mogi.gamemode === ROOM ? roomScores : smallScores; };
   const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true });
 
   const reading = () => phase === "on" || phase === "still";
@@ -127,6 +132,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (added && found) playedMogi = found.id;
     const changed = added || JSON.stringify(found) !== JSON.stringify(mogi);
     mogi = found;
+    pickScores();
     if (!lookedForSaved) restoreTeams();
     if (!changed) return;
     draw("main");
@@ -149,6 +155,21 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       await scores.addRace(pictures, place);
       addedAt = Date.now();
       saveTeams();
+      await shareTeams();
+    }).catch((error) => console.error(error));
+    return sending;
+  }
+  function onStandings(rows, final) {
+    sending = sending.then(async () => {
+      await refresh().catch(() => {});
+      if (mogi?.gamemode !== ROOM) return;
+      // Once a mogi is over, only its last race can still be missing. A map would be from the next one.
+      if (!mogi.active && !(final && scoresMogi === mogi.id)) return;
+      if (scoresMogi !== mogi.id) scores.reset();
+      scoresMogi = mogi.id;
+      const result = await scores.addStandings(rows, final);
+      covered = result === "covered";
+      if (result === "added") saveTeams();
       await shareTeams();
     }).catch((error) => console.error(error));
     return sending;
@@ -177,15 +198,16 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       localStorage.removeItem(TEAMS_KEY);
     }
   }
-  const teamsShown = () => mogi && mogi.id === scoresMogi && scores.races.length > 0;
+  const teamsShown = () => mogi && mogi.id === scoresMogi && (scores.raceCount > 0 || covered);
   // Races in the mogi whose results this page didn't see. The teams' points would be short, so the overlay hides them.
-  const missingRaces = () => Math.max(0, mogi.races.length - scores.races.length);
+  // In 24p, a race's points only show once the next map is up.
+  const missingRaces = () => Math.max(0, mogi.races.length - scores.raceCount - (scores === roomScores ? 1 : 0));
   // Sends the teams' tags and points to the overlay. The players' names stay here.
   async function shareTeams() {
     draw("teams");
-    if (!teamsShown()) return;
+    if (!teamsShown() || !scores.raceCount) return;
     const teams = missingRaces() ? null : scores.teams();
-    const body = JSON.stringify({ mogi: mogi.id, races: scores.races.length, teams });
+    const body = JSON.stringify({ mogi: mogi.id, races: scores.raceCount, teams });
     if (body === sentTeams) return;
     await api("auto/teams", { method: "POST", headers: { "Content-Type": "application/json" }, body });
     sentTeams = body;
@@ -222,7 +244,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       cameraId = track.getSettings().deviceId;
       worker?.terminate();
       const made = new Worker("/dashboard/auto/worker.js", { type: "module" });
-      const onMessage = await createRaceReader({ map: onMap, track: onTrack, place: onPlace, results: onResults }, () => made.postMessage({ newMap: true }));
+      const onMessage = await createRaceReader({ map: onMap, track: onTrack, place: onPlace, results: onResults, standings: onStandings }, () => made.postMessage({ newMap: true }));
       worker = made;
       loadNameReader().catch((error) => console.error(error));  // early, as the first time is a big download
       made.onmessage = ({ data }) => {
@@ -348,10 +370,11 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
 
   function teamsHtml() {
-    if ((!reading() && !teamsShown()) || (shown() && shown().gamemode !== 12)) return "";
+    if ((!reading() && !teamsShown()) || (shown() && ![12, ROOM].includes(shown().gamemode))) return "";
     const picker = `<label class="format">Format <select id="auto-format">${FORMATS.map(([size, name]) => `<option value="${size}"${size === String(scores.teamSize ?? "") ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
     let body = "";
-    if (!teamsShown()) body = `<p class="status">If this is a team mogi, the scores show here after the first race.</p>`;
+    if (!teamsShown()) body = `<p class="status">If this is a team mogi, the scores show here ${scores === roomScores ? "when race 2 loads" : "after the first race"}.</p>`;
+    else if (!scores.raceCount) body = "";
     else if (scores.teamSize === FREE_FOR_ALL) body = "";
     else if (!scores.settled) body = `<p class="status">${looksLikeTeams(scores) ? "The teams aren't clear yet. The next race may settle it, or you can put players in teams below." : "No teams found. If this is a team mogi, pick the format."}</p>`;
     else {
@@ -364,9 +387,17 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         }).join("")}</tbody></table>`;
         const missing = missingRaces();
         if (missing) body += `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short and your overlay hides them.</p>`;
+        if (scores === roomScores) {
+          body += `<p class="status">After race ${scores.raceCount}. They update when the next track loads.</p>`;
+          if (scores.guessed) body += `<p class="status">Some points are a guess, because this page missed a race that someone left.</p>`;
+          body += scores.openDoubts().map((doubt, number) => `<p class="status">Players left during race ${doubt.race}, so check who got what: ${doubt.seats.map((seat, at) => (
+            `<label><img class="player" src="${nameUrl(scores.players[seat].picture)}" alt=""> <select data-doubt="${number}" data-at="${at}" aria-label="Points">${[...new Set(doubt.values)].map((value) => `<option value="${value}"${value === doubt.values[at] ? " selected" : ""}>+${value}</option>`).join("")}</select></label>`
+          )).join(" ")}</p>`).join("");
+        }
       } else body = `<p class="bad">Someone isn't in a team yet, so the scores are hidden. Pick their team below.</p>`;
     }
-    if (teamsShown() && scores.teamSize !== FREE_FOR_ALL) {
+    if (covered) body += `<p class="bad">Something is covering the list of players on the loading screen, so the team scores can't update. In OBS, check that the virtual camera only shows your game.</p>`;
+    if (teamsShown() && scores.raceCount && scores.teamSize !== FREE_FOR_ALL) {
       const known = scores.settled ? [...new Set(scores.players.map((player) => player.tag).filter((tag) => tag !== null))] : null;
       const rows = [...scores.places].map(([place, index]) => {
         const player = scores.players[index], tag = player.tag ?? "";
@@ -375,7 +406,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
           : `<input data-player="${index}" value="${esc(tag)}" maxlength="${MAX_TAG}" placeholder="Tag" aria-label="Team" autocomplete="off">`;
         return `<tr><td class="num gap">${ordinal(place)}</td><td><img class="player" src="${nameUrl(player.picture)}" alt=""></td><td>${field}</td></tr>`;
       }).join("");
-      body += `<details${fixing ? " open" : ""} id="auto-fix"><summary class="status">Fix the teams</summary><p class="status">Who's in each team, from the latest race. You can also change a team's tag above.</p><table><tbody>${rows}</tbody></table></details>`;
+      body += `<details${fixing ? " open" : ""} id="auto-fix"><summary class="status">Fix the teams</summary><p class="status">Who's in each team, ${scores === roomScores ? "by points" : "from the latest race"}. You can also change a team's tag above.</p><table><tbody>${rows}</tbody></table></details>`;
     }
     return `<div class="panel teamscores"><h2>Team scores ${picker}</h2>${body}</div>`;
   }
@@ -430,7 +461,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     send({ ...race, track, place });
   });
   document.addEventListener("change", (event) => {
-    const { team, player } = event.target.dataset;
+    const { team, player, doubt, at } = event.target.dataset;
     if (event.target.id === "auto-format") {
       scores.setFormat(event.target.value ? Number(event.target.value) : null);
       worker?.postMessage({ lookForColours: scores.couldHaveColours });
@@ -438,6 +469,9 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     } else if (team !== undefined) {
       const tag = event.target.value.trim(), taken = scores.players.some((other) => other.tag === tag);
       if (tag && !taken) scores.renameTeam(team, tag);
+      changeTeams();
+    } else if (doubt !== undefined) {
+      scores.answerDoubt(scores.openDoubts()[doubt], Number(at), Number(event.target.value));
       changeTeams();
     } else if (player !== undefined) {
       scores.movePlayer(Number(player), (scores.settled ? event.target.value : event.target.value.trim().toUpperCase()) || null);

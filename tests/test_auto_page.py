@@ -142,7 +142,7 @@ def test_team_scores_go_to_the_users_own_mogi(tmp_path: Path) -> None:
     bad = [
         [], {}, {**body, "mogi": True}, {**body, "races": 13}, {**body, "teams": [ours]}, {**body, "teams": [ours, ours]},
         {**body, "teams": [theirs, theirs]}, {**body, "teams": [ours, {**theirs, "tag": "x" * 9}]},
-        {**body, "teams": [ours, {**theirs, "points": "20"}]}, {**body, "teams": [theirs] * 6 + [ours]},
+        {**body, "teams": [ours, {**theirs, "points": "20"}]}, {**body, "teams": [theirs] * 12 + [ours]},
     ]
 
     async def scenario(client: TestClient, page: dict[str, str]) -> None:

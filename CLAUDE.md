@@ -31,7 +31,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/auto_races.py` — takes races from auto mode at `/auto/race` on the overlay server; the bot saves and posts
   them (`MogiTrackerBot.add_auto_race`).
 - `mogi_tracker/auto_js/` — the dashboard's Auto mode page (`/dashboard#auto`): reads OBS's virtual camera in Chrome or
-  Edge. `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` works out team scores, and
+  Edge. `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p), and
   `auto.js` draws the page and sends everything.
 - `mogi_tracker/errors.py` — `save_error`, which keeps errors in `error_log` for the admin page.
 - `mogi_tracker/admin.py` — data for the owner's admin page (`/dashboard/admin`): everyone's activity, with names and
@@ -188,11 +188,15 @@ same messages, each with its own database.
   the browser's Cache Storage), because it knows Japanese. `track_reader.js` falls back to Tesseract if it can't be used.
 - The page keeps the mogi's team scores in `localStorage` (they hold pictures of names, so they stay on the PC) and carries
   on from them after a reload. Anything new that `TeamScores` remembers has to be in its `save` and `restore`.
-- Team scores (12p only) come from the Auto mode page as tags and points only: players' names must never be sent. They're
+- Team scores come from the Auto mode page as tags and points only: players' names must never be sent. They're
   kept in `team_scores` and shown by the overlay (`OverlayLook.teams`: off, compact, or full in its own `?teams` source).
   The overlay hides them once they're over a race behind. `team_scores.js` is a port of `auto_mode/teams.py`, checked by
   `tests/test_auto_page_teams.py` (needs Node.js): change both together. The customise page only offers them to
   auto mode users.
+- 24p team scores (`room_scores.js`, page only) come from all 24 totals on the map before each race and on the final screen, read by
+  `standings.js`, because the results only show 13 players. So they're one race behind until the next map. Every race gives 144
+  points, which shows what the game leaves out when someone quits, comes back from 0, or is replaced by a CPU or substitute.
+  Totals that don't add up are ignored. `tests/test_auto_page_room.py` plays all of these.
 - Errors: anything that catches and logs an unexpected error should also call `save_error`. Its `source` is shown on the
   admin page, so keep tokens and typed text out of it (web requests use the route's pattern, since real overlay paths
   hold the token). Repeats count up on one row; rows go after 30 days, and only the newest 500 are kept.

@@ -17,7 +17,7 @@ from mogi_tracker.routes import is_valid_route, route_abbr, split_route
 
 # For races that don't say, which are from the PC program. It only reads 12p.
 DEFAULT_GAMEMODE = 12
-MAX_TEAMS = 6
+MAX_TEAMS = 12
 MAX_TAG_LENGTH = 8
 # Name in command_usage, next to the bot's commands.
 AUTO_RACE = "auto:race"
