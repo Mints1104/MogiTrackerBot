@@ -601,7 +601,8 @@ def add_dashboard_routes(
         """The Auto mode page's scripts."""
         path = AUTO_JS / f"{request.match_info['name']}.js"
         if not path.is_file():
-            raise web.HTTPNotFound()
+            # Cloudflare remembers a plain 404 for hours, which would hide a script added since.
+            raise web.HTTPNotFound(headers=NO_STORE)
         text = path.read_text(encoding="utf-8")
         return web.Response(text=text, content_type="text/javascript", headers=NO_STORE)
 

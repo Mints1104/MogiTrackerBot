@@ -2,7 +2,7 @@
 // carries on while other dashboard pages are open, so everything it knows is kept here and not in the page.
 import { createRaceReader } from "./race_reader.js";
 import { createNameReader, nameUrl } from "./track_reader.js";
-import { FREE_FOR_ALL, TeamScores, looksLikeTeams } from "./teams.js";
+import { FREE_FOR_ALL, TeamScores, looksLikeTeams } from "./team_scores.js";
 
 const NO_PICTURE_MS = 5000, STILL_MS = 30000, REFRESH_MS = 20000;
 const FIRST_RETRY_MS = 5000, LONGEST_RETRY_MS = 60000;

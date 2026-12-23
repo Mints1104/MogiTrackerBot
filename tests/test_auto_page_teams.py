@@ -1,4 +1,4 @@
-"""The Auto mode page works out teams with its own copy of auto_mode/teams.py's rules (auto_js/teams.js). These run both on
+"""The Auto mode page works out teams with its own copy of auto_mode/teams.py's rules (auto_js/team_scores.js). These run both on
 the same mogis, so they can't drift apart."""
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def picture(row: ResultsRow) -> dict[str, str | None]:
 def run_page(size: int | None, races: list[dict]) -> list:
     """The teams after each race, from the page's script."""
     done = subprocess.run(
-        [NODE, "--input-type=module", "-e", SCRIPT, Path(AUTO_JS / "teams.js").as_uri()],
+        [NODE, "--input-type=module", "-e", SCRIPT, Path(AUTO_JS / "team_scores.js").as_uri()],
         input=json.dumps({"size": size, "races": races}), capture_output=True, text=True, timeout=60,
     )
     assert done.returncode == 0, done.stderr

@@ -134,6 +134,7 @@ def test_scripts_are_served_as_javascript(tmp_path: Path) -> None:
             response = await client.get(f"/dashboard/auto/{file.name}")
             # Browsers refuse to run scripts sent as anything else.
             assert response.status == 200 and response.content_type == "text/javascript"
+        assert (await client.get("/dashboard/auto/nothing.js")).headers["Cache-Control"] == "no-store"
         for missing in ("nothing.js", "..%2Fdashboard.py", "auto"):
             assert (await client.get(f"/dashboard/auto/{missing}")).status == 404
 
