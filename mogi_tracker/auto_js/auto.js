@@ -232,6 +232,21 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
 
   // The camera
 
+  // Chrome and Edge can hand the camera straight to the worker. Firefox can't yet, so there it's played in a hidden
+  // video, and the worker asks for a picture of it 4 times a second. Safari is left out: it freezes in background tabs.
+  const hasProcessor = "MediaStreamTrackProcessor" in window;
+  const isFirefox = /firefox/i.test(navigator.userAgent) && "VideoFrame" in window;
+  const hiddenVideo = document.createElement("video");
+  hiddenVideo.muted = true;
+
+  function sendPicture(reader) {
+    // A camera that has stopped leaves its last picture in the video, which would look like it's still going.
+    const [track] = stream?.getVideoTracks() ?? [];
+    if (track?.readyState !== "live" || track.muted || hiddenVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    const frame = new VideoFrame(hiddenVideo, { timestamp: performance.now() * 1000 });
+    reader.postMessage({ frame }, [frame]);
+  }
+
   async function openCamera(id) {
     stream?.getTracks().forEach((track) => track.stop());
     const size = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
@@ -240,7 +255,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
   async function connect(id = "") {
     problem = "";
-    if (!("MediaStreamTrackProcessor" in window)) {
+    if (!hasProcessor && !isFirefox) {
       problem = "This needs Chrome or Edge on a computer.";
       return draw("status");
     }
@@ -262,13 +277,21 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       made.onmessage = ({ data }) => {
         if (worker !== made) return;
         if (data.type === "picture") onPicture(data.still);
+        else if (data.type === "next") sendPicture(made);
         else if (data.type === "ended") setPhase("lost");
         else onMessage(data)?.catch((error) => console.error(error));
       };
       made.onerror = () => setPhase("lost");
-      const { readable } = new MediaStreamTrackProcessor({ track });
       made.postMessage({ lookForColours: scores.couldHaveColours });
-      made.postMessage({ readable }, [readable]);
+      if (hasProcessor) {
+        const { readable } = new MediaStreamTrackProcessor({ track });
+        made.postMessage({ readable }, [readable]);
+      } else {
+        track.onended = () => { if (worker === made) setPhase("lost"); };
+        hiddenVideo.srcObject = new MediaStream([track]);
+        await hiddenVideo.play();
+        made.postMessage({ askForPictures: true });
+      }
       // The preview gets its own copy, so it can't hold up the reader.
       video.srcObject = new MediaStream([track.clone()]);
       video.play().catch(() => {});
@@ -289,7 +312,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     worker?.terminate();
     worker = null;
     for (const source of [stream, video.srcObject]) source?.getTracks().forEach((track) => track.stop());
-    stream = video.srcObject = null;
+    stream = video.srcObject = hiddenVideo.srcObject = null;
     current = null;
     phase = "off";
   }

@@ -30,8 +30,8 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   `dashboard_page.py` holds its HTML/JS. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
 - `mogi_tracker/auto_races.py` — takes races from auto mode at `/auto/race` on the overlay server; the bot saves and posts
   them (`MogiTrackerBot.add_auto_race`).
-- `mogi_tracker/auto_js/` — the dashboard's Auto mode page (`/dashboard#auto`): reads OBS's virtual camera in Chrome or
-  Edge. `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p), and
+- `mogi_tracker/auto_js/` — the dashboard's Auto mode page (`/dashboard#auto`): reads OBS's virtual camera in Chrome, Edge
+  or Firefox (which needs a hidden video, see `sendPicture`). `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p), and
   `auto.js` draws the page and sends everything.
 - `mogi_tracker/errors.py` — `save_error`, which keeps errors in `error_log` for the admin page.
 - `mogi_tracker/admin.py` — data for the owner's admin page (`/dashboard/admin`): everyone's activity, with names and

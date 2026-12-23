@@ -112,7 +112,28 @@ function postExtraRow() {
   postMessage({ type: "extraRow", number: context.getImageData(left, top, width, height) });
 }
 
-onmessage = async ({ data: { readable, newMap, lookForColours } }) => {
+function take(frame, now) {
+  try {
+    last = now;
+    look(frame, now);
+    postMessage({ type: "picture", still: now - changed });
+  } catch (error) {
+    postMessage({ type: "error", message: String(error) });
+  } finally {
+    frame.close();  // the camera stops sending if they pile up
+  }
+}
+
+onmessage = async ({ data: { readable, frame, askForPictures, newMap, lookForColours } }) => {
+  if (askForPictures) {
+    // Firefox: the page takes the pictures, but the timer is here because the page's own is slowed down in a background tab.
+    setInterval(() => postMessage({ type: "next" }), MS_BETWEEN_PICTURES);
+    return;
+  }
+  if (frame) {
+    take(frame, performance.now());
+    return;
+  }
   if (lookForColours !== undefined) {
     teamColours = lookForColours;
     return;
@@ -126,20 +147,12 @@ onmessage = async ({ data: { readable, newMap, lookForColours } }) => {
   }
   const reader = readable.getReader();
   while (true) {
-    const { value: frame, done } = await reader.read();
+    const { value: picture, done } = await reader.read();
     if (done) break;
     const now = performance.now();
-    try {
-      // A little early is fine: waiting for the next one would drop below 4 a second.
-      if (now - last < MS_BETWEEN_PICTURES - 10) continue;
-      last = now;
-      look(frame, now);
-      postMessage({ type: "picture", still: now - changed });
-    } catch (error) {
-      postMessage({ type: "error", message: String(error) });
-    } finally {
-      frame.close();  // the camera stops sending if they pile up
-    }
+    // A little early is fine: waiting for the next one would drop below 4 a second.
+    if (now - last < MS_BETWEEN_PICTURES - 10) picture.close();
+    else take(picture, now);
   }
   postMessage({ type: "ended" });
 };
