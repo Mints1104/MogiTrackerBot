@@ -46,7 +46,7 @@ def run_page(size: int | None, races: list[dict]) -> list:
     """The teams after each race, from the page's script."""
     done = subprocess.run(
         [NODE, "--input-type=module", "-e", SCRIPT, Path(AUTO_JS / "team_scores.js").as_uri()],
-        input=json.dumps({"size": size, "races": races}), capture_output=True, text=True, timeout=60,
+        input=json.dumps({"size": size, "races": races}), capture_output=True, encoding="utf-8", timeout=60,
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
@@ -94,3 +94,12 @@ def test_the_page_names_a_team_once_its_tag_can_be_read() -> None:
     # The first race reads the "A" team as two different letters.
     races = [{"place": 1, "texts": texts, "rows": rows} for texts in (["Qnn", "4be", *PAIRS[2:]], PAIRS, PAIRS)]
     assert [teams[0]["tag"] for teams in run_page(None, races)] == ["#1", "#1", "A"]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+def test_the_page_can_name_a_team_after_a_japanese_tag() -> None:
+    names = Names()
+    rows = [picture(names.row(name)) for name in PAIRS]
+    texts = ["\u3046\u306b", "\u3046\u307f", *PAIRS[2:]]
+    races = [{"place": 1, "texts": texts, "rows": rows}] * 2
+    assert run_page(None, races)[-1][0]["tag"] == "\u3046"

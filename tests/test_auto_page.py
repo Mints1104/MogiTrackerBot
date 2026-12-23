@@ -192,3 +192,9 @@ def test_the_scripts_know_every_track_and_route() -> None:
     routes = {NAMES[end]: {NAMES[start] for start in starts} for end, starts in ROUTES_BY_DESTINATION.items()}
     assert {end: set(starts) for end, starts in js_value("routes.js", "STARTS").items()} == routes
     assert set(js_value("routes.js", "SPOTS")) == {name for end, starts in routes.items() for name in {end, *starts}}
+
+
+def test_everything_the_page_downloads_has_a_pinned_version_and_hash() -> None:
+    worker = (AUTO_JS / "name_worker.js").read_text(encoding="utf-8")
+    assert len(re.findall(r'^const [A-Z]+ = \[(?:RUNTIME|MODEL) \+ "[^"]+", "sha384-[A-Za-z0-9+/]{64}"\];$', worker, re.M)) == 5
+    assert re.search(r"onnxruntime-web@\d+\.\d+\.\d+/", worker) and re.search(r"/resolve/[0-9a-f]{40}/", worker)

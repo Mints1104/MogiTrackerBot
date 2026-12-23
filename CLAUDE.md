@@ -184,6 +184,8 @@ same messages, each with its own database.
   rules are copies of `auto_mode/`'s, and its track and route lists are checked by `tests/test_auto_page.py`: change both
   together. It loads tesseract.js from jsDelivr with pinned hashes (`track_reader.js`), which must be redone when the
   version changes.
+- Names on the results are read by PaddleOCR in `name_worker.js` (28 MB from jsDelivr and Hugging Face, also pinned, kept in
+  the browser's Cache Storage), because it knows Japanese. `track_reader.js` falls back to Tesseract if it can't be used.
 - Team scores (12p only) come from the Auto mode page as tags and points only: players' names must never be sent. They're
   kept in `team_scores` and shown by the overlay (`OverlayLook.teams`: off, compact, or full in its own `?teams` source).
   The overlay hides them once they're over a race behind. `team_scores.js` is a port of `auto_mode/teams.py`, checked by

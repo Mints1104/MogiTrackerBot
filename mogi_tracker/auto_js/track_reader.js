@@ -152,8 +152,52 @@ function nameCanvas(name, repeat) {
 }
 export const nameUrl = (name) => nameCanvas(name).toDataURL();
 
-// Gives a function that reads a player's name.
+// Gives a function that reads a player's name: with PaddleOCR, or with Tesseract if that can't be used.
+const LONGEST_LOAD_MS = 60000, LONGEST_READ_MS = 10000;
 export async function createNameReader() {
+  let simple;
+  const readSimply = async (...name) => (await (simple ??= createSimpleNameReader()))(...name);
+  let better = await createBetterNameReader().catch((error) => { console.warn("Using the simpler name reader:", error); });
+  return async (...name) => {
+    if (!better) return readSimply(...name);
+    try {
+      return await better(...name);
+    } catch (error) {
+      console.warn("Using the simpler name reader:", error);
+      better = null;
+      return readSimply(...name);
+    }
+  };
+}
+async function createBetterNameReader() {
+  const worker = new Worker("/dashboard/auto/name_worker.js", { type: "module" }), waiting = new Map();
+  let nextId = 0, timer;
+  try {
+    await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("it took too long to load")), LONGEST_LOAD_MS);
+      worker.onerror = (event) => reject(new Error(event.message || "it couldn't start"));
+      worker.onmessage = ({ data }) => (data.ready ? resolve() : reject(new Error(data.failed)));
+    });
+  } catch (error) {
+    worker.terminate();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+  worker.onmessage = ({ data: { id, text, error } }) => {
+    const { resolve, reject } = waiting.get(id) || {};
+    waiting.delete(id);
+    if (error) reject?.(new Error(error));
+    else resolve?.(text);
+  };
+  return (name, repeat) => new Promise((resolve, reject) => {
+    const id = nextId++, late = setTimeout(() => { worker.terminate(); reject(new Error("it took too long to read a name")); }, LONGEST_READ_MS);
+    const done = (finish) => (value) => { clearTimeout(late); finish(value); };
+    waiting.set(id, { resolve: done(resolve), reject: done(reject) });
+    worker.postMessage({ id, name, repeat });
+  });
+}
+async function createSimpleNameReader() {
   const worker = await createWorker();
   await worker.setParameters({ tessedit_pageseg_mode: "7" });
   return async (name, repeat) => (await worker.recognize(nameCanvas(name, repeat).toDataURL())).data.text.trim();

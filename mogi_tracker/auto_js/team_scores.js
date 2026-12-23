@@ -180,7 +180,7 @@ export class TeamScores {
       }
       const [letter, times] = mostCommon(letters) || ["", 0];
       const taken = this.players.some((player) => player.tag === letter);
-      if (/^[A-Z0-9]$/.test(letter) && !taken && times * 2 > sum([...letters.values()])) this.renameTeam(tag, letter);
+      if (/^[\p{L}\p{N}]$/u.test(letter) && !taken && times * 2 > sum([...letters.values()])) this.renameTeam(tag, letter);
     }
   }
 
@@ -200,7 +200,7 @@ export class TeamScores {
 }
 
 // The picture of just the first letter, up to the gap after it if there is one.
-function firstLetter(picture) {
+export function firstLetter(picture) {
   const ink = Array.from({ length: LETTER_WIDTH }, (_, x) => {
     for (let y = 0; y < COMPARED_HEIGHT; y++) if (picture[y * WIDTH + x] > 0.3) return true;
     return false;
@@ -319,7 +319,7 @@ export function looksLikeTeams(scores) {
 }
 
 // How alike two pictures are, allowing for them being a couple of pixels apart.
-function alike(first, second, width = WIDTH) {
+export function alike(first, second, width = WIDTH) {
   const size = width * COMPARED_HEIGHT;
   let average = 0, squares = 0;
   for (let i = 0; i < size; i++) average += second[i] / size;

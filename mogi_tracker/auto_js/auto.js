@@ -28,10 +28,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   let sending = Promise.resolve();
   // Team scores, for 12p mogis: the mogi they're for, the latest race with a result, and what the overlay was last sent.
   let nameReader, scoresMogi = null, lastRace = null, sentTeams = "";
-  const scores = new TeamScores(async (...name) => {
-    nameReader ??= createNameReader().catch((error) => { nameReader = undefined; throw error; });
-    return (await nameReader)(...name);
-  });
+  const loadNameReader = () => (nameReader ??= createNameReader().catch((error) => { nameReader = undefined; throw error; }));
+  const scores = new TeamScores(async (...name) => (await loadNameReader())(...name));
   const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true });
 
   const reading = () => phase === "on" || phase === "still";
@@ -192,6 +190,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       const made = new Worker("/dashboard/auto/worker.js", { type: "module" });
       const onMessage = await createRaceReader({ map: onMap, track: onTrack, place: onPlace, results: onResults }, () => made.postMessage({ newMap: true }));
       worker = made;
+      loadNameReader().catch((error) => console.error(error));  // early, as the first time is a big download
       made.onmessage = ({ data }) => {
         if (worker !== made) return;
         if (data.type === "picture") onPicture(data.still);
