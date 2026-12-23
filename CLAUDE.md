@@ -173,7 +173,7 @@ same messages, each with its own database.
   control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`,
   except the admin page's. Requests that change data must also call `require_own_page` (Origin check). Mogi edits go
   through `edit_completed_mogi`, which checks the owner. The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
-- Auto mode: each user's key (`auto_keys`, only its hash stored, made on the dashboard) is the only access control on
+- Auto mode: each user's key (`auto_keys`, only its hash stored, for the PC program; the dashboard no longer shows them, but `/dashboard/api/auto_key` still works) is the only access control on
   `/auto/*`, so those routes may only add races to that user's own active mogi. Only admins can make one so far. Races it
   added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
   within 10 minutes correct it. They're posted in the mogi's `channel_id`. It's private for now, so it isn't in

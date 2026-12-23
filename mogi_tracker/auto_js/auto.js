@@ -327,13 +327,13 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   function statusHtml() {
     if (phase === "off" || phase === "starting") {
       return `<div class="panel"><h2>Add your races automatically</h2>
-        <p>This page watches your game through OBS and adds each race to your mogi. The video stays on your PC. Only the track and your place are sent.</p>
+        <p>This page watches your game through OBS and adds each race to your mogi.</p>
         <ol><li>In OBS, press the gear next to <b>Start Virtual Camera</b>.</li>
-        <li>Set the output type to <b>Source</b> and pick your game capture. Your stream overlays won't get in the way.</li>
+        <li>Set the output type to <b>Source</b> and pick your game capture so your stream overlays won't get in the way.</li>
         <li>Press <b>Start Virtual Camera</b>.</li></ol>
         ${problem ? `<p class="bad" role="alert">${esc(problem)}</p>` : ""}
         <div class="actions"><button class="save" data-auto-do="connect"${phase === "starting" ? " disabled" : ""}>${phase === "starting" ? "Connecting..." : "Connect OBS"}</button>
-        <span class="status">Works in Chrome and Edge, with the game in English.</span></div></div>`;
+        <span class="status">Works in Chrome and Edge, with English game language only.</span></div></div>`;
     }
     if (phase === "lost") {
       return `<div class="panel strip warn" role="alert"><b><span class="bad">●</span> OBS stopped sending video</b>

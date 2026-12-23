@@ -126,7 +126,6 @@ tr.detail td { padding: 6px 12px 14px; }
 .actions .save { background: var(--accent); color: #fff; }
 .actions button:disabled { opacity: .45; cursor: default; }
 .actions .delete { background: none; color: var(--bad); margin-left: auto; }
-.autokey { width: 100%; max-width: 480px; font-family: monospace; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 .automode > div:not(:empty) { margin-bottom: 12px; }
 .automode p { margin: 0 0 10px; }
 .automode ol { padding-left: 20px; line-height: 1.9; }
@@ -162,8 +161,6 @@ tr.detail td { padding: 6px 12px 14px; }
 .fix input[type=number] { width: 84px; }
 .automode label { display: block; margin-bottom: 10px; }
 .automode video { display: block; width: 100%; max-width: 420px; margin: 10px 0; border-radius: 8px; }
-.pcmode { margin-top: 24px; }
-.pcmode summary { color: var(--muted); cursor: pointer; margin-bottom: 10px; }
 .status { color: var(--muted); }
 #notice { margin: 0 0 12px; }
 #notice:empty { margin: 0; }
@@ -558,17 +555,6 @@ async function deleteMogi(tr, mogi) {
   $("notice").textContent = `Your ${date} mogi was deleted.`;
 }
 
-function autoPage(created, key) {
-  const actions = created
-    ? `<button data-auto="make">Replace key</button><button class="delete" data-auto="delete">Turn off</button>`
-    : `<button class="save" data-auto="make">Make a key</button>`;
-  const status = key
-    ? `<p class="status">Copy it now, because it's only shown once. Paste it after <code>BOT_KEY=</code> in <code>auto_mode/settings.env</code>, then restart auto mode.</p>
-       <p><input class="autokey" value="${esc(key)}" readonly aria-label="Your auto mode key"></p>`
-    : `<p class="status">${created ? `You have a key, made on ${shortDate(created)}. Replacing it stops the old one working.` : "You don't have a key yet."}</p>`;
-  return `<p>The older version runs on your PC instead of in the browser, and only does 12p. It needs a private key, which can only add races to your own mogi.</p>
-    ${status}<div class="actions">${key ? `<button class="save" data-auto="copy">Copy</button>` : ""}${actions}</div>`;
-}
 // Reads the game and adds races, even while other pages are open (see auto_js/auto.js). Loaded the first time it's needed.
 let autoMode;
 async function renderAuto() {
@@ -581,22 +567,7 @@ async function renderAuto() {
       onSaved: () => { refreshMe().catch(() => {}); },
     });
   }
-  if (!state.me.admin) return autoMode.html();
-  const [html, key] = await Promise.all([autoMode.html(), api("auto_key")]);
-  return `${html}<details class="pcmode"><summary>PC program</summary><div class="panel" id="pc-key">${autoPage(key.created)}</div></details>`;
-}
-async function changeAutoKey(action) {
-  if (action === "copy") {
-    const field = document.querySelector(".autokey");
-    field.select();
-    await navigator.clipboard.writeText(field.value);
-    $("notice").textContent = "Copied.";
-    return;
-  }
-  const made = await api("auto_key", { method: action === "make" ? "POST" : "DELETE" });
-  if (state.page !== "auto") return;
-  $("notice").textContent = action === "make" ? "Your new key is ready." : "Auto mode is off. Its key no longer works.";
-  $("pc-key").innerHTML = autoPage((await api("auto_key")).created, made.key);
+  return autoMode.html();
 }
 
 let renderToken = 0;
@@ -687,12 +658,6 @@ $("content").addEventListener("click", (event) => {
     const key = header.dataset.sort;
     state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : (key === "races" ? -1 : 1) };
     $("content").innerHTML = courseTable();
-    return;
-  }
-  const auto = event.target.closest("[data-auto]");
-  if (auto) {
-    auto.disabled = true;
-    changeAutoKey(auto.dataset.auto).catch(() => { $("notice").textContent = "That didn't work. Please try again."; }).finally(() => { auto.disabled = false; });
     return;
   }
   const link = event.target.closest("[data-open]");
