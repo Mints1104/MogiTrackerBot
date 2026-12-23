@@ -51,6 +51,24 @@ export class TeamScores {
     this.own = null;
     this.places = new Map();  // who finished where in the latest race
   }
+  // Everything so far as plain data, for `restore` to carry on from after the page is reloaded.
+  save() {
+    const { teamSize, settled, coloured, expected, own } = this;
+    return {
+      teamSize, settled, coloured, expected, own,
+      places: [...this.places],
+      races: this.races.map((points) => [...points]),
+      players: this.players.map(({ picture, readings, colours, racesRead, lastRace, tag }) => (
+        { picture: packed(picture), readings: [...readings], colours: [...colours], racesRead, lastRace, tag }
+      )),
+    };
+  }
+  restore({ players, races, places, ...rest }) {
+    Object.assign(this, rest, { places: new Map(places), races: races.map((points) => new Map(points)) });
+    this.players = players.map(({ picture, readings, colours, ...others }) => (
+      Object.assign(new Player(unpacked(picture)), others, { readings: new Map(readings), colours: new Map(colours) })
+    ));
+  }
   get couldHaveColours() {
     return this.teamSize === null || COLOURED_TEAM_SIZES.includes(this.teamSize);
   }
@@ -198,6 +216,10 @@ export class TeamScores {
     }
   }
 }
+
+// A picture as text, with a byte for each pixel.
+const packed = (picture) => btoa(String.fromCharCode(...Array.from(picture, (ink) => Math.round(ink * 255))));
+const unpacked = (text) => Float32Array.from(atob(text), (byte) => byte.charCodeAt(0) / 255);
 
 // The picture of just the first letter, up to the gap after it if there is one.
 export function firstLetter(picture) {

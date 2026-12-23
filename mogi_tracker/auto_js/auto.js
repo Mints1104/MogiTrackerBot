@@ -12,7 +12,10 @@ const RACE_MS = 180000;
 const SAME_RACE_MS = 60000;
 const FORMATS = [["", "Work it out"], [String(FREE_FOR_ALL), "FFA"], ["2", "2v2"], ["3", "3v3"], ["4", "4v4"], ["6", "6v6"]];
 const MAX_TAG = 8;
-const SOUND_KEY = "auto-sound";
+const SOUND_KEY = "auto-sound", TEAMS_KEY = "auto-teams";
+// No race is this short, so results this soon after the last ones are the same ones, seen again after
+// reloading or reconnecting.
+const SHORTEST_RACE_MS = 30000;
 
 // `tools` are the dashboard's own helpers, and `isOpen` says whether this page is the one showing.
 export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen, onSaved }) {
@@ -28,6 +31,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   let sending = Promise.resolve();
   // Team scores, for 12p mogis: the mogi they're for, the latest race with a result, and what the overlay was last sent.
   let nameReader, scoresMogi = null, lastRace = null, sentTeams = "";
+  // Whether the scores from before a reload have been looked for, and when the latest race was added to them.
+  let lookedForSaved = false, addedAt = 0;
   const loadNameReader = () => (nameReader ??= createNameReader().catch((error) => { nameReader = undefined; throw error; }));
   const scores = new TeamScores(async (...name) => (await loadNameReader())(...name));
   const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true });
@@ -122,6 +127,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (added && found) playedMogi = found.id;
     const changed = added || JSON.stringify(found) !== JSON.stringify(mogi);
     mogi = found;
+    if (!lookedForSaved) restoreTeams();
     if (!changed) return;
     draw("main");
     draw("status");
@@ -137,12 +143,39 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       if (race.refused) return;
       await refresh().catch(() => {});
       if (mogi?.gamemode !== 12) return;
+      if (scoresMogi === mogi.id && Date.now() - addedAt < SHORTEST_RACE_MS) return;
       if (scoresMogi !== mogi.id) scores.reset();
       scoresMogi = mogi.id;
       await scores.addRace(pictures, place);
+      addedAt = Date.now();
+      saveTeams();
       await shareTeams();
     }).catch((error) => console.error(error));
     return sending;
+  }
+  // The scores are kept in this browser, because they have pictures of the players' names, so reloading the page doesn't
+  // lose them.
+  function saveTeams() {
+    try {
+      localStorage.setItem(TEAMS_KEY, JSON.stringify({ mogi: scoresMogi, addedAt, scores: scores.save() }));
+    } catch (error) {
+      console.warn("Couldn't keep the team scores:", error);
+    }
+  }
+  function restoreTeams() {
+    lookedForSaved = true;
+    try {
+      const saved = JSON.parse(localStorage.getItem(TEAMS_KEY));
+      if (!saved) return;
+      if (!mogi?.active || saved.mogi !== mogi.id) return localStorage.removeItem(TEAMS_KEY);
+      scores.restore(saved.scores);
+      scoresMogi = saved.mogi;
+      addedAt = saved.addedAt;
+    } catch (error) {
+      console.warn("Couldn't bring back the team scores:", error);
+      scores.reset();
+      localStorage.removeItem(TEAMS_KEY);
+    }
   }
   const teamsShown = () => mogi && mogi.id === scoresMogi && scores.races.length > 0;
   // Races in the mogi whose results this page didn't see. The teams' points would be short, so the overlay hides them.
@@ -158,6 +191,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     sentTeams = body;
   }
   const changeTeams = () => {
+    if (teamsShown()) saveTeams();
     draw("teams");
     sending = sending.then(shareTeams).catch((error) => console.error(error));
   };

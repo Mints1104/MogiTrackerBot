@@ -20,14 +20,20 @@ NODE = shutil.which("node")
 SCRIPT = """
 import { readFileSync } from "node:fs";
 const { TeamScores } = await import(process.argv[1]);
-const { size, races } = JSON.parse(readFileSync(0));
+const { size, races, reload } = JSON.parse(readFileSync(0));
 let texts;
-const scores = new TeamScores(async () => texts.shift());
+const start = () => new TeamScores(async () => texts.shift());
+let scores = start();
 scores.teamSize = size;
 const out = [];
 for (const race of races) {
   texts = race.texts;
   const rows = race.rows.map(({ name, colour }) => ({ name: new Float32Array(new Uint8Array(Buffer.from(name, "base64")).buffer), colour }));
+  if (reload) {
+    const saved = JSON.stringify(scores.save());
+    scores = start();
+    scores.restore(JSON.parse(saved));
+  }
   await scores.addRace([rows, rows, rows], race.place);
   out.push(scores.teams());
 }
@@ -42,11 +48,11 @@ def picture(row: ResultsRow) -> dict[str, str | None]:
     return {"name": base64.b64encode(row.name.astype("<f4").tobytes()).decode(), "colour": row.colour}
 
 
-def run_page(size: int | None, races: list[dict]) -> list:
-    """The teams after each race, from the page's script."""
+def run_page(size: int | None, races: list[dict], reload: bool = False) -> list:
+    """The teams after each race, from the page's script. `reload` saves and restores the scores before each one."""
     done = subprocess.run(
         [NODE, "--input-type=module", "-e", SCRIPT, Path(AUTO_JS / "team_scores.js").as_uri()],
-        input=json.dumps({"size": size, "races": races}), capture_output=True, encoding="utf-8", timeout=60,
+        input=json.dumps({"size": size, "races": races, "reload": reload}), capture_output=True, encoding="utf-8", timeout=60,
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
@@ -84,6 +90,7 @@ def test_the_page_scores_teams_like_the_pc_program(
         races.append({"place": place, "texts": [*texts], "rows": [picture(row) for row in rows]})
 
     assert run_page(size, races) == expected
+    assert run_page(size, races, reload=True) == expected
     assert all((teams is not None) == settles for teams in expected)
 
 
