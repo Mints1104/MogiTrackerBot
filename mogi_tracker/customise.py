@@ -23,7 +23,6 @@ CUSTOMISE_PAGE = r"""<!doctype html>
   .stage.compact #preview { aspect-ratio: 1920 / 280; margin-top: 0; }
   #teams-preview { width: 320px; min-width: 0; aspect-ratio: 420 / 450; margin: 16px 16px 0; }
   #teams-preview[hidden] { display: none; }
-  .note { margin: 8px 0 0; padding-bottom: 12px; border-bottom: 1px solid #30343b; color: #a7abb3; font-size: 14px; }
   .controls { max-width: 640px; margin: 16px auto 0; }
   fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
   .row {
@@ -49,8 +48,19 @@ CUSTOMISE_PAGE = r"""<!doctype html>
   #save { background: #8ab4ff; border-color: #8ab4ff; color: #10203d; font-weight: 600; }
   fieldset:disabled { opacity: 0.5; }
   #status { min-height: 24px; margin: 12px 0 0; color: #c9ccd1; }
-  .hint { margin: 12px 0 0; color: #a7abb3; font-size: 14px; }
-  #copy, .link { padding: 0; border: 0; border-radius: 2px; color: #8ab4ff; text-decoration: underline; }
+  .links { margin-top: 16px; padding: 16px 18px 4px; border: 1px solid #30343b; border-radius: 12px; background: #1d2026; }
+  .links h2 { margin: 0 0 12px; font-size: 18px; }
+  .link-row {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+    padding: 14px 0; border-top: 1px solid #30343b; color: #a7abb3; font-size: 14px;
+  }
+  .link-row[hidden] { display: none; }
+  .link-row h3 { margin: 0; color: #f2f3f5; font-size: 16px; }
+  .link-row b { color: #f2f3f5; }
+  .link-row p { margin: 0; }
+  .link-row button { min-width: 120px; border-color: #8ab4ff; color: #8ab4ff; font-size: 16px; }
+  .links .tip { margin: 0; padding: 12px 0; border-top: 1px solid #30343b; color: #a7abb3; font-size: 14px; }
+  #copy-status { color: #c9ccd1; }
   #status.error { color: #ff9a9a; }
 </style>
 </head>
@@ -95,8 +105,6 @@ CUSTOMISE_PAGE = r"""<!doctype html>
             <label><input type="radio" name="teams" value="full" autocomplete="off">Full</label>
           </div>
         </div>
-        <p class="note" id="compact-note" hidden>Compact needs a taller source. In OBS, set the browser source to 1920 × 280 (2560 × 374 for 1440p) and keep its bottom edge where it was.</p>
-        <p class="note" id="full-note" hidden>Full goes in its own browser source, so you can put it anywhere. Add one that's 420 × 450 with <button type="button" class="link" id="copy-teams">this link</button>, which ends in ?teams. <span id="copy-teams-status" role="status"></span></p>
       </div>
       <div class="actions">
         <button type="button" id="save">Save</button>
@@ -104,8 +112,25 @@ CUSTOMISE_PAGE = r"""<!doctype html>
       </div>
     </fieldset>
     <p id="status" role="status">Loading your settings…</p>
-    <p class="hint">OBS not changing? Refresh the browser source, and remove anything after the ? in its URL.<br>
-      Or simply <button type="button" id="copy">copy link</button> and replace! <span id="copy-status" role="status"></span></p>
+    <section class="links" aria-labelledby="links-label">
+      <h2 id="links-label">OBS links</h2>
+      <div class="link-row">
+        <div>
+          <h3>Race bar</h3>
+          <p id="bar-size"><b>1920 × 200</b> (1440p: 2560 × 267)</p>
+          <p id="compact-size" hidden><b>1920 × 280</b> (1440p: 2560 × 374)<br>Taller than before, so resize it in OBS</p>
+        </div>
+        <button type="button" id="copy" aria-label="Copy race bar link">Copy link</button>
+      </div>
+      <div class="link-row" id="teams-link" hidden>
+        <div>
+          <h3>Team table</h3>
+          <p><b>420 × 450</b> (1440p: 560 × 600)<br>Add this as a new browser source</p>
+        </div>
+        <button type="button" id="copy-teams" aria-label="Copy team table link">Copy link</button>
+      </div>
+      <p class="tip">Not updating? Refresh the source in OBS. <span id="copy-status" role="status"></span></p>
+    </section>
   </div>
 </main>
 <script>
@@ -129,8 +154,9 @@ function showLook() {
   byId("opacity-value").textContent = byId("opacity").value + "%";
   byId("points").checked = look.show_points;
   document.querySelector(`input[name=teams][value=${look.teams}]`).checked = true;
-  byId("compact-note").hidden = look.teams !== "compact";
-  byId("full-note").hidden = teamsPreview.hidden = look.teams !== "full";
+  byId("bar-size").hidden = look.teams === "compact";
+  byId("compact-size").hidden = look.teams !== "compact";
+  byId("teams-link").hidden = teamsPreview.hidden = look.teams !== "full";
   byId("stage").classList.toggle("compact", look.teams === "compact");
   sendLook();
 }
@@ -178,7 +204,7 @@ byId("save").addEventListener("click", async () => {
   byId("save").disabled = false;
 });
 
-async function copyText(text) {
+async function copyText(text, button) {
   // Browsers only offer navigator.clipboard over https or on localhost, and the bot is served over http.
   if (navigator.clipboard) return navigator.clipboard.writeText(text);
   const box = document.createElement("textarea");
@@ -189,27 +215,26 @@ async function copyText(text) {
   box.select();
   const copied = document.execCommand("copy");
   box.remove();
-  byId("copy").focus();
+  button.focus();
   if (!copied) throw new Error("copy failed");
 }
 
-byId("copy").addEventListener("click", async () => {
-  try {
-    await copyText(location.origin + overlayPath);
-    byId("copy-status").textContent = "Copied. Paste it as the URL in OBS.";
-  } catch (error) {
-    byId("copy-status").textContent = "Couldn't copy. Run /overlay in Discord to get the link.";
-  }
-});
-
-byId("copy-teams").addEventListener("click", async () => {
-  try {
-    await copyText(location.origin + overlayPath + "?teams");
-    byId("copy-teams-status").textContent = "Copied.";
-  } catch (error) {
-    byId("copy-teams-status").textContent = "Couldn't copy. Add ?teams to the end of your overlay link.";
-  }
-});
+function setUpCopy(button, ending) {
+  let timer;
+  button.addEventListener("click", async () => {
+    try {
+      await copyText(location.origin + overlayPath + ending, button);
+      byId("copy-status").textContent = "";
+      button.textContent = "Copied";
+      clearTimeout(timer);
+      timer = setTimeout(() => { button.textContent = "Copy link"; }, 2000);
+    } catch (error) {
+      byId("copy-status").textContent = `Couldn't copy. Run /overlay in Discord to get the link${ending && `, then add ${ending} to the end`}.`;
+    }
+  });
+}
+setUpCopy(byId("copy"), "");
+setUpCopy(byId("copy-teams"), "?teams");
 
 async function load() {
   try {
