@@ -30,6 +30,9 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   `dashboard_page.py` holds its HTML/JS. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
 - `mogi_tracker/auto_races.py` — takes races from auto mode at `/auto/race` on the overlay server; the bot saves and posts
   them (`MogiTrackerBot.add_auto_race`).
+- `mogi_tracker/auto_js/` — the dashboard's Auto mode page (`/dashboard#auto`): reads OBS's virtual camera in Chrome or
+  Edge. `worker.js` looks at the pictures, `race_reader.js` turns them into races, `teams.js` works out team scores, and
+  `auto.js` draws the page and sends everything.
 - `mogi_tracker/errors.py` — `save_error`, which keeps errors in `error_log` for the admin page.
 - `mogi_tracker/admin.py` — data for the owner's admin page (`/dashboard/admin`): everyone's activity, with names and
   servers from the bot (`AdminSource`). `admin_page.py` holds its HTML/JS; `dashboard.py` serves both. On only when
@@ -175,6 +178,14 @@ same messages, each with its own database.
   added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
   within 10 minutes correct it. They're posted in the mogi's `channel_id`. It's private for now, so it isn't in
   `HELP_COMMANDS`, the README or the docs.
+- The Auto mode page sends races to `/dashboard/api/auto/race` with the login session, so it needs no key. Its reading
+  rules are copies of `auto_mode/`'s, and its track and route lists are checked by `tests/test_auto_page.py`: change both
+  together. It loads tesseract.js from jsDelivr with pinned hashes (`track_reader.js`), which must be redone when the
+  version changes.
+- Team scores (12p only) come from the Auto mode page as tags and points only: players' names must never be sent. They're
+  kept in `team_scores` and shown by the overlay (`OverlayLook.teams`: off, compact, or full in its own `?teams` source).
+  The overlay hides them once they're over a race behind. `teams.js` is a port of `auto_mode/teams.py`, checked by
+  `tests/test_auto_page_teams.py` (needs Node.js): change both together. The customise page only offers them to admins.
 - Errors: anything that catches and logs an unexpected error should also call `save_error`. Its `source` is shown on the
   admin page, so keep tokens and typed text out of it (web requests use the route's pattern, since real overlay paths
   hold the token). Repeats count up on one row; rows go after 30 days, and only the newest 500 are kept.
@@ -189,7 +200,7 @@ same messages, each with its own database.
 
 The bot runs as the `mogitracker` systemd service on an Oracle Cloud VM (see `DEPLOY_ORACLE.md`).
 Deploy with `scripts/deploy.py` (full command in `CLAUDE.local.md`). It runs the tests, copies `bot.py`,
-`mogi_tracker/*.py` and `requirements.txt`, restarts the bot, and puts the old version back if it doesn't log
+`mogi_tracker/*.py`, `mogi_tracker/auto_js/*.js` and `requirements.txt`, restarts the bot, and puts the old version back if it doesn't log
 in. It refuses while someone is mid-mogi. Other files (`scripts/`, `deploy/`) need copying with `scp`.
 
 **The bot is sandboxed in production** (`deploy/hardening.conf`, installed as a `mogitracker.service.d` drop-in).

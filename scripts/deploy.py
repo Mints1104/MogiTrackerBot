@@ -2,8 +2,8 @@
 
     .venv/Scripts/python.exe scripts/deploy.py --remote opc@HOST --key PATH_TO_KEY [--dry-run]
 
-Runs the tests, then copies over bot.py, mogi_tracker/*.py and requirements.txt where they differ from
-the server's, and restarts the bot. It stops if:
+Runs the tests, then copies over bot.py, mogi_tracker/*.py, mogi_tracker/auto_js/*.js and requirements.txt where
+they differ from the server's, and restarts the bot. It stops if:
   - someone has started a mogi or logged a race in the last 30 minutes (--even-if-busy overrides this)
   - the server's copy of a file was never in git, so deploying would lose changes (--force overrides this;
     also needed after deploying something you haven't committed)
@@ -25,7 +25,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PATTERNS = ["bot.py", "mogi_tracker/*.py", "requirements.txt"]
+PATTERNS = ["bot.py", "mogi_tracker/*.py", "mogi_tracker/auto_js/*.js", "requirements.txt"]
 TEST_TEMP = ROOT / ".pytest_tmp"
 
 # Exits 3 if the bot is busy, 1 if the new version was rolled back. $1 app folder, $2 service,

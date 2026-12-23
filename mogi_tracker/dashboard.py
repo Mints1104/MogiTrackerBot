@@ -9,6 +9,7 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -18,6 +19,7 @@ from aiohttp import web
 
 from mogi_tracker.admin import AdminData, AdminSource
 from mogi_tracker.admin_page import ADMIN_PAGE
+from mogi_tracker.auto_races import OnAutoRace, parse_auto_race, parse_team_scores
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.dashboard_page import DASHBOARD_PAGE
 from mogi_tracker.database import (
@@ -54,6 +56,7 @@ RECENT_MOGIS_SHOWN = 5
 # Names in command_usage, next to the bot's commands.
 WEB_EDIT = "web:edit mogi"
 WEB_DELETE = "web:delete mogi"
+AUTO_JS = Path(__file__).with_name("auto_js")
 MONTH_PATTERN = re.compile(r"20[0-9]{2}-(0[1-9]|1[0-2])")
 # Every track and route a race can be changed to, by abbreviation.
 COURSE_NAMES = {
@@ -313,6 +316,30 @@ def build_mogi(db: Database, user_id: int, mogi_id: int) -> dict[str, Any] | Non
     }
 
 
+def build_auto_mogi(db: Database, user_id: int) -> dict[str, Any] | None:
+    """The user's active mogi, or their latest finished one, and which races auto mode added."""
+    record = db.get_overlay_mogi(user_id)
+    if record is None:
+        return None
+    added = db.get_auto_race_numbers(record.mogi_id)
+    return {
+        "id": record.mogi_id,
+        "gamemode": record.gamemode,
+        "active": record.status == STATUS_ACTIVE,
+        "races": [
+            {
+                "number": entry.race_number,
+                "abbr": entry.track_abbr,
+                "name": entry.track_name,
+                "placement": entry.placement,
+                "points": placement_points(record.gamemode, entry.placement),
+                "auto": entry.race_number in added,
+            }
+            for entry in db.list_entries(record.mogi_id)
+        ],
+    }
+
+
 def parse_race_changes(body: Any, gamemode: int) -> list[RaceChange]:
     """The edited races from a request body, {"races": [{"number", "placement", "abbr"?}]}. `abbr` is only
     there when the track changed. Raises ValueError if anything is off."""
@@ -343,6 +370,7 @@ def add_dashboard_routes(
     settings: OverlaySettings,
     fetch_user: FetchUser | None = None,
     admin_source: AdminSource | None = None,
+    on_auto_race: OnAutoRace | None = None,
 ) -> None:
     """Adds /dashboard, and /dashboard/admin when there's an `admin_source` and ADMIN_USER_IDS is set."""
     fetch = fetch_user or discord_fetcher(settings)
@@ -569,6 +597,38 @@ def add_dashboard_routes(
         db.delete_auto_key(session.user_id)
         return web.json_response({"created": None}, headers=NO_STORE)
 
+    async def auto_file(request: web.Request) -> web.Response:
+        """The Auto mode page's scripts."""
+        path = AUTO_JS / f"{request.match_info['name']}.js"
+        if not path.is_file():
+            raise web.HTTPNotFound()
+        text = path.read_text(encoding="utf-8")
+        return web.Response(text=text, content_type="text/javascript", headers=NO_STORE)
+
+    async def auto_mogi(request: web.Request) -> web.Response:
+        session = require_auto_user(request)
+        return web.json_response({"mogi": build_auto_mogi(db, session.user_id)}, headers=NO_STORE)
+
+    async def auto_race(request: web.Request) -> web.Response:
+        session = require_auto_user(request)
+        require_own_page(request)
+        try:
+            race = parse_auto_race(await request.json())
+        except (ValueError, LookupError, RecursionError) as error:  # malformed JSON, unknown charset, absurd nesting
+            raise web.HTTPBadRequest(text=str(error))
+        return web.json_response(await on_auto_race(session.user_id, race), headers=NO_STORE)
+
+    async def auto_teams(request: web.Request) -> web.Response:
+        session = require_auto_user(request)
+        require_own_page(request)
+        try:
+            mogi_id, races, teams = parse_team_scores(await request.json())
+        except (ValueError, LookupError, RecursionError) as error:
+            raise web.HTTPBadRequest(text=str(error))
+        if not db.set_team_scores(session.user_id, mogi_id, races, teams):
+            raise web.HTTPNotFound()
+        return web.json_response({"saved": teams is not None}, headers=NO_STORE)
+
     app.router.add_get(COOKIE_PATH, page)
     app.router.add_get(f"{COOKIE_PATH}/", to_dashboard)
     app.router.add_get(f"{COOKIE_PATH}/login", login)
@@ -585,6 +645,11 @@ def add_dashboard_routes(
         app.router.add_get(f"{COOKIE_PATH}/api/auto_key", auto_key)
         app.router.add_post(f"{COOKIE_PATH}/api/auto_key", make_auto_key)
         app.router.add_delete(f"{COOKIE_PATH}/api/auto_key", delete_auto_key)
+        app.router.add_get(COOKIE_PATH + "/auto/{name:[a-z_]+}.js", auto_file)
+        app.router.add_get(f"{COOKIE_PATH}/api/auto/mogi", auto_mogi)
+        app.router.add_post(f"{COOKIE_PATH}/api/auto/teams", auto_teams)
+        if on_auto_race is not None:
+            app.router.add_post(f"{COOKIE_PATH}/api/auto/race", auto_race)
     # 18 digits at most, so the ID always fits in an SQLite integer.
     mogi_path = COOKIE_PATH + "/api/mogi/{mogi_id:[0-9]{1,18}}"
     app.router.add_get(mogi_path, mogi)

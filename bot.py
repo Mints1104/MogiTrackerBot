@@ -19,7 +19,7 @@ from discord.ext import tasks
 from dotenv import load_dotenv
 
 from mogi_tracker.admin import AdminSource, UserName
-from mogi_tracker.auto_races import AUTO_GAMEMODE, AUTO_RACE, AutoRace
+from mogi_tracker.auto_races import AUTO_RACE, AutoRace
 from mogi_tracker.charts import render_mogi_history_chart, render_track_history_chart
 from mogi_tracker.config import OverlaySettings, load_settings
 from mogi_tracker.database import (
@@ -2128,14 +2128,14 @@ class MogiTrackerBot(discord.Client):
         """Save a race sent by auto mode and post it where the mogi was started. Returns the answer auto mode shows in
         its window."""
         result = self.db.add_auto_race(
-            user_id, AUTO_GAMEMODE, race.race_id, race.track_abbr, race.placement, race.started_ago, race.finished_ago
+            user_id, race.gamemode, race.race_id, race.track_abbr, race.placement, race.started_ago, race.finished_ago
         )
         if result.status != "saved":
-            return {"status": result.status, "message": auto_race_message(result, race.placement)}
+            return {"status": result.status, "message": auto_race_message(result, race)}
 
         replies = self.race_added(result.mogi, result.entry)
         self.count_command_use(AUTO_RACE, user_id)
-        message = auto_race_message(result, race.placement)
+        message = auto_race_message(result, race)
         if not await self.post_auto_race(user_id, result.mogi, replies):
             message += " It couldn't post in the channel where you started the mogi, though."
         return {"status": result.status, "message": message}
@@ -2207,17 +2207,17 @@ class MogiTrackerBot(discord.Client):
         )
 
 
-def auto_race_message(result: AutoRaceResult, placement: int) -> str:
+def auto_race_message(result: AutoRaceResult, race: AutoRace) -> str:
     """What auto mode shows in its window about a race it sent."""
     if result.status == "no_mogi":
         return "Not added: you have no mogi running. Run /mogi_start in Discord, then type this race there."
     if result.status == "wrong_gamemode":
-        return "Not added: your current mogi is 24p, and auto mode only works in 12p."
+        return f"Not added: your current mogi is {result.mogi.gamemode}p, and this race was {race.gamemode}p."
     if result.status == "too_old":
         return "Not added: this race finished before you started your current mogi."
     number, saved = result.entry.race_number, result.entry.placement
     if result.status == "typed":
-        if saved == placement:
+        if saved == race.placement:
             return f"You already typed this as race {number}."
         return f"You already typed this as race {number}, in {ordinal(saved)}, so that was kept."
     return f"Added to your mogi as race {number}."

@@ -92,6 +92,7 @@ def test_finds_the_map_label_at_both_heights(top: int) -> None:
         ("Desert Hills z", None),
         ("The course has been selected!", None),
         ("", None),
+        ("SNES Ghost Valley 2 |", "Ghost Valley 2"),
     ],
 )
 def test_matches_misread_names_but_never_guesses_the_number(text: str, track: str | None) -> None:

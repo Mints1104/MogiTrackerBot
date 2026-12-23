@@ -1,0 +1,156 @@
+"""The dashboard's Auto mode page: its web requests, and the lists its scripts copy from the Python code."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from auto_mode.recognise import SNES_COURSES
+from auto_mode.watch import UK_NAMES
+from mogi_tracker.auto_races import AutoRace
+from mogi_tracker.dashboard import AUTO_JS, DiscordUser, add_dashboard_routes
+from mogi_tracker.database import TRACK_SEED, Database
+from mogi_tracker.overlay import create_overlay_app
+from mogi_tracker.routes import ROUTES_BY_DESTINATION
+from tests.test_admin import make_source
+from tests.test_dashboard import OTHER, SETTINGS, USER, build_db, log_in
+
+RACE = {"id": "a" * 32, "gamemode": 24, "track": "Boo Cinema → Acorn Heights", "placement": 21, "started_ago": 150, "finished_ago": 1}
+NAMES = dict(TRACK_SEED)
+
+
+def run(db: Database, scenario: Any, admin: int = USER) -> AsyncMock:
+    async def save(user_id: int, race: AutoRace) -> dict[str, Any]:
+        db.add_auto_race(user_id, race.gamemode, race.race_id, race.track_abbr, race.placement, race.started_ago, race.finished_ago)
+        return {"status": "saved", "message": "Added."}
+
+    async def fetch_user(code: str) -> DiscordUser:
+        return DiscordUser(USER, "Racer", None)
+
+    on_race = AsyncMock(side_effect=save)
+
+    async def main() -> None:
+        app = create_overlay_app(db, "")
+        settings = replace(SETTINGS, admin_user_ids=frozenset({admin}))
+        add_dashboard_routes(app, db, settings, fetch_user, make_source(), on_race)
+        async with TestClient(TestServer(app)) as client:
+            await scenario(client, {"Origin": str(client.make_url("/")).rstrip("/")})
+
+    asyncio.run(main())
+    return on_race
+
+
+def test_the_page_adds_races_to_its_own_users_mogi(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 24)
+    others, _ = db.create_mogi_or_get_active(0, OTHER, 24)
+    db.add_race_entry(mogi_id, "FO", 5)
+
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        # It finished after the mogi started, which was just now.
+        answer = await client.post("/dashboard/api/auto/race", json={**RACE, "finished_ago": 0, "started_ago": 0}, headers=page)
+        assert (await answer.json())["status"] == "saved"
+        mogi = (await (await client.get("/dashboard/api/auto/mogi")).json())["mogi"]
+        assert (mogi["id"], mogi["gamemode"], mogi["active"]) == (mogi_id, 24, True)
+        assert [(race["abbr"], race["placement"], race["points"], race["auto"]) for race in mogi["races"]] == [
+            ("FO", 5, 9, False),
+            ("BCi→AH", 21, 3, True),
+        ]
+        db.stop_mogi(mogi_id)
+        assert (await (await client.get("/dashboard/api/auto/mogi")).json())["mogi"]["active"] is False
+
+    on_race = run(db, scenario)
+    assert on_race.await_args.args[0] == USER
+    assert db.list_entries(others) == []
+
+
+def test_a_race_needs_the_owners_login_and_page(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    path = "/dashboard/api/auto/race"
+
+    async def owner(client: TestClient, page: dict[str, str]) -> None:
+        assert (await client.post(path, json=RACE, headers=page)).status == 401
+        assert (await client.get("/dashboard/api/auto/mogi")).status == 401
+        await log_in(client)
+        assert (await client.post(path, json=RACE)).status == 403
+        assert (await client.post(path, json=RACE, headers={"Origin": "https://evil.example"})).status == 403
+        assert (await client.post(path, json={**RACE, "placement": 25}, headers=page)).status == 400
+        assert (await client.post(path, data="{", headers=page)).status == 400
+        assert (await (await client.get("/dashboard/api/auto/mogi")).json()) == {"mogi": None}
+
+    async def someone_else(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        assert (await client.post(path, json=RACE, headers=page)).status == 404
+        assert (await client.get("/dashboard/api/auto/mogi")).status == 404
+
+    run(db, owner).assert_not_awaited()
+    run(db, someone_else, admin=OTHER).assert_not_awaited()
+
+
+def test_team_scores_go_to_the_users_own_mogi(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    others, _ = db.create_mogi_or_get_active(0, OTHER, 12)
+    path = "/dashboard/api/auto/teams"
+    ours, theirs = {"tag": "M", "points": 14, "own": True}, {"tag": "D", "points": 20, "own": False}
+    body = {"mogi": mogi_id, "races": 1, "teams": [ours, theirs]}
+    bad = [
+        [], {}, {**body, "mogi": True}, {**body, "races": 13}, {**body, "teams": [ours]}, {**body, "teams": [ours, ours]},
+        {**body, "teams": [theirs, theirs]}, {**body, "teams": [ours, {**theirs, "tag": "x" * 9}]},
+        {**body, "teams": [ours, {**theirs, "points": "20"}]}, {**body, "teams": [theirs] * 6 + [ours]},
+    ]
+
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        assert (await client.post(path, json=body, headers=page)).status == 401
+        await log_in(client)
+        assert (await client.post(path, json=body)).status == 403
+        for data in bad:
+            assert (await client.post(path, json=data, headers=page)).status == 400, data
+        assert (await client.post(path, json={**body, "mogi": others}, headers=page)).status == 404
+        assert (await client.post(path, json=body, headers=page)).status == 200
+        assert db.get_team_scores(mogi_id) == (1, [theirs, ours])
+        assert (await client.post(path, json={**body, "teams": None}, headers=page)).status == 200
+        assert db.get_team_scores(mogi_id) is None
+
+    async def someone_else(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        assert (await client.post(path, json=body, headers=page)).status == 404
+
+    run(db, scenario)
+    run(db, someone_else, admin=OTHER)
+
+
+def test_scripts_are_served_as_javascript(tmp_path: Path) -> None:
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        for file in AUTO_JS.glob("*.js"):
+            response = await client.get(f"/dashboard/auto/{file.name}")
+            # Browsers refuse to run scripts sent as anything else.
+            assert response.status == 200 and response.content_type == "text/javascript"
+        for missing in ("nothing.js", "..%2Fdashboard.py", "auto"):
+            assert (await client.get(f"/dashboard/auto/{missing}")).status == 404
+
+    run(build_db(tmp_path), scenario)
+
+
+def js_value(file: str, name: str) -> Any:
+    """A constant list or object from one of the scripts, which are written as JSON apart from trailing commas."""
+    text = (AUTO_JS / file).read_text(encoding="utf-8")
+    found = re.search(rf"const {name} = (.*?);\n", text, re.DOTALL).group(1)
+    return json.loads(re.sub(r",(\s*[}\]])", r"\1", found))
+
+
+def test_the_scripts_know_every_track_and_route() -> None:
+    assert set(js_value("tracks.js", "TRACK_NAMES")) == set(NAMES.values())
+    assert js_value("tracks.js", "UK_NAMES") == UK_NAMES
+    assert js_value("tracks.js", "SNES_COURSES") == list(SNES_COURSES)
+    routes = {NAMES[end]: {NAMES[start] for start in starts} for end, starts in ROUTES_BY_DESTINATION.items()}
+    assert {end: set(starts) for end, starts in js_value("routes.js", "STARTS").items()} == routes
+    assert set(js_value("routes.js", "SPOTS")) == {name for end, starts in routes.items() for name in {end, *starts}}

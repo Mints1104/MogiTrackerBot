@@ -1,0 +1,188 @@
+// The reading rules from auto_mode/recognise.py, for the browser. A picture is 1280x720 RGBA, as canvas gives it.
+// Keep the numbers the same as there: they're explained in that file. Places below 12th and routes are only here so far.
+const WIDTH = 1280;
+const FIRST_ROW_Y = 52, ROW_HEIGHT = 51.4, ROW_TOLERANCE = 0.12;
+const NAMES = [850, 1006], PLAIN = [1050, 1084], TOTALS = [1172, 1214];
+const TEAM_HUES = { Red: [350, 374], Yellow: [30, 52], Green: [150, 175], Blue: [208, 232] };
+const TEAM_ROWS_NEEDED = 8;
+// In 24p, a player who's 13th or lower gets an extra row under the first 12, with their real place on it.
+export const EXTRA_ROW = 13;
+export const EXTRA_ROW_NUMBER = { left: 735, top: 650, width: 65, height: 38 };
+export const LABEL = { tops: [236, 212], height: 28, left: 840, right: 1172 };
+
+// Python rounds halves to the nearest even number.
+function round(value) {
+  const whole = Math.floor(value);
+  return value - whole === 0.5 ? whole + (whole % 2) : Math.round(value);
+}
+function median(values) {
+  const sorted = Float64Array.from(values).sort(), half = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
+}
+// Calls use(red, green, blue) for every pixel in the area, whose bottom and right edges aren't included.
+function each(data, top, bottom, [left, right], use) {
+  for (let y = top; y < bottom; y++) {
+    for (let i = (y * WIDTH + left) * 4, end = (y * WIDTH + right) * 4; i < end; i += 4) use(data[i], data[i + 1], data[i + 2]);
+  }
+}
+
+// 1 to 12, or EXTRA_ROW for 13th or lower.
+export function findPlace(data, teamColours = true) {
+  return (teamColours ? findTeamPlace(data) : null) || findYellowPlace(data);
+}
+
+function findTeamPlace(data) {
+  const own = [], colours = [];
+  let named = 0;
+  for (let place = 1; place <= 12; place++) {
+    const middle = round(FIRST_ROW_Y + ROW_HEIGHT * (place - 1)), top = middle - 10, bottom = middle + 11;
+    const colour = teamColour(data, top, bottom);
+    if (!colour) continue;
+    colours.push(colour);
+    if (hasDarkLetters(data, top, bottom)) named++;
+    if (whiteShare(data, top, bottom, TOTALS) > 0.04 && whiteShare(data, top, bottom, NAMES) > 0.015) own.push(place);
+  }
+  if (own.length !== 1 || colours.length < TEAM_ROWS_NEEDED || new Set(colours).size < 2 || named < TEAM_ROWS_NEEDED - 2) return null;
+  return own[0];
+}
+
+function hasDarkLetters(data, top, bottom) {
+  const brightness = [];
+  each(data, top, bottom, NAMES, (r, g, b) => brightness.push((r + g + b) / 3));
+  const limit = median(brightness) * 0.8;
+  const dark = brightness.filter((value) => value < limit).length / brightness.length;
+  return dark > 0.01 && dark < 0.6;
+}
+
+function teamColour(data, top, bottom) {
+  const parts = [[], [], []];
+  each(data, top, bottom, PLAIN, (r, g, b) => { parts[0].push(r); parts[1].push(g); parts[2].push(b); });
+  for (const part of parts) {
+    const mean = part.reduce((sum, value) => sum + value, 0) / part.length;
+    if (Math.sqrt(part.reduce((sum, value) => sum + (value - mean) ** 2, 0) / part.length) > 20) return null;
+  }
+  const [r, g, b] = parts.map(median), high = Math.max(r, g, b), range = high - Math.min(r, g, b);
+  if (!high || range / high <= 0.5) return null;
+  const sector = high === r ? (g - b) / range : high === g ? 2 + (b - r) / range : 4 + (r - g) / range;
+  const degrees = (sector * 60 + 360) % 360;
+  for (const [name, [low, top]] of Object.entries(TEAM_HUES)) {
+    if ((low <= degrees && degrees <= top) || (low <= degrees + 360 && degrees + 360 <= top)) return name;
+  }
+  return null;
+}
+
+function whiteShare(data, top, bottom, columns) {
+  let white = 0;
+  each(data, top, bottom, columns, (r, g, b) => { if (r > 200 && g > 200 && b > 200) white++; });
+  return white / ((bottom - top) * (columns[1] - columns[0]));
+}
+
+function findYellowPlace(data) {
+  const rows = [];
+  for (let y = 20; y < 700; y++) {
+    let yellow = 0;
+    each(data, y, y + 1, [1090, 1150], (r, g, b) => { if (r > 215 && g > 140 && b < 90) yellow++; });
+    if (yellow / 60 > 0.8) rows.push(y);
+  }
+  if (rows.length < 28 || rows.length > 60 || rows[rows.length - 1] - rows[0] >= 60) return null;
+  const place = ((rows[0] + rows[rows.length - 1]) / 2 - FIRST_ROW_Y) / ROW_HEIGHT + 1, nearest = round(place);
+  if (nearest < 1 || nearest > EXTRA_ROW || Math.abs(place - nearest) >= ROW_TOLERANCE) return null;
+  return nearest < EXTRA_ROW || hasScoresAbove(data) ? nearest : null;
+}
+// Whether most of the first 12 rows have a white total. Sand can be as yellow as the extra row, but has no list above it.
+function hasScoresAbove(data) {
+  let rows = 0;
+  for (let place = 1; place <= 12; place++) {
+    const middle = round(FIRST_ROW_Y + ROW_HEIGHT * (place - 1)), white = whiteShare(data, middle - 10, middle + 11, TOTALS);
+    if (white > 0.03 && white < 0.5) rows++;
+  }
+  return rows >= 8;
+}
+
+// The top of the label with the next track's name, or null if this doesn't look like the map.
+export function findMapLabel(data) {
+  let sum = 0;
+  each(data, 60, 560, [20, 690], (r, g, b) => { sum += r + g + b; });
+  if (sum / (500 * 670 * 3) >= 80) return null;
+  for (const top of LABEL.tops) {
+    let dark = 0, bright = 0;
+    each(data, top + 7, top + 21, [965, 1047], (r, g, b) => {
+      const most = Math.max(r, g, b);
+      if (most < 60) dark++;
+      if (most > 190) bright++;
+    });
+    const size = 14 * 82;
+    if (dark / size > 0.25 && bright / size > 0.05 && bright / size < 0.6) return top;
+  }
+  return null;
+}
+
+// Where a route's name is: like a track's, but anywhere on the map. Null if there isn't one, or it's in a track's spot.
+const MAP_AREA = { left: 730, right: 1270, top: 20, bottom: 590 };
+const TRACK_NAME = { x: 1006, ys: [250, 226], within: 12 };
+export function findRouteLabel(data) {
+  let sum = 0;
+  each(data, 60, 560, [20, 690], (r, g, b) => { sum += r + g + b; });
+  if (sum / (500 * 670 * 3) >= 80) return null;
+  const width = MAP_AREA.right - MAP_AREA.left;
+  let best = null;
+  for (let top = MAP_AREA.top; top < MAP_AREA.bottom; top += 2) {
+    const dark = new Uint8Array(width), bright = new Uint8Array(width), edge = new Uint8Array(width);
+    for (let x = 0; x < width; x++) {
+      for (let y = top + 1; y < top + 21; y++) {
+        const i = (y * WIDTH + MAP_AREA.left + x) * 4, most = Math.max(data[i], data[i + 1], data[i + 2]);
+        if (y < top + 3) { if (most < 70) edge[x]++; continue; }
+        if (most < 60) dark[x]++;
+        if (most > 190) bright[x]++;
+      }
+    }
+    // Each stretch of black, which letters can hide for a few columns.
+    for (let start = 0; start < width; start++) {
+      if (dark[start] <= 5) continue;
+      let end = start + 1, total = dark[start], white = bright[start], edges = edge[start];
+      for (let x = start + 1; x < width && x < end + 6; x++) if (dark[x] > 5) end = x + 1;
+      for (let x = start + 1; x < end; x++) { total += dark[x]; white += bright[x]; edges += edge[x]; }
+      const size = 18 * (end - start);
+      const score = (total + white) / size + edges / (2 * (end - start));
+      if (end - start >= 60 && end - start < 330 && white / size > 0.08 && white / size < 0.5 && total / size > 0.35 && (!best || score > best.score)) {
+        // From the letters, because the black can run on into dark ground. The widest gap between words is about 10.
+        let from = start, to = start, first = -1, last = -1;
+        for (let x = start; x < end; x++) {
+          if (bright[x] < 2) continue;
+          if (first < 0 || x - last > 16) first = x;
+          last = x;
+          if (last - first > to - from) [from, to] = [first, last];
+        }
+        if (to - from >= 40) best = { score, top, left: from + MAP_AREA.left, right: to + MAP_AREA.left };
+      }
+      start = end;
+    }
+  }
+  if (!best) return null;
+  const x = (best.left + best.right) / 2, y = best.top + 12;
+  if (Math.abs(x - TRACK_NAME.x) <= TRACK_NAME.within && TRACK_NAME.ys.some((at) => Math.abs(y - at) <= TRACK_NAME.within)) return null;
+  return { x, y, top: best.top - 3, left: Math.max(MAP_AREA.left, best.left - 30), right: best.right + 30 };
+}
+
+// The 12 rows of a results screen, from 1st to 12th: each name's letters, from 0 (background) to 1, in the same spot
+// whatever the row's colours are, and its team's colour or null. Rows without a player have whatever is behind them.
+export const NAME = { width: NAMES[1] - NAMES[0], height: 33 };
+export function readRows(data) {
+  const rows = [];
+  for (let place = 1; place <= 12; place++) {
+    const top = round(FIRST_ROW_Y + ROW_HEIGHT * (place - 1)) - 16, bottom = top + NAME.height;
+    const name = new Float32Array(NAME.width * NAME.height);
+    let i = 0, letters;
+    if (whiteShare(data, top + 6, top + 27, NAMES) > 0.015) {
+      letters = (r, g, b) => (Math.min(r, g, b) - 150) / 80;
+    } else {  // dark letters on a team's colour
+      const brightness = [];
+      each(data, top, bottom, NAMES, (r, g, b) => brightness.push((r + g + b) / 3));
+      const plain = Math.max(median(brightness), 1);
+      letters = (r, g, b) => (plain - (r + g + b) / 3) / (plain * 0.4) - 0.2;
+    }
+    each(data, top, bottom, NAMES, (r, g, b) => { name[i++] = Math.min(1, Math.max(0, letters(r, g, b))); });
+    rows.push({ name, colour: teamColour(data, top + 6, top + 27) });
+  }
+  return rows;
+}

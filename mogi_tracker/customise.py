@@ -20,6 +20,10 @@ CUSTOMISE_PAGE = r"""<!doctype html>
   h1 { margin: 0 0 16px; font-size: 24px; }
   .stage { overflow-x: auto; border-radius: 12px; background: #5d9e58; }
   iframe { display: block; width: 100%; min-width: 900px; height: auto; aspect-ratio: 1920 / 200; margin-top: 70px; border: 0; }
+  .stage.compact #preview { aspect-ratio: 1920 / 280; margin-top: 0; }
+  #teams-preview { width: 320px; min-width: 0; aspect-ratio: 420 / 450; margin: 16px 16px 0; }
+  #teams-preview[hidden] { display: none; }
+  .note { margin: 8px 0 0; padding-bottom: 12px; border-bottom: 1px solid #30343b; color: #a7abb3; font-size: 14px; }
   .controls { max-width: 640px; margin: 16px auto 0; }
   fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
   .row {
@@ -46,14 +50,14 @@ CUSTOMISE_PAGE = r"""<!doctype html>
   fieldset:disabled { opacity: 0.5; }
   #status { min-height: 24px; margin: 12px 0 0; color: #c9ccd1; }
   .hint { margin: 12px 0 0; color: #a7abb3; font-size: 14px; }
-  #copy { padding: 0; border: 0; border-radius: 2px; color: #8ab4ff; text-decoration: underline; }
+  #copy, .link { padding: 0; border: 0; border-radius: 2px; color: #8ab4ff; text-decoration: underline; }
   #status.error { color: #ff9a9a; }
 </style>
 </head>
 <body>
 <main>
   <h1>Customise your overlay</h1>
-  <div class="stage" id="stage"><iframe id="preview" title="Overlay preview"></iframe></div>
+  <div class="stage" id="stage"><iframe id="teams-preview" title="Team scores preview" hidden></iframe><iframe id="preview" title="Overlay preview"></iframe></div>
   <div class="controls">
     <div class="row" role="radiogroup" aria-labelledby="backdrop-label">
       <span id="backdrop-label">Preview background</span>
@@ -82,6 +86,18 @@ CUSTOMISE_PAGE = r"""<!doctype html>
         <span>Show points per race</span>
         <input type="checkbox" id="points" autocomplete="off" checked>
       </label>
+      <div id="teams-row" hidden>
+        <div class="row" role="radiogroup" aria-labelledby="teams-label">
+          <span id="teams-label">Team scores (12p, from Auto mode)</span>
+          <div class="choices">
+            <label><input type="radio" name="teams" value="off" autocomplete="off" checked>Off</label>
+            <label><input type="radio" name="teams" value="compact" autocomplete="off">Compact</label>
+            <label><input type="radio" name="teams" value="full" autocomplete="off">Full</label>
+          </div>
+        </div>
+        <p class="note" id="compact-note" hidden>Compact needs a taller source. In OBS, set the browser source to 1920 × 280 (2560 × 374 for 1440p) and keep its bottom edge where it was.</p>
+        <p class="note" id="full-note" hidden>Full goes in its own browser source, so you can put it anywhere. Add one that's 420 × 450 with <button type="button" class="link" id="copy-teams">this link</button>, which ends in ?teams. <span id="copy-teams-status" role="status"></span></p>
+      </div>
       <div class="actions">
         <button type="button" id="save">Save</button>
         <button type="button" id="reset">Reset to defaults</button>
@@ -93,12 +109,12 @@ CUSTOMISE_PAGE = r"""<!doctype html>
   </div>
 </main>
 <script>
-const DEFAULTS = { style: "classic", opacity: null, show_points: true };
+const DEFAULTS = { style: "classic", opacity: null, show_points: true, teams: "off" };
 const STYLE_OPACITY = { classic: 82, hud: 68 };
 const DEAD_LINK = "This link no longer works. Run /overlay in Discord for a new one.";
 const overlayPath = location.pathname.replace(/\/customise\/?$/, "");
 const byId = (id) => document.getElementById(id);
-const preview = byId("preview");
+const preview = byId("preview"), teamsPreview = byId("teams-preview");
 let look = { ...DEFAULTS };
 
 function showStatus(text, isError = false) {
@@ -112,7 +128,15 @@ function showLook() {
   byId("opacity").value = look.opacity === null ? STYLE_OPACITY[look.style] : look.opacity;
   byId("opacity-value").textContent = byId("opacity").value + "%";
   byId("points").checked = look.show_points;
-  preview.contentWindow.postMessage(look, location.origin);
+  document.querySelector(`input[name=teams][value=${look.teams}]`).checked = true;
+  byId("compact-note").hidden = look.teams !== "compact";
+  byId("full-note").hidden = teamsPreview.hidden = look.teams !== "full";
+  byId("stage").classList.toggle("compact", look.teams === "compact");
+  sendLook();
+}
+
+function sendLook() {
+  for (const frame of [preview, teamsPreview]) frame.contentWindow.postMessage(look, location.origin);
 }
 
 function change(changes) {
@@ -123,6 +147,9 @@ function change(changes) {
 
 for (const input of document.querySelectorAll("input[name=style]")) {
   input.addEventListener("change", () => change({ style: input.value }));
+}
+for (const input of document.querySelectorAll("input[name=teams]")) {
+  input.addEventListener("change", () => change({ teams: input.value }));
 }
 byId("opacity").addEventListener("input", (event) => change({ opacity: Number(event.target.value) }));
 byId("points").addEventListener("change", (event) => change({ show_points: event.target.checked }));
@@ -175,12 +202,23 @@ byId("copy").addEventListener("click", async () => {
   }
 });
 
+byId("copy-teams").addEventListener("click", async () => {
+  try {
+    await copyText(location.origin + overlayPath + "?teams");
+    byId("copy-teams-status").textContent = "Copied.";
+  } catch (error) {
+    byId("copy-teams-status").textContent = "Couldn't copy. Add ?teams to the end of your overlay link.";
+  }
+});
+
 async function load() {
   try {
     const response = await fetch(overlayPath + "/state.json", { cache: "no-store" });
     if (response.status === 404) return showStatus(DEAD_LINK, true);
     if (!response.ok) throw new Error("status " + response.status);
-    look = (await response.json()).settings;
+    const state = await response.json();
+    look = state.settings;
+    byId("teams-row").hidden = !state.can_show_teams;
     showLook();
     byId("settings").disabled = false;
     showStatus("");
@@ -191,10 +229,11 @@ async function load() {
 
 addEventListener("message", (event) => {
   if (event.origin === location.origin && event.data === "overlay-ready") {
-    preview.contentWindow.postMessage(look, location.origin);
+    sendLook();
   }
 });
 preview.src = overlayPath + "?preview";
+teamsPreview.src = overlayPath + "?preview&teams";
 load();
 </script>
 </body>

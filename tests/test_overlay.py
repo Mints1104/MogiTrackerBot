@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from pathlib import Path
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -11,7 +12,7 @@ from mogi_tracker.database import MAX_MOGI_RACES, Database, OverlayLook
 from mogi_tracker.overlay import build_overlay_state, create_overlay_app, overlay_url
 
 USER = 77
-DEFAULT_LOOK = {"style": "classic", "opacity": None, "show_points": True}
+DEFAULT_LOOK = {"style": "classic", "opacity": None, "show_points": True, "teams": "off"}
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
@@ -136,7 +137,7 @@ def test_overlay_routes_require_a_valid_token(tmp_path: Path) -> None:
         state = await client.get(f"/overlay/{token}/state.json")
         assert state.status == 200
         assert state.headers["Cache-Control"] == "no-store"
-        assert await state.json() == {"mogi": None, "settings": DEFAULT_LOOK}
+        assert await state.json() == {"mogi": None, "settings": DEFAULT_LOOK, "can_show_teams": False}
 
         assert (await client.get("/overlay/not-a-token")).status == 404
         assert (await client.get("/overlay/not-a-token/state.json")).status == 404
@@ -147,10 +148,11 @@ def test_overlay_routes_require_a_valid_token(tmp_path: Path) -> None:
 def test_overlay_settings_can_be_saved(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     token = db.get_overlay_token(USER)
-    look = {"style": "hud", "opacity": 0, "show_points": False}
+    look = {"style": "hud", "opacity": 0, "show_points": False, "teams": "compact"}
     bad = [
         [], {}, {**look, "style": "neon"}, {**look, "style": []}, {**look, "opacity": 101}, {**look, "opacity": -1},
         {**look, "opacity": True}, {**look, "opacity": "50"}, {**look, "show_points": 1},
+        {**look, "teams": "huge"}, {**look, "teams": []},
     ]
 
     async def scenario(client: TestClient) -> None:
@@ -170,6 +172,37 @@ def test_overlay_settings_can_be_saved(tmp_path: Path) -> None:
         assert (await client.put("/overlay/not-a-token/settings", json=look)).status == 404
 
     run_client(db, tmp_path, scenario)
+
+
+def test_team_scores_show_while_auto_mode_follows_the_mogi(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    teams = [{"tag": "D", "points": 20, "own": False}, {"tag": "M", "points": 14, "own": True}]
+    shown = lambda: build_overlay_state(db, USER)["mogi"]["teams"]  # noqa: E731
+    assert shown() is None
+
+    db.add_race_entry(mogi_id, "FO", 1)
+    assert not db.set_team_scores(USER + 1, mogi_id, 1, teams)
+    assert db.set_team_scores(USER, mogi_id, 1, teams)
+    assert shown() == {"races": 1, "teams": teams}
+    db.add_race_entry(mogi_id, "FO", 1)  # its team scores come a moment later
+    assert shown() == {"races": 1, "teams": teams}
+    db.add_race_entry(mogi_id, "FO", 1)
+    assert shown() is None
+
+    db.set_team_scores(USER, mogi_id, 3, teams)
+    assert shown()["races"] == 3
+    db.set_team_scores(USER, mogi_id, 3, None)
+    assert shown() is None
+
+
+def test_overlay_settings_saved_before_team_scores_still_work(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    with sqlite3.connect(db.db_path) as conn:
+        conn.execute("ALTER TABLE overlay_settings DROP COLUMN teams")
+        conn.execute("INSERT INTO overlay_settings VALUES (?, 'hud', 50, 0)", (str(USER),))
+    db.initialize()
+    assert db.get_overlay_look(USER) == OverlayLook("hud", 50, False, "off")
 
 
 def test_customise_page_requires_a_valid_token(tmp_path: Path) -> None:

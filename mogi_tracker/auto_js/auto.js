@@ -1,0 +1,439 @@
+// The dashboard's Auto mode page. It reads races from OBS's virtual camera and adds them to the player's mogi. Reading
+// carries on while other dashboard pages are open, so everything it knows is kept here and not in the page.
+import { createRaceReader } from "./race_reader.js";
+import { createNameReader, nameUrl } from "./track_reader.js";
+import { FREE_FOR_ALL, TeamScores, looksLikeTeams } from "./teams.js";
+
+const NO_PICTURE_MS = 5000, STILL_MS = 30000, REFRESH_MS = 20000;
+const FIRST_RETRY_MS = 5000, LONGEST_RETRY_MS = 60000;
+// How long before its result a race is taken to have started, if its map wasn't seen.
+const RACE_MS = 180000;
+// Reconnecting to OBS while the map is up reads the same map again.
+const SAME_RACE_MS = 60000;
+const FORMATS = [["", "Work it out"], [String(FREE_FOR_ALL), "FFA"], ["2", "2v2"], ["3", "3v3"], ["4", "4v4"], ["6", "6v6"]];
+const MAX_TAG = 8;
+const SOUND_KEY = "auto-sound";
+
+// `tools` are the dashboard's own helpers, and `isOpen` says whether this page is the one showing.
+export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen, onSaved }) {
+  // "off", "starting", "on", "still" (the picture isn't changing) or "lost".
+  let phase = "off", problem = "", unreachable = false;
+  // The mogi from the server, and the one races went into, which stays on the page once it's finished.
+  let mogi = null, playedMogi = null;
+  // The race being played: { track, started }. The track is null until enough reads agree.
+  let current = null, mapSeen = 0;
+  // Races that need the player: { id, track, place, started, finished, text, canAdd }.
+  let help = [], courses = {};
+  let stream = null, worker = null, cameras = [], cameraId = "", lastPicture = 0, audio = null;
+  let sending = Promise.resolve();
+  // Team scores, for 12p mogis: the mogi they're for, the latest race with a result, and what the overlay was last sent.
+  let nameReader, scoresMogi = null, lastRace = null, sentTeams = "";
+  const scores = new TeamScores(async (...name) => {
+    nameReader ??= createNameReader().catch((error) => { nameReader = undefined; throw error; });
+    return (await nameReader)(...name);
+  });
+  const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true });
+
+  const reading = () => phase === "on" || phase === "still";
+  const newId = () => crypto.randomUUID().replaceAll("-", "");
+
+  // Races
+
+  function onMap() {
+    mapSeen = performance.now();
+    // One sighting isn't enough to give up on a race whose track is known. onTrack does that.
+    if (current?.track) return;
+    current = { track: null, started: mapSeen };
+    draw("main");
+  }
+  function onTrack(name) {
+    if (current?.track) {
+      if (current.track === name && mapSeen - current.started < SAME_RACE_MS) return;
+      missed();
+    }
+    current = { track: name, started: mapSeen };
+    draw("main");
+  }
+  function onPlace(place) {
+    const now = performance.now(), race = { id: newId(), track: current?.track ?? null, place, started: current?.started ?? now - RACE_MS, finished: now };
+    current = null;
+    lastRace = race;
+    if (race.track && !race.track.startsWith("?") && place) send(race);
+    else if (race.track && place) ask(race, "It saw where this route ends, but not where it starts. Pick the route, then add it.");
+    else if (race.track) ask(race, "The track was clear, but your place wasn't. Check it, then add it.");
+    else ask(race, "Your place was clear, but the track wasn't. Check it, then add it.");
+    draw("main");
+  }
+  function missed() {
+    const race = { id: newId(), place: null, finished: performance.now(), ...current };
+    ask(race, "A new race started before it saw the result of this one. If you finished it, add your place.");
+  }
+  function ask(race, text, canAdd = true) {
+    help.push({ ...race, text, canAdd });
+    beep();
+    draw("help");
+  }
+
+  // Races go one at a time, so they're added in the order they were played.
+  function send(race) {
+    sending = sending.then(() => sendUntilAnswered(race));
+    return sending;
+  }
+  async function sendUntilAnswered(race) {
+    for (let wait = FIRST_RETRY_MS; ; wait = Math.min(wait * 2, LONGEST_RETRY_MS)) {
+      try {
+        const now = performance.now();
+        if (!unreachable) await refresh();
+        const answer = await api("auto/race", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            // The same ID on every try, so the bot never adds a race twice.
+            id: race.id,
+            track: race.track,
+            placement: race.place,
+            gamemode: race.place > 12 ? 24 : mogi?.active ? mogi.gamemode : 12,
+            started_ago: (now - race.started) / 1000,
+            finished_ago: Math.max(0, now - race.finished) / 1000,
+          }),
+        });
+        unreachable = false;
+        if (["saved", "repeat", "typed"].includes(answer.status)) {
+          await refresh(true);
+          onSaved();
+        } else {
+          race.refused = true;
+          ask(race, answer.message, false);
+        }
+        draw("status");
+        return;
+      } catch (error) {
+        if (/^HTTP 4/.test(error.message)) {
+          race.refused = true;
+          ask(race, "The bot didn't accept this race. Type it in Discord.", false);
+          return;
+        }
+        unreachable = true;
+        draw("status");
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+  }
+  async function refresh(added = false) {
+    const found = (await api("auto/mogi")).mogi;
+    if (added && found) playedMogi = found.id;
+    const changed = added || JSON.stringify(found) !== JSON.stringify(mogi);
+    mogi = found;
+    if (!changed) return;
+    draw("main");
+    draw("status");
+    if (mogi && !(added || document.activeElement?.closest("#auto-teams"))) draw("teams");
+  }
+
+  // Teams
+
+  function onResults(pictures, place) {
+    const race = lastRace;
+    // After the race is saved, so it's known which mogi it's in.
+    sending = sending.then(async () => {
+      if (race.refused) return;
+      await refresh().catch(() => {});
+      if (mogi?.gamemode !== 12) return;
+      if (scoresMogi !== mogi.id) scores.reset();
+      scoresMogi = mogi.id;
+      await scores.addRace(pictures, place);
+      await shareTeams();
+    }).catch((error) => console.error(error));
+    return sending;
+  }
+  const teamsShown = () => mogi && mogi.id === scoresMogi && scores.races.length > 0;
+  // Races in the mogi whose results this page didn't see. The teams' points would be short, so the overlay hides them.
+  const missingRaces = () => Math.max(0, mogi.races.length - scores.races.length);
+  // Sends the teams' tags and points to the overlay. The players' names stay here.
+  async function shareTeams() {
+    draw("teams");
+    if (!teamsShown()) return;
+    const teams = missingRaces() ? null : scores.teams();
+    const body = JSON.stringify({ mogi: mogi.id, races: scores.races.length, teams });
+    if (body === sentTeams) return;
+    await api("auto/teams", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    sentTeams = body;
+  }
+  const changeTeams = () => {
+    draw("teams");
+    sending = sending.then(shareTeams).catch((error) => console.error(error));
+  };
+
+  // The camera
+
+  async function openCamera(id) {
+    stream?.getTracks().forEach((track) => track.stop());
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+    stream = await navigator.mediaDevices.getUserMedia({ video: id ? { ...size, deviceId: { exact: id } } : size });
+    return stream.getVideoTracks()[0];
+  }
+  async function connect(id = "") {
+    problem = "";
+    if (!("MediaStreamTrackProcessor" in window)) {
+      problem = "This needs Chrome or Edge on a computer.";
+      return draw("status");
+    }
+    phase = "starting";
+    draw();
+    try {
+      audio ??= new AudioContext();  // only allowed after a click
+      let track = await openCamera(id);
+      // Cameras only have names once one is allowed.
+      cameras = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === "videoinput");
+      const obs = cameras.find((device) => /obs/i.test(device.label));
+      if (!id && obs && obs.deviceId !== track.getSettings().deviceId) track = await openCamera(obs.deviceId);
+      cameraId = track.getSettings().deviceId;
+      worker?.terminate();
+      const made = new Worker("/dashboard/auto/worker.js", { type: "module" });
+      const onMessage = await createRaceReader({ map: onMap, track: onTrack, place: onPlace, results: onResults }, () => made.postMessage({ newMap: true }));
+      worker = made;
+      made.onmessage = ({ data }) => {
+        if (worker !== made) return;
+        if (data.type === "picture") onPicture(data.still);
+        else if (data.type === "ended") setPhase("lost");
+        else onMessage(data)?.catch((error) => console.error(error));
+      };
+      made.onerror = () => setPhase("lost");
+      const { readable } = new MediaStreamTrackProcessor({ track });
+      made.postMessage({ lookForColours: scores.couldHaveColours });
+      made.postMessage({ readable }, [readable]);
+      // The preview gets its own copy, so it can't hold up the reader.
+      video.srcObject = new MediaStream([track.clone()]);
+      video.play().catch(() => {});
+      lastPicture = performance.now();
+      phase = "on";
+    } catch (error) {
+      console.error(error);
+      disconnect();
+      problem = {
+        NotAllowedError: "The browser wasn't allowed to use the camera. Allow it from the address bar, then try again.",
+        NotFoundError: "No camera found. Press Start Virtual Camera in OBS, then try again.",
+        NotReadableError: "Couldn't open the camera. Check that OBS's virtual camera is on, then try again.",
+      }[error.name] || "Couldn't start. Check your connection, then try again.";
+    }
+    draw();
+  }
+  function disconnect() {
+    worker?.terminate();
+    worker = null;
+    for (const source of [stream, video.srcObject]) source?.getTracks().forEach((track) => track.stop());
+    stream = video.srcObject = null;
+    current = null;
+    phase = "off";
+  }
+  function onPicture(still) {
+    lastPicture = performance.now();
+    setPhase(still > STILL_MS ? "still" : "on");
+  }
+  function setPhase(next) {
+    if (phase === next || phase === "off" || phase === "starting") return;
+    phase = next;
+    if (next === "lost") beep();
+    draw("status");
+  }
+
+  function beep() {
+    if (!audio || localStorage.getItem(SOUND_KEY) !== "on") return;
+    for (const [at, pitch] of [[0, 660], [0.18, 880]]) {
+      const tone = audio.createOscillator(), volume = audio.createGain();
+      tone.frequency.value = pitch;
+      volume.gain.setValueAtTime(0.15, audio.currentTime + at);
+      volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + at + 0.16);
+      tone.connect(volume).connect(audio.destination);
+      tone.start(audio.currentTime + at);
+      tone.stop(audio.currentTime + at + 0.17);
+    }
+  }
+
+  let fixing = false;  // whether "Fix the teams" is open
+
+  // The page. Its parts are drawn separately, so a race coming in doesn't clear what's being typed.
+
+  const shown = () => (mogi && (mogi.active || mogi.id === playedMogi) ? mogi : null);
+  const points = (found) => found.races.reduce((sum, race) => sum + race.points, 0);
+
+  function statusHtml() {
+    if (phase === "off" || phase === "starting") {
+      return `<div class="panel"><h2>Add your races automatically</h2>
+        <p>This page watches your game through OBS and adds each race to your mogi. The video stays on your PC. Only the track and your place are sent.</p>
+        <ol><li>In OBS, press the gear next to <b>Start Virtual Camera</b>.</li>
+        <li>Set the output type to <b>Source</b> and pick your game capture. Your stream overlays won't get in the way.</li>
+        <li>Press <b>Start Virtual Camera</b>.</li></ol>
+        ${problem ? `<p class="bad" role="alert">${esc(problem)}</p>` : ""}
+        <div class="actions"><button class="save" data-auto-do="connect"${phase === "starting" ? " disabled" : ""}>${phase === "starting" ? "Connecting..." : "Connect OBS"}</button>
+        <span class="status">Works in Chrome and Edge, with the game in English.</span></div></div>`;
+    }
+    if (phase === "lost") {
+      return `<div class="panel strip warn" role="alert"><b><span class="bad">●</span> OBS stopped sending video</b>
+        <span class="status">Races won't be added until it's back. Start the virtual camera again in OBS.</span>
+        <button data-auto-do="connect">Reconnect</button></div>`;
+    }
+    const found = shown();
+    const facts = !found ? "" : `${found.gamemode}p mogi · ${found.races.length} of 12 races · ${points(found)} pts`;
+    let state = `<b><span class="ok">●</span> Reading OBS</b>`, note = facts;
+    if (unreachable) [state, note] = [`<b><span class="bad">●</span> Can't reach the bot</b>`, "Your races are kept and will be added once it answers. Keep this tab open."];
+    else if (phase === "still") note = "The picture isn't moving. If your game is, start the virtual camera again in OBS.";
+    return `<div class="panel strip${unreachable || phase === "still" ? " warn" : ""}">${state}<span class="status">${note}</span><button data-auto-do="stop">Stop</button></div>`;
+  }
+
+  function helpHtml() {
+    return help.map((race) => {
+      const track = race.track?.startsWith("?") ? "" : race.track || "";
+      const what = [race.track, race.place && ordinal(race.place)].filter(Boolean).join(", ");
+      const form = race.canAdd
+        ? `<form class="fix" data-help="${race.id}"><input name="track" list="courses" value="${esc(track)}" placeholder="Track" aria-label="Track" autocomplete="off" required>
+           <input name="place" type="number" min="1" max="24" value="${race.place || ""}" placeholder="Place" aria-label="Place" required>
+           <button class="save">Add race</button><button type="button" data-auto-do="skip">Skip</button></form>`
+        : `<div class="fix" data-help="${race.id}"><button data-auto-do="skip">OK</button></div>`;
+      return `<div class="panel warn"><h2>A race needs your help</h2><p>${what ? `<b>${esc(what)}.</b> ` : ""}${esc(race.text)}</p>${form}<p class="bad" hidden></p></div>`;
+    }).join("");
+  }
+
+  function mainHtml() {
+    const found = shown();
+    if (!found) {
+      return `<div class="panel"><h2>Your mogi</h2><p class="status">You don't have a mogi running. Start one in Discord with <b>/mogi_start</b>, and races will go into it from then on.</p></div>`;
+    }
+    const rows = [...found.races].reverse().map((race) => `<tr><td class="num gap">${race.number}</td>
+      <td><span class="course">${courseIcon(race.abbr)}<b>${esc(race.name)}</b></span></td>
+      <td class="num"><b>${ordinal(race.placement)}</b></td><td class="num gap">+${race.points}</td>
+      <td class="${race.auto ? "ok" : "gap"} hide-sm">${race.auto ? "Added" : "You typed this"}</td></tr>`).join("");
+    const list = `<div class="panel">${rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="status">No races yet.</p>`}</div>`;
+    if (!found.active) return `<div class="panel"><h2>Mogi finished: ${points(found)} pts</h2><p class="status">Start the next one in Discord with <b>/mogi_start</b>.</p></div>${list}`;
+    if (!reading() && phase !== "lost") return list;
+    let now = `<small>Race ${found.races.length + 1}</small><h2>Waiting for the map</h2><p class="status">The track shows here once the game picks it.</p>`;
+    if (current) {
+      const abbr = Object.keys(courses).find((key) => courses[key] === current.track);
+      now = `<small>Race ${found.races.length + 1}, racing now</small>${abbr ? courseIcon(abbr) : ""}<h2>${esc(current.track || "Reading the track...")}</h2><p class="status">Your place gets added when the results show.</p>`;
+    }
+    return `<div class="racing"><div class="panel now">${now}</div>${list}</div>`;
+  }
+
+  function teamsHtml() {
+    if ((!reading() && !teamsShown()) || (shown() && shown().gamemode !== 12)) return "";
+    const picker = `<label class="format">Format <select id="auto-format">${FORMATS.map(([size, name]) => `<option value="${size}"${size === String(scores.teamSize ?? "") ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
+    let body = "";
+    if (!teamsShown()) body = `<p class="status">If this is a team mogi, the scores show here after the first race.</p>`;
+    else if (scores.teamSize === FREE_FOR_ALL) body = "";
+    else if (!scores.settled) body = `<p class="status">${looksLikeTeams(scores) ? "The teams aren't clear yet. The next race may settle it, or you can put players in teams below." : "No teams found. If this is a team mogi, pick the format."}</p>`;
+    else {
+      const teams = scores.teams();
+      if (teams) {
+        const own = teams.find((team) => team.own);
+        body = `<table><tbody>${teams.map((team) => {
+          const place = 1 + teams.filter((other) => other.points > team.points).length, gap = team.points - own.points;
+          return `<tr class="${team.own ? "own" : ""}"><td class="num gap">${ordinal(place)}</td><td><input data-team="${esc(team.tag)}" value="${esc(team.tag)}" maxlength="${MAX_TAG}" aria-label="Team tag" autocomplete="off"></td><td class="num"><b>${team.points}</b></td><td class="gap">${team.own ? "You" : gap > 0 ? "+" + gap : gap < 0 ? "−" + -gap : "Level"}</td></tr>`;
+        }).join("")}</tbody></table>`;
+        const missing = missingRaces();
+        if (missing) body += `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short and your overlay hides them.</p>`;
+      } else body = `<p class="bad">Someone isn't in a team yet, so the scores are hidden. Pick their team below.</p>`;
+    }
+    if (teamsShown() && scores.teamSize !== FREE_FOR_ALL) {
+      const known = scores.settled ? [...new Set(scores.players.map((player) => player.tag).filter((tag) => tag !== null))] : null;
+      const rows = [...scores.places].map(([place, index]) => {
+        const player = scores.players[index], tag = player.tag ?? "";
+        const field = known
+          ? `<select data-player="${index}" aria-label="Team">${[...new Set([tag, ...known])].map((name) => `<option value="${esc(name)}"${name === tag ? " selected" : ""}>${esc(name || "?")}</option>`).join("")}</select>`
+          : `<input data-player="${index}" value="${esc(tag)}" maxlength="${MAX_TAG}" placeholder="Tag" aria-label="Team" autocomplete="off">`;
+        return `<tr><td class="num gap">${ordinal(place)}</td><td><img class="player" src="${nameUrl(player.picture)}" alt=""></td><td>${field}</td></tr>`;
+      }).join("");
+      body += `<details${fixing ? " open" : ""} id="auto-fix"><summary class="status">Fix the teams</summary><p class="status">Who's in each team, from the latest race. You can also change a team's tag above.</p><table><tbody>${rows}</tbody></table></details>`;
+    }
+    return `<div class="panel teamscores"><h2>Team scores ${picker}</h2>${body}</div>`;
+  }
+
+  function footHtml() {
+    if (!reading() && phase !== "lost") return "";
+    const picker = cameras.length < 2 ? "" : `<select id="auto-camera" aria-label="Camera">${cameras.map((camera) => `<option value="${esc(camera.deviceId)}"${camera.deviceId === cameraId ? " selected" : ""}>${esc(camera.label)}</option>`).join("")}</select>`;
+    return `<p class="status">You can switch to another tab, but keep this one open.</p>
+      <label class="status"><input type="checkbox" id="auto-sound"${localStorage.getItem(SOUND_KEY) === "on" ? " checked" : ""}> Play a sound when a race needs me</label>
+      <details><summary class="status">Check the picture</summary><div id="auto-video"></div>${picker}</details>`;
+  }
+
+  const parts = { status: statusHtml, help: helpHtml, main: mainHtml, teams: teamsHtml, foot: footHtml };
+  function draw(only) {
+    if (!isOpen()) return;
+    for (const [name, html] of Object.entries(parts)) {
+      const element = document.getElementById("auto-" + name);
+      if (element && (!only || only === name)) element.innerHTML = html();
+    }
+    document.getElementById("auto-video")?.append(video);
+    if (video.srcObject && video.paused) video.play().catch(() => {});  // moving it in the page pauses it
+  }
+
+  // Anything typed as a track: its abbreviation or its name.
+  function fullName(text) {
+    const wanted = text.trim().toLowerCase().replace(/\s*(->|>|→)\s*/, "→");
+    const found = Object.entries(courses).find(([abbr, name]) => abbr.toLowerCase() === wanted || name.toLowerCase().replace(" → ", "→") === wanted);
+    return found?.[1];
+  }
+
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-auto-do]");
+    if (!button) return;
+    const action = button.dataset.autoDo;
+    if (action === "connect") connect(cameraId);
+    else if (action === "stop") { disconnect(); draw(); }
+    else if (action === "skip") { help = help.filter((race) => race.id !== button.closest("[data-help]").dataset.help); draw("help"); }
+  });
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("form[data-help]");
+    if (!form) return;
+    event.preventDefault();
+    const race = help.find((item) => item.id === form.dataset.help), track = fullName(form.elements.track.value);
+    const most = mogi?.active ? mogi.gamemode : 24, place = Number(form.elements.place.value);
+    const wrong = !track ? "Pick a track or route from the list." : place > most ? `Your place has to be 1 to ${most}.` : "";
+    const note = form.nextElementSibling;
+    note.textContent = wrong;
+    note.hidden = !wrong;
+    if (wrong) return;
+    help = help.filter((item) => item !== race);
+    draw("help");
+    send({ ...race, track, place });
+  });
+  document.addEventListener("change", (event) => {
+    const { team, player } = event.target.dataset;
+    if (event.target.id === "auto-format") {
+      scores.setFormat(event.target.value ? Number(event.target.value) : null);
+      worker?.postMessage({ lookForColours: scores.couldHaveColours });
+      changeTeams();
+    } else if (team !== undefined) {
+      const tag = event.target.value.trim(), taken = scores.players.some((other) => other.tag === tag);
+      if (tag && !taken) scores.renameTeam(team, tag);
+      changeTeams();
+    } else if (player !== undefined) {
+      scores.movePlayer(Number(player), (scores.settled ? event.target.value : event.target.value.trim().toUpperCase()) || null);
+      changeTeams();
+    }
+    if (event.target.id === "auto-camera") connect(event.target.value);
+    if (event.target.id === "auto-sound") {
+      localStorage.setItem(SOUND_KEY, event.target.checked ? "on" : "off");
+      beep();
+    }
+  });
+  document.addEventListener("toggle", (event) => { if (event.target.id === "auto-fix") fixing = event.target.open; }, true);
+  addEventListener("beforeunload", (event) => {
+    if (reading() || unreachable) event.preventDefault();
+  });
+  setInterval(() => {
+    if (reading() && performance.now() - lastPicture > NO_PICTURE_MS) setPhase("lost");
+  }, 1000);
+  setInterval(() => {
+    if (!document.hidden && isOpen() && !unreachable) refresh().catch(() => {});
+  }, REFRESH_MS);
+
+  return {
+    // The page's HTML, for the dashboard to show. `drawn` has to be called once it has.
+    async html() {
+      ({ courses } = await options());
+      await refresh();
+      return `<div class="automode">${Object.entries(parts).map(([name, html]) => `<div id="auto-${name}">${html()}</div>`).join("")}</div>`;
+    },
+    drawn: () => draw("foot"),
+  };
+}

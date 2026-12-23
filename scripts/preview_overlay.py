@@ -16,6 +16,7 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -23,8 +24,9 @@ sys.path.insert(0, str(ROOT))
 from aiohttp import web  # noqa: E402
 
 from mogi_tracker.admin import AdminSource, UserName  # noqa: E402
+from mogi_tracker.auto_races import AutoRace  # noqa: E402
 from mogi_tracker.config import OverlaySettings  # noqa: E402
-from mogi_tracker.dashboard import COOKIE_PATH, SESSION_COOKIE, add_dashboard_routes  # noqa: E402
+from mogi_tracker.dashboard import COOKIE_PATH, SESSION_COOKIE  # noqa: E402
 from mogi_tracker.database import TRACK_SEED, Database  # noqa: E402
 from mogi_tracker.overlay import create_overlay_app  # noqa: E402
 from mogi_tracker.routes import ROUTES  # noqa: E402
@@ -132,11 +134,16 @@ def main() -> None:
             response.set_cookie(SESSION_COOKIE, token, path=COOKIE_PATH, httponly=True, samesite="Lax")
             return response
 
-        app = create_overlay_app(db, str(ROOT / "overlay_icons"))
+        async def save_race(user_id: int, race: AutoRace) -> dict[str, Any]:
+            result = db.add_auto_race(
+                user_id, race.gamemode, race.race_id, race.track_abbr, race.placement, race.started_ago, race.finished_ago
+            )
+            return {"status": result.status, "message": f"Not added ({result.status})."}
+
         # Dummy credentials: Log in with Discord won't work here, so /demo-login stands in for it.
         settings = OverlaySettings("127.0.0.1", args.port, f"http://127.0.0.1:{args.port}", "", "demo", "demo", frozenset({USER_ID}))
         admin = AdminSource(example_name, example_servers, lambda: [*list(COMMANDS)[1:], "help"])
-        add_dashboard_routes(app, db, settings, admin_source=admin)
+        app = create_overlay_app(db, str(ROOT / "overlay_icons"), settings, admin, save_race)
         app.router.add_get("/", home)
         app.router.add_get("/demo-login", demo_login)
         web.run_app(app, host="127.0.0.1", port=args.port)

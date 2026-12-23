@@ -181,7 +181,7 @@ def test_races_without_a_matching_mogi_are_not_added(setup: Setup) -> None:
 
     setup.db.stop_mogi(setup.start_mogi(24))
     big = setup.start_mogi(24)
-    assert "auto mode only works in 12p" in setup.send("Faraway Oasis", 3)
+    assert "your current mogi is 24p, and this race was 12p" in setup.send("Faraway Oasis", 3)
     assert setup.races(big) == []
     setup.db.stop_mogi(big)
 
@@ -238,12 +238,34 @@ GOOD = {"id": "a" * 32, "track": "Faraway Oasis", "placement": 3, "started_ago":
 @pytest.mark.parametrize(
     "change",
     [{"id": "x"}, {"id": None}, {"track": "FO"}, {"track": []}, {"placement": 13}, {"placement": True},
-     {"placement": "3"}, {"started_ago": -1}, {"finished_ago": float("nan")}, {"finished_ago": None}],
+     {"placement": "3"}, {"gamemode": 24, "placement": 25}, {"gamemode": 6}, {"gamemode": "24"}, {"gamemode": None},
+     {"track": "Faraway Oasis → Boo Cinema"}, {"track": "Boo Cinema → "}, {"track": "BCi → AH"}, {"started_ago": -1}, {"finished_ago": float("nan")}, {"finished_ago": None}],
 )
 def test_wrong_requests_are_refused(change: dict[str, Any]) -> None:
     assert parse_auto_race(GOOD).track_abbr == "FO"
     with pytest.raises(ValueError):
         parse_auto_race({**GOOD, **change})
+
+
+def test_a_24p_route_is_saved_and_can_be_corrected(setup: Setup) -> None:
+    mogi_id = setup.start_mogi(24)
+    race = {**GOOD, "gamemode": 24, "track": "Boo Cinema → Acorn Heights", "placement": 21}
+
+    assert setup.sender._request("/auto/race", race) == {"status": "saved", "message": "Added to your mogi as race 1."}
+    assert setup.races(mogi_id) == [("BCi→AH", 21)]
+    [post] = setup.posts()
+    assert "Boo Cinema → Acorn Heights\nPlacement : 21\nPoints : +3" in post
+
+    [reply] = setup.bot.record_race_entry(ActiveMogi(mogi_id, 24), "bci > ah", 20)
+    assert reply.startswith("Changed the race auto mode added, from 21st.")
+    assert setup.races(mogi_id) == [("BCi→AH", 20)]
+
+
+def test_a_24p_race_is_not_added_to_a_12p_mogi(setup: Setup) -> None:
+    mogi_id = setup.start_mogi()
+    answer = setup.sender._request("/auto/race", {**GOOD, "gamemode": 24})
+    assert answer["message"] == "Not added: your current mogi is 12p, and this race was 24p."
+    assert setup.races(mogi_id) == []
 
 
 def test_the_owner_can_make_replace_and_delete_a_key(tmp_path: Path) -> None:

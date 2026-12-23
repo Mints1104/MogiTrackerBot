@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -219,6 +220,8 @@ class OverlayLook:
     # 0-100, or None for the style's own default.
     opacity: int | None = None
     show_points: bool = True
+    # Team scores: "off", "compact" (above the bar) or "full" (its own browser source).
+    teams: str = "off"
 
 
 @dataclass(frozen=True)
@@ -371,6 +374,14 @@ class Database:
                     created_at TEXT NOT NULL
                 );
 
+                -- Every team's tag and points in a team mogi, from auto mode. `teams` is JSON.
+                CREATE TABLE IF NOT EXISTS team_scores (
+                    mogi_id INTEGER PRIMARY KEY,
+                    races INTEGER NOT NULL,
+                    teams TEXT NOT NULL,
+                    FOREIGN KEY (mogi_id) REFERENCES mogis(id)
+                );
+
                 CREATE TABLE IF NOT EXISTS leaderboard_members (
                     guild_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -385,6 +396,7 @@ class Database:
             self._migrate_track_kind(conn)
             self._migrate_leaderboard_names(conn)
             self._migrate_auto_mode(conn)
+            self._migrate_overlay_teams(conn)
             self._drop_obsolete_indexes(conn)
             self._seed_tracks(conn)
             self._prune_command_usage(conn)
@@ -494,6 +506,10 @@ class Database:
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_auto_id ON race_entries(auto_id) WHERE auto_id IS NOT NULL"
         )
+
+    def _migrate_overlay_teams(self, conn: sqlite3.Connection) -> None:
+        if "teams" not in {row["name"] for row in conn.execute("PRAGMA table_info(overlay_settings)")}:
+            conn.execute("ALTER TABLE overlay_settings ADD COLUMN teams TEXT NOT NULL DEFAULT 'off'")
 
     def _migrate_global_user_scope(self, conn: sqlite3.Connection) -> None:
         # Keep only the newest ACTIVE mogi per user when moving from guild-scoped to global scope.
@@ -667,23 +683,24 @@ class Database:
     def get_overlay_look(self, user_id: int) -> OverlayLook:
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT style, opacity, show_points FROM overlay_settings WHERE user_id = ?",
+                "SELECT style, opacity, show_points, teams FROM overlay_settings WHERE user_id = ?",
                 (str(user_id),),
             ).fetchone()
         if row is None:
             return OverlayLook()
-        return OverlayLook(row["style"], row["opacity"], bool(row["show_points"]))
+        return OverlayLook(row["style"], row["opacity"], bool(row["show_points"]), row["teams"])
 
     def set_overlay_look(self, user_id: int, look: OverlayLook) -> None:
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT INTO overlay_settings (user_id, style, opacity, show_points)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO overlay_settings (user_id, style, opacity, show_points, teams)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
-                    style = excluded.style, opacity = excluded.opacity, show_points = excluded.show_points
+                    style = excluded.style, opacity = excluded.opacity, show_points = excluded.show_points,
+                    teams = excluded.teams
                 """,
-                (str(user_id), look.style, look.opacity, int(look.show_points)),
+                (str(user_id), look.style, look.opacity, int(look.show_points), look.teams),
             )
 
     def get_user_timezone(self, user_id: int) -> str | None:
@@ -940,6 +957,36 @@ class Database:
                 return None
             age = datetime.now(timezone.utc) - datetime.fromisoformat(row["created_at"])
             return _entry_at(conn, mogi_id, row["race_number"]) if age <= SAME_RACE_TIME else None
+
+    def set_team_scores(self, user_id: int, mogi_id: int, races: int, teams: list[dict[str, Any]] | None) -> bool:
+        """Save every team's points after `races` races, or None to forget them. False if it isn't the user's mogi."""
+        with self.connect() as conn:
+            found = conn.execute(
+                "SELECT 1 FROM mogis WHERE id = ? AND user_id = ? AND status IN ('ACTIVE', 'COMPLETED', 'PARTIAL')",
+                (mogi_id, str(user_id)),
+            ).fetchone()
+            if found is None:
+                return False
+            conn.execute("DELETE FROM team_scores WHERE mogi_id = ?", (mogi_id,))
+            if teams is not None:
+                conn.execute(
+                    "INSERT INTO team_scores (mogi_id, races, teams) VALUES (?, ?, ?)", (mogi_id, races, json.dumps(teams))
+                )
+        return True
+
+    def get_team_scores(self, mogi_id: int) -> tuple[int, list[dict[str, Any]]] | None:
+        """How many races the team scores cover, and the teams."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT races, teams FROM team_scores WHERE mogi_id = ?", (mogi_id,)).fetchone()
+        return None if row is None else (row["races"], json.loads(row["teams"]))
+
+    def get_auto_race_numbers(self, mogi_id: int) -> set[int]:
+        """The mogi's races that auto mode added."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT race_number FROM race_entries WHERE mogi_id = ? AND auto_id IS NOT NULL", (mogi_id,)
+            ).fetchall()
+        return {row["race_number"] for row in rows}
 
     def list_entries(self, mogi_id: int) -> list[RaceEntry]:
         with self.connect() as conn:

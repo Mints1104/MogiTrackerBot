@@ -1,6 +1,7 @@
-"""Races sent by auto mode (auto_mode/, a program on the player's PC), to /auto/race on the overlay's web server.
+"""Races sent by auto mode, to the overlay's web server: from the dashboard's Auto mode page (mogi_tracker/auto_js/), or
+from the program on the player's PC (auto_mode/), to /auto/race.
 
-Each request carries the player's key, made on the dashboard. The key is the only access control, so it can only add
+Each request from the program carries the player's key, made on the dashboard. The key is the only access control, so it can only add
 races to their own current mogi. The bot saves the race and posts it in Discord (`MogiTrackerBot.add_auto_race`)."""
 from __future__ import annotations
 
@@ -10,9 +11,14 @@ from typing import Any, Awaitable, Callable
 
 from aiohttp import web
 
-from mogi_tracker.database import TRACK_SEED, Database
+from mogi_tracker.database import MAX_MOGI_RACES, TRACK_SEED, Database
+from mogi_tracker.points import POINTS_BY_GAMEMODE
+from mogi_tracker.routes import is_valid_route, route_abbr, split_route
 
-AUTO_GAMEMODE = 12
+# For races that don't say, which are from the PC program. It only reads 12p.
+DEFAULT_GAMEMODE = 12
+MAX_TEAMS = 6
+MAX_TAG_LENGTH = 8
 # Name in command_usage, next to the bot's commands.
 AUTO_RACE = "auto:race"
 RACE_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
@@ -25,6 +31,8 @@ TRACK_ABBRS = {name: abbr for abbr, name in TRACK_SEED}
 class AutoRace:
     # Made by auto mode and the same on every try, so a race sent twice is only added once.
     race_id: str
+    gamemode: int
+    # A track or a route.
     track_abbr: str
     placement: int
     # How long ago the track's map and the result were on screen. Ages, because the PC's clock may be wrong.
@@ -36,22 +44,70 @@ class AutoRace:
 OnAutoRace = Callable[[int, AutoRace], Awaitable[dict[str, Any]]]
 
 
+def _course_abbr(name: Any) -> str | None:
+    """The abbreviation of a track's full name, or of a route written "Boo Cinema → Acorn Heights"."""
+    if not isinstance(name, str):
+        return None
+    if name in TRACK_ABBRS:
+        return TRACK_ABBRS[name]
+    origin, destination = (TRACK_ABBRS.get(part) for part in split_route(name) or (None, None))
+    if origin is None or destination is None or not is_valid_route(origin, destination):
+        return None
+    return route_abbr(origin, destination)
+
+
 def parse_auto_race(body: Any) -> AutoRace:
     """Raises ValueError if anything is missing or wrong."""
     if not isinstance(body, dict):
         raise ValueError("expected an object")
-    race_id, track, placement = body.get("id"), body.get("track"), body.get("placement")
+    race_id, placement = body.get("id"), body.get("placement")
+    gamemode = body.get("gamemode", DEFAULT_GAMEMODE)
+    track_abbr = _course_abbr(body.get("track"))
     if not isinstance(race_id, str) or not RACE_ID_PATTERN.fullmatch(race_id):
         raise ValueError("id must be 32 hex digits")
-    if not isinstance(track, str) or track not in TRACK_ABBRS:
-        raise ValueError("track must be a track's full name")
+    if track_abbr is None:
+        raise ValueError("track must be a track's full name, or a route between two")
     # type() rather than isinstance(), because True counts as an int.
-    if type(placement) is not int or not 1 <= placement <= AUTO_GAMEMODE:
-        raise ValueError(f"placement must be 1 to {AUTO_GAMEMODE}")
+    if type(gamemode) is not int or gamemode not in POINTS_BY_GAMEMODE:
+        raise ValueError("gamemode must be 12 or 24")
+    if type(placement) is not int or not 1 <= placement <= gamemode:
+        raise ValueError(f"placement must be 1 to {gamemode}")
     ages = [body.get("started_ago"), body.get("finished_ago")]
     if any(type(age) not in (int, float) or not 0 <= age <= MAX_AGE_SECONDS for age in ages):
         raise ValueError("started_ago and finished_ago must be seconds, up to a day")
-    return AutoRace(race_id, TRACK_ABBRS[track], placement, *ages)
+    return AutoRace(race_id, gamemode, track_abbr, placement, *ages)
+
+
+def parse_team_scores(body: Any) -> tuple[int, int, list[dict[str, Any]] | None]:
+    """The mogi, how many races the scores cover, and each team, from {"mogi", "races", "teams": [{"tag", "points",
+    "own"}] or null}. Raises ValueError if anything is off."""
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    mogi_id, races, teams = body.get("mogi"), body.get("races"), body.get("teams")
+    # type() rather than isinstance(), because True counts as an int.
+    if type(mogi_id) is not int or not 0 < mogi_id < 10**18:
+        raise ValueError("mogi must be a mogi's ID")
+    if type(races) is not int or not 1 <= races <= MAX_MOGI_RACES:
+        raise ValueError("races must be a number of races")
+    if teams is None:
+        return mogi_id, races, None
+    if not isinstance(teams, list) or not 2 <= len(teams) <= MAX_TEAMS:
+        raise ValueError("teams must list the teams")
+    checked = []
+    for team in teams:
+        if not isinstance(team, dict):
+            raise ValueError("each team must be an object")
+        tag, points, own = team.get("tag"), team.get("points"), team.get("own")
+        if not isinstance(tag, str) or not 1 <= len(tag) <= MAX_TAG_LENGTH:
+            raise ValueError("tag must be a short text")
+        if type(points) is not int or not 0 <= points <= 1000:
+            raise ValueError("points must be a number of points")
+        if not isinstance(own, bool):
+            raise ValueError("own must be true or false")
+        checked.append({"tag": tag, "points": points, "own": own})
+    if sum(team["own"] for team in checked) != 1:
+        raise ValueError("one team must be the player's own")
+    return mogi_id, races, sorted(checked, key=lambda team: -team["points"])
 
 
 def add_auto_routes(app: web.Application, db: Database, on_race: OnAutoRace) -> None:

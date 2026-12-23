@@ -24,6 +24,7 @@ from mogi_tracker.routes import ROUTE_ARROW
 
 KNOWN_TRACKS = frozenset(abbr for abbr, _ in TRACK_SEED)
 OVERLAY_STYLES = ("classic", "hud")
+TEAM_STYLES = ("off", "compact", "full")
 
 
 def overlay_url(settings: OverlaySettings, token: str) -> str:
@@ -49,7 +50,10 @@ def parse_overlay_look(data: Any) -> OverlayLook:
         raise ValueError("opacity must be a whole number from 0 to 100")
     if not isinstance(show_points, bool):
         raise ValueError("show_points must be true or false")
-    return OverlayLook(style, opacity, show_points)
+    teams = data.get("teams", "off")
+    if teams not in TEAM_STYLES:
+        raise ValueError("unknown teams style")
+    return OverlayLook(style, opacity, show_points, teams)
 
 
 def build_overlay_state(db: Database, user_id: int) -> dict[str, Any]:
@@ -80,9 +84,19 @@ def build_overlay_state(db: Database, user_id: int) -> dict[str, Any]:
             "races": races,
             "max_races": MAX_MOGI_RACES,
             "total_points": sum(race["points"] for race in races),
+            "teams": _team_scores(db, mogi.mogi_id, len(races)),
         },
         "settings": settings,
     }
+
+
+def _team_scores(db: Database, mogi_id: int, races: int) -> dict[str, Any] | None:
+    """Every team's points, unless auto mode has stopped following the mogi. A new race gets here just before its
+    team scores, so one race behind is fine."""
+    scores = db.get_team_scores(mogi_id)
+    if scores is None or scores[0] < races - 1:
+        return None
+    return {"races": scores[0], "teams": scores[1]}
 
 
 def create_overlay_app(
@@ -112,7 +126,10 @@ def create_overlay_app(
         return web.Response(text=CUSTOMISE_PAGE, content_type="text/html", headers=no_store)
 
     async def state(request: web.Request) -> web.Response:
-        return web.json_response(build_overlay_state(db, user_for(request)), headers=no_store)
+        user_id = user_for(request)
+        # Team scores need auto mode, which is only for admins so far, so the customise page only offers them then.
+        can_show_teams = dashboard is not None and user_id in dashboard.admin_user_ids
+        return web.json_response({**build_overlay_state(db, user_id), "can_show_teams": can_show_teams}, headers=no_store)
 
     async def save_settings(request: web.Request) -> web.Response:
         user_id = user_for(request)
@@ -142,7 +159,7 @@ def create_overlay_app(
     app.router.add_get("/overlay/{token}/customise", customise)
     app.router.add_put("/overlay/{token}/settings", save_settings)
     if dashboard is not None and dashboard.dashboard_enabled:
-        add_dashboard_routes(app, db, dashboard, admin_source=admin_source)
+        add_dashboard_routes(app, db, dashboard, admin_source=admin_source, on_auto_race=on_auto_race)
     if on_auto_race is not None:
         add_auto_routes(app, db, on_auto_race)
     return app
@@ -262,10 +279,52 @@ OVERLAY_PAGE = """<!doctype html>
   .newui .mode, .newui .total { font-weight: 800; }
   .newui .place { text-shadow: none; }
   .newui .art .abbr { background: rgba(255, 255, 255, 0.12); }
+  /* Team scores. Compact sits above the bar, with the player's own team on the left and the others taking turns on the
+     right. Full is a list in its own browser source (?teams), 420 units wide. */
+  .board { position: relative; background: rgba(18, 19, 22, var(--bg-alpha, 0.82)); border: 1px solid rgba(255, 255, 255, 0.12); line-height: 1; }
+  .board[hidden] { display: none !important; }
+  .board .place { flex: none; }
+  .board .points { font-weight: 800; font-variant-numeric: tabular-nums; }
+  .board .gap { color: #d5d7db; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .board .tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #compact {
+    align-self: flex-end; display: flex; align-items: center; gap: calc(18 * var(--u));
+    margin: 0 calc(16 * var(--u)) calc(10 * var(--u)); padding: calc(12 * var(--u)) calc(24 * var(--u));
+    border-radius: calc(14 * var(--u)); font-size: calc(38 * var(--u)); font-weight: 700;
+  }
+  #compact .team { display: flex; align-items: center; gap: calc(12 * var(--u)); }
+  /* All the other teams share one spot, so it's always as wide as the widest. */
+  #compact .others { display: grid; padding-left: calc(18 * var(--u)); border-left: 1px solid rgba(255, 255, 255, 0.3); }
+  #compact .others .team { grid-area: 1 / 1; opacity: 0; transition: opacity 0.4s ease; }
+  #compact .others .team.on { opacity: 1; }
+  #compact .others .gap { margin-left: auto; font-size: 0.8em; }
+  #full { margin: 0; padding: calc(22 * var(--u)); border-radius: calc(20 * var(--u)); font-size: calc(37 * var(--u)); font-weight: 700; }
+  #full .head { display: flex; justify-content: space-between; align-items: baseline; padding: 0 calc(12 * var(--u)) calc(12 * var(--u)); font-size: calc(31 * var(--u)); font-weight: 800; }
+  #full .head span { font-size: calc(23 * var(--u)); font-weight: 600; color: #d5d7db; }
+  #full .team {
+    display: grid; grid-template-columns: calc(46 * var(--u)) 1fr auto calc(74 * var(--u)); gap: calc(14 * var(--u));
+    align-items: center; padding: calc(8 * var(--u)) calc(12 * var(--u)); border-radius: calc(14 * var(--u));
+  }
+  #full .gap { font-size: 0.75em; text-align: right; }
+  #full .own { background: rgba(240, 178, 50, 0.9); color: #241700; text-shadow: none; }
+  body.teams-only { --u: calc(100vw / 420); justify-content: flex-start; }
+  body.teams-only .bar { display: none; }
+  .newui .board {
+    border: none; background: rgba(24, 24, 24, var(--bg-alpha, 0.68));
+    text-shadow: calc(2 * var(--u)) calc(2 * var(--u)) calc(4 * var(--u)) rgba(0, 0, 0, 0.8);
+  }
+  .newui .board::before {
+    content: ""; position: absolute; inset: calc(4 * var(--u)); pointer-events: none;
+    border: calc(3 * var(--u)) solid rgba(115, 115, 115, 0.84); border-radius: calc(26 * var(--u));
+  }
+  .newui #compact, .newui #full { border-radius: calc(30 * var(--u)); }
+
   .newui .slot.empty .art { border-color: rgba(255, 255, 255, 0.28); color: rgba(255, 255, 255, 0.5); }
 </style>
 </head>
 <body>
+<div class="board" id="full" hidden></div>
+<div class="board" id="compact" hidden></div>
 <div class="bar hidden" id="bar">
   <div class="side start"><span class="label">Mogi</span><span class="mode" id="mode"></span></div>
   <div class="slots" id="slots"></div>
@@ -276,7 +335,12 @@ const params = new URLSearchParams(location.search);
 // ?preview is the customise page's iframe: sample races, styled by that page instead of the bot.
 const preview = params.has("preview");
 const hideIdle = params.get("idle") === "hide" && !preview;
-const DEFAULT_LOOK = { style: "classic", opacity: null, show_points: true };
+// ?teams is the team scores' own browser source.
+const teamsOnly = params.has("teams");
+document.body.classList.toggle("teams-only", teamsOnly);
+const DEFAULT_LOOK = { style: "classic", opacity: null, show_points: true, teams: "off" };
+const NEXT_TEAM_MS = 4000;
+let teamStyle = "off", teamScores = null, lastTeams = null;
 
 // Applies the saved settings. Anything set in the URL wins over them: ?newui, ?points, ?opacity.
 function applyLook(settings) {
@@ -291,11 +355,70 @@ function applyLook(settings) {
     if (Number.isFinite(urlOpacity)) opacity = Math.min(Math.max(urlOpacity, 0), 100);
   }
   document.body.classList.toggle("newui", hud);
+  teamStyle = settings.teams || "off";
+  renderTeams();
   document.body.classList.toggle("no-points", !showPoints);
   // With no opacity set, the CSS falls back to the style's own default (82, or 68 for the HUD).
   if (opacity === null) document.documentElement.style.removeProperty("--bg-alpha");
   else document.documentElement.style.setProperty("--bg-alpha", opacity / 100);
 }
+function span(className, text) {
+  const element = document.createElement("span");
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+function teamRow(team, small) {
+  const row = document.createElement("div");
+  row.className = "team" + (team.own ? " own" : "");
+  const badge = span("place" + (team.place <= 3 ? " p" + team.place : ""), team.place);
+  if (small) {
+    const ending = document.createElement("small");
+    ending.textContent = suffix(team.place);
+    badge.append(ending);
+  }
+  row.append(badge, span("tag", team.tag), span("points", team.points));
+  if (!team.own || !small) row.append(span("gap", team.own ? "" : team.gap > 0 ? "+" + team.gap : team.gap < 0 ? "\u2212" + -team.gap : "="));
+  return row;
+}
+
+function renderTeams() {
+  const style = !teamScores || teamStyle !== (teamsOnly ? "full" : "compact") ? "off" : teamStyle;
+  const key = JSON.stringify([style, teamScores]);
+  if (key === lastTeams) return;
+  lastTeams = key;
+  const compact = document.getElementById("compact"), full = document.getElementById("full");
+  compact.hidden = style !== "compact";
+  full.hidden = style !== "full";
+  if (style === "off") return;
+  const own = teamScores.teams.find((team) => team.own);
+  const teams = teamScores.teams.map((team) => ({
+    ...team,
+    place: 1 + teamScores.teams.filter((other) => other.points > team.points).length,
+    gap: team.points - own.points,
+  }));
+  if (style === "compact") {
+    const others = document.createElement("div");
+    others.className = "others";
+    others.append(...teams.filter((team) => !team.own).map((team) => teamRow(team, true)));
+    others.firstChild.classList.add("on");
+    compact.replaceChildren(teamRow(teams.find((team) => team.own), true), others);
+  } else {
+    const head = document.createElement("div");
+    head.className = "head";
+    head.append("Teams", span("", "Race " + teamScores.races + " / 12"));
+    full.replaceChildren(head, ...teams.map((team) => teamRow(team, false)));
+  }
+}
+
+// The closest to the top comes first, then the rest in order.
+setInterval(() => {
+  const shown = document.querySelector("#compact .others .on");
+  if (!shown) return;
+  shown.classList.remove("on");
+  (shown.nextSibling || shown.parentElement.firstChild).classList.add("on");
+}, NEXT_TEAM_MS);
 applyLook(DEFAULT_LOOK);
 
 const stateUrl = location.pathname.replace(/\\/$/, "") + "/state.json";
@@ -377,6 +500,8 @@ const NO_MOGI = { id: null, gamemode: null, total_points: 0, races: [], max_race
 
 function render(state) {
   const mogi = state.mogi || NO_MOGI;
+  teamScores = mogi.active || !hideIdle ? mogi.teams || null : null;
+  renderTeams();
   bar.classList.toggle("hidden", !(mogi.active || !hideIdle));
 
   const key = JSON.stringify(mogi);
@@ -422,13 +547,18 @@ const SAMPLE_RACES = [
   { name: "Bowser's Castle", tracks: ["BC"], route: false, placement: 11, points: 2 },
 ];
 
+const SAMPLE_TEAMS = {
+  races: 7,
+  teams: [["D", 109], ["M", 104], ["K", 98], ["P", 92], ["A", 87], ["F", 84]].map(([tag, points]) => ({ tag, points, own: tag === "M" })),
+};
+
 if (preview) {
   addEventListener("message", (event) => {
     if (event.origin === location.origin && event.source === parent && event.data && event.data.style) {
       applyLook(event.data);
     }
   });
-  render({ mogi: { id: 0, gamemode: 12, active: true, races: SAMPLE_RACES, max_races: 12, total_points: 61 } });
+  render({ mogi: { id: 0, gamemode: 12, active: true, races: SAMPLE_RACES, max_races: 12, total_points: 61, teams: SAMPLE_TEAMS } });
   parent.postMessage("overlay-ready", location.origin);
 } else {
   poll();

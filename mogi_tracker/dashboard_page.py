@@ -127,6 +127,43 @@ tr.detail td { padding: 6px 12px 14px; }
 .actions button:disabled { opacity: .45; cursor: default; }
 .actions .delete { background: none; color: var(--bad); margin-left: auto; }
 .autokey { width: 100%; max-width: 480px; font-family: monospace; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.automode > div:not(:empty) { margin-bottom: 12px; }
+.automode p { margin: 0 0 10px; }
+.automode ol { padding-left: 20px; line-height: 1.9; }
+.automode .panel + .panel { margin-top: 12px; }
+.automode button, .fix button { background: var(--line); border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+.automode .save { background: var(--accent); color: #fff; }
+.automode button:disabled { opacity: .45; cursor: default; }
+.automode tbody tr:last-child td { border: 0; }
+.automode .ok { color: var(--good); }
+.strip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; }
+.strip button { margin-left: auto; }
+.panel.warn { border: 1px solid #f0b429; }
+.racing { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; align-items: start; }
+.racing .panel { margin: 0 !important; }
+.now { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; min-height: 260px; }
+.now h2 { display: block; margin: 0; font-size: 22px; }
+.now small { color: var(--muted); }
+.now .icon { width: 150px; height: 110px; }
+.now .icon.pair { width: 210px; grid-template-columns: 92px 14px 92px; }
+@media (max-width: 1150px) {
+  .racing { grid-template-columns: minmax(0, 1fr); }
+  .now { min-height: 0; }
+}
+.teamscores table { width: auto; }
+.teamscores .own { color: var(--good); }
+.teamscores input, .teamscores select { width: 90px; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+.automode .format { display: inline-block; margin: 0 0 0 12px; font-size: 14px; font-weight: 400; color: var(--muted); }
+.teamscores .format select { width: auto; color: var(--text, #fff); }
+.teamscores details { margin-top: 12px; }
+.teamscores .player { display: block; height: 30px; border-radius: 4px; }
+.fix { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.fix input { width: 260px; max-width: 100%; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.fix input[type=number] { width: 84px; }
+.automode label { display: block; margin-bottom: 10px; }
+.automode video { display: block; width: 100%; max-width: 420px; margin: 10px 0; border-radius: 8px; }
+.pcmode { margin-top: 24px; }
+.pcmode summary { color: var(--muted); cursor: pointer; margin-bottom: 10px; }
 .status { color: var(--muted); }
 #notice { margin: 0 0 12px; }
 #notice:empty { margin: 0; }
@@ -435,7 +472,7 @@ async function loadEditOptions() {
   for (const [abbr, name] of Object.entries(courses)) byText.set(name.toLowerCase(), abbr);
   for (const abbr of Object.keys(courses)) byText.set(abbr.toLowerCase(), abbr);
   $("courses").innerHTML = Object.entries(courses).map(([abbr, name]) => `<option value="${esc(abbr)}">${esc(name)}</option>`).join("");
-  return editOptions = { byText, points };
+  return editOptions = { byText, points, courses };
 }
 
 async function editRaces(tr, detail, mogi) {
@@ -529,11 +566,23 @@ function autoPage(created, key) {
     ? `<p class="status">Copy it now, because it's only shown once. Paste it after <code>BOT_KEY=</code> in <code>auto_mode/settings.env</code>, then restart auto mode.</p>
        <p><input class="autokey" value="${esc(key)}" readonly aria-label="Your auto mode key"></p>`
     : `<p class="status">${created ? `You have a key, made on ${shortDate(created)}. Replacing it stops the old one working.` : "You don't have a key yet."}</p>`;
-  return `<div class="panel"><p>Auto mode runs on your PC, reads each race from OBS and adds it to your current 12p mogi. It needs a private key, which can only add races to your own mogi.</p>
-    ${status}<div class="actions">${key ? `<button class="save" data-auto="copy">Copy</button>` : ""}${actions}</div></div>`;
+  return `<p>The older version runs on your PC instead of in the browser, and only does 12p. It needs a private key, which can only add races to your own mogi.</p>
+    ${status}<div class="actions">${key ? `<button class="save" data-auto="copy">Copy</button>` : ""}${actions}</div>`;
 }
+// Reads the game and adds races, even while other pages are open (see auto_js/auto.js). Loaded the first time it's needed.
+let autoMode;
 async function renderAuto() {
-  return autoPage((await api("auto_key")).created);
+  if (!autoMode) {
+    const { createAutoMode } = await import("/dashboard/auto/auto.js");
+    autoMode = createAutoMode({
+      api, esc, ordinal, courseIcon,
+      options: loadEditOptions,
+      isOpen: () => state.page === "auto",
+      onSaved: () => { refreshMe().catch(() => {}); },
+    });
+  }
+  const [html, key] = await Promise.all([autoMode.html(), api("auto_key")]);
+  return `${html}<details class="pcmode"><summary>PC program</summary><div class="panel" id="pc-key">${autoPage(key.created)}</div></details>`;
 }
 async function changeAutoKey(action) {
   if (action === "copy") {
@@ -546,7 +595,7 @@ async function changeAutoKey(action) {
   const made = await api("auto_key", { method: action === "make" ? "POST" : "DELETE" });
   if (state.page !== "auto") return;
   $("notice").textContent = action === "make" ? "Your new key is ready." : "Auto mode is off. Its key no longer works.";
-  $("content").innerHTML = autoPage((await api("auto_key")).created, made.key);
+  $("pc-key").innerHTML = autoPage((await api("auto_key")).created, made.key);
 }
 
 let renderToken = 0;
@@ -573,6 +622,7 @@ async function render() {
   }
   if (token !== renderToken) return;
   $("content").innerHTML = html;
+  if (state.page === "auto" && autoMode) autoMode.drawn();
   if (state.pendingOpen) {
     const target = document.querySelector(`[data-abbr="${CSS.escape(state.pendingOpen)}"], [data-mogi="${CSS.escape(state.pendingOpen)}"]`);
     state.pendingOpen = null;
@@ -584,6 +634,14 @@ function renderLive() {
   const live = state.me.live;
   $("live").hidden = !live;
   if (live) $("live").innerHTML = `<b>●</b> Mogi in progress (${live.gamemode}p) · race ${Math.min(live.races + 1, live.max_races)} of ${live.max_races} · ${live.points} pts`;
+}
+
+async function refreshMe() {
+  const before = state.me.modes;
+  state.me = await api("me");
+  renderLive();
+  // A mogi finished: drop cached track histories so opened charts include it.
+  if (["12", "24"].some((mode) => before[mode].track_mogis !== state.me.modes[mode].track_mogis)) historyCache.clear();
 }
 
 function pageFromHash() {
@@ -645,13 +703,7 @@ $("content").addEventListener("click", (event) => {
 // Keep the "mogi in progress" box current while the tab is open.
 setInterval(async () => {
   if (document.hidden || !state.me) return;
-  try {
-    const before = state.me.modes;
-    state.me = await api("me");
-    renderLive();
-    // A mogi finished in Discord: drop cached track histories so opened charts include it.
-    if (["12", "24"].some((mode) => before[mode].track_mogis !== state.me.modes[mode].track_mogis)) historyCache.clear();
-  } catch (error) { /* try again next time */ }
+  try { await refreshMe(); } catch (error) { /* try again next time */ }
 }, 60000);
 
 start();

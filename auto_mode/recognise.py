@@ -169,7 +169,7 @@ def label_image(label: np.ndarray) -> Image.Image:
 def match_track(text: str, names: Iterable[str]) -> str | None:
     """The track a label says, or None if it isn't clear. Letters may be misread ("Saley Saley Speedway"), but
     the number has to be right, since it's all that separates Ghost Valley 1 from Ghost Valley 3."""
-    text = re.sub(r"(?<=\d)[ .!']+\w?$", "", text.strip().lower())  # specks read after the number
+    text = re.sub(r"(?<=\d)[ .!'|\])}-]+\w?$", "", text.strip().lower())  # specks read after the number
     snes = re.match(r"s\w?es\s", text)
     if snes:
         text = text[snes.end() :]
