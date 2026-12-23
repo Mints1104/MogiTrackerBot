@@ -35,6 +35,10 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`,
   `LOG_LEVEL`, `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`, and the dashboard's
   `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `ADMIN_USER_IDS`).
+- `auto_mode/` — auto mode, a separate program for the user's PC (`python -m auto_mode.watch`): reads the track and place
+  from OBS (12p, 1080p, English) and prints each race, plus team scores worked out from name tags (`teams.py`). Version 1
+  sends nothing to the bot. `auto_mode/samples/` holds
+  cut-down game pictures for its tests: like the icons, never commit them (the tests skip without them).
 - `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
 - `scripts/backup_db.py` — consistent SQLite backup (backup API) with pruning; run daily by cron on the VM.
 - `scripts/pull_backups.ps1` — downloads the VM's backups to the user's PC; run daily by Windows Task Scheduler.
