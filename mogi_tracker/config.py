@@ -16,6 +16,13 @@ class OverlaySettings:
     discord_client_secret: str = ""
     # Discord users who can open the admin page (/dashboard/admin). Empty turns it off.
     admin_user_ids: frozenset[int] = frozenset()
+    # Discord users trying out auto mode. They get its dashboard page and team scores, but nothing else of the admins'.
+    auto_tester_ids: frozenset[int] = frozenset()
+
+    @property
+    def auto_user_ids(self) -> frozenset[int]:
+        """Who can use auto mode so far."""
+        return self.admin_user_ids | self.auto_tester_ids
 
     @property
     def dashboard_enabled(self) -> bool:
@@ -62,14 +69,15 @@ def load_overlay_settings() -> OverlaySettings | None:
         discord_client_id=os.getenv("DISCORD_CLIENT_ID", "").strip(),
         discord_client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
         admin_user_ids=parse_user_ids(os.getenv("ADMIN_USER_IDS", "")),
+        auto_tester_ids=parse_user_ids(os.getenv("AUTO_TESTER_IDS", ""), "AUTO_TESTER_IDS"),
     )
 
 
-def parse_user_ids(value: str) -> frozenset[int]:
+def parse_user_ids(value: str, setting: str = "ADMIN_USER_IDS") -> frozenset[int]:
     """Comma-separated Discord user IDs. Skips anything else, so a typo can't stop the bot starting."""
     parts = [part.strip() for part in value.split(",") if part.strip()]
     ids = {int(part) for part in parts if part.isascii() and part.isdigit()}
     if len(ids) < len(set(parts)):
         # Not logging.warning(): that would set up logging before bot.py does, and hide its INFO messages.
-        logging.getLogger(__name__).warning("ADMIN_USER_IDS has something that isn't a Discord user ID")
+        logging.getLogger(__name__).warning("%s has something that isn't a Discord user ID", setting)
     return frozenset(ids)

@@ -26,7 +26,7 @@ RACE = {"id": "a" * 32, "gamemode": 24, "track": "Boo Cinema → Acorn Heights",
 NAMES = dict(TRACK_SEED)
 
 
-def run(db: Database, scenario: Any, admin: int = USER) -> AsyncMock:
+def run(db: Database, scenario: Any, admin: int = USER, testers: frozenset[int] = frozenset()) -> AsyncMock:
     async def save(user_id: int, race: AutoRace) -> dict[str, Any]:
         db.add_auto_race(user_id, race.gamemode, race.race_id, race.track_abbr, race.placement, race.started_ago, race.finished_ago)
         return {"status": "saved", "message": "Added."}
@@ -38,7 +38,7 @@ def run(db: Database, scenario: Any, admin: int = USER) -> AsyncMock:
 
     async def main() -> None:
         app = create_overlay_app(db, "")
-        settings = replace(SETTINGS, admin_user_ids=frozenset({admin}))
+        settings = replace(SETTINGS, admin_user_ids=frozenset({admin}), auto_tester_ids=testers)
         add_dashboard_routes(app, db, settings, fetch_user, make_source(), on_race)
         async with TestClient(TestServer(app)) as client:
             await scenario(client, {"Origin": str(client.make_url("/")).rstrip("/")})
@@ -93,6 +93,43 @@ def test_a_race_needs_the_owners_login_and_page(tmp_path: Path) -> None:
 
     run(db, owner).assert_not_awaited()
     run(db, someone_else, admin=OTHER).assert_not_awaited()
+
+
+def test_testers_get_auto_mode_but_nothing_else_of_the_admins(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    db.create_mogi_or_get_active(0, USER, 24)
+
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        me = await (await client.get("/dashboard/api/me")).json()
+        assert (me["auto"], me["admin"]) == (True, False)
+        assert (await client.get("/dashboard/api/auto/mogi")).status == 200
+        race = {**RACE, "finished_ago": 0, "started_ago": 0}
+        assert (await client.post("/dashboard/api/auto/race", json=race, headers=page)).status == 200
+        for path in ("/dashboard/admin", "/dashboard/api/admin", "/dashboard/api/auto_key"):
+            assert (await client.get(path)).status == 404
+        assert (await client.post("/dashboard/api/auto_key", headers=page)).status == 404
+
+    async def not_on_the_list(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        me = await (await client.get("/dashboard/api/me")).json()
+        assert (me["auto"], me["admin"]) == (False, False)
+
+    run(db, scenario, admin=OTHER, testers=frozenset({USER}))
+    run(db, not_on_the_list, admin=OTHER)
+
+
+def test_the_customise_page_offers_team_scores_to_auto_mode_users(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    settings = replace(SETTINGS, admin_user_ids=frozenset({OTHER}), auto_tester_ids=frozenset({USER}))
+
+    async def main() -> None:
+        async with TestClient(TestServer(create_overlay_app(db, "", settings, make_source()))) as client:
+            for user, offered in ((USER, True), (OTHER, True), (USER + 100, False)):
+                state = await client.get(f"/overlay/{db.get_overlay_token(user)}/state.json")
+                assert (await state.json())["can_show_teams"] is offered
+
+    asyncio.run(main())
 
 
 def test_team_scores_go_to_the_users_own_mogi(tmp_path: Path) -> None:

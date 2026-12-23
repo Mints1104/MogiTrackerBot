@@ -372,7 +372,8 @@ def add_dashboard_routes(
     admin_source: AdminSource | None = None,
     on_auto_race: OnAutoRace | None = None,
 ) -> None:
-    """Adds /dashboard, and /dashboard/admin when there's an `admin_source` and ADMIN_USER_IDS is set."""
+    """Adds /dashboard, and /dashboard/admin when there's an `admin_source` and ADMIN_USER_IDS is set.
+    The Auto mode page is on when there are admins or testers."""
     fetch = fetch_user or discord_fetcher(settings)
     admin_data = AdminData(db, admin_source) if admin_source is not None and settings.admin_user_ids else None
     secure = settings.public_url.startswith("https://")
@@ -500,7 +501,7 @@ def add_dashboard_routes(
 
     async def me(request: web.Request) -> web.Response:
         session = require_session(request)
-        return web.json_response({**build_me(db, session), "admin": is_admin(session)}, headers=NO_STORE)
+        return web.json_response({**build_me(db, session), "admin": is_admin(session), "auto": session.user_id in settings.auto_user_ids}, headers=NO_STORE)
 
     async def overview(request: web.Request) -> web.Response:
         session = require_session(request)
@@ -559,6 +560,12 @@ def add_dashboard_routes(
         require_session(request)
         return web.json_response({"courses": COURSE_NAMES, "points": POINTS_BY_GAMEMODE}, headers=NO_STORE)
 
+    def require_admin(request: web.Request) -> WebSession:
+        session = require_session(request)
+        if not is_admin(session):
+            raise web.HTTPNotFound()
+        return session
+
     async def admin_page(request: web.Request) -> web.Response:
         session = session_for(request)
         if session is None:
@@ -568,31 +575,30 @@ def add_dashboard_routes(
         return web.Response(text=ADMIN_PAGE, content_type="text/html", headers=NO_STORE)
 
     async def admin_api(request: web.Request) -> web.Response:
-        if not is_admin(require_session(request)):
-            raise web.HTTPNotFound()
+        require_admin(request)
         return web.json_response(await admin_data.load(), headers=NO_STORE)
 
     def require_auto_user(request: web.Request) -> WebSession:
-        """Auto mode is only for the bot's owner so far."""
+        """Auto mode is only for admins and testers so far."""
         session = require_session(request)
-        if not is_admin(session):
+        if session.user_id not in settings.auto_user_ids:
             raise web.HTTPNotFound()
         return session
 
     async def auto_key(request: web.Request) -> web.Response:
-        session = require_auto_user(request)
+        session = require_admin(request)
         created = db.get_auto_key_created(session.user_id)
         if created is not None:
             created = datetime.fromisoformat(created).astimezone(user_tz(db, session.user_id)).strftime("%Y-%m-%d")
         return web.json_response({"created": created}, headers=NO_STORE)
 
     async def make_auto_key(request: web.Request) -> web.Response:
-        session = require_auto_user(request)
+        session = require_admin(request)
         require_own_page(request)
         return web.json_response({"key": db.create_auto_key(session.user_id)}, headers=NO_STORE)
 
     async def delete_auto_key(request: web.Request) -> web.Response:
-        session = require_auto_user(request)
+        session = require_admin(request)
         require_own_page(request)
         db.delete_auto_key(session.user_id)
         return web.json_response({"created": None}, headers=NO_STORE)
@@ -646,6 +652,7 @@ def add_dashboard_routes(
         app.router.add_get(f"{COOKIE_PATH}/api/auto_key", auto_key)
         app.router.add_post(f"{COOKIE_PATH}/api/auto_key", make_auto_key)
         app.router.add_delete(f"{COOKIE_PATH}/api/auto_key", delete_auto_key)
+    if settings.auto_user_ids:
         app.router.add_get(COOKIE_PATH + "/auto/{name:[a-z_]+}.js", auto_file)
         app.router.add_get(f"{COOKIE_PATH}/api/auto/mogi", auto_mogi)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/teams", auto_teams)

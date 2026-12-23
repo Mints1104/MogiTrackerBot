@@ -581,6 +581,7 @@ async function renderAuto() {
       onSaved: () => { refreshMe().catch(() => {}); },
     });
   }
+  if (!state.me.admin) return autoMode.html();
   const [html, key] = await Promise.all([autoMode.html(), api("auto_key")]);
   return `${html}<details class="pcmode"><summary>PC program</summary><div class="panel" id="pc-key">${autoPage(key.created)}</div></details>`;
 }
@@ -646,7 +647,7 @@ async function refreshMe() {
 
 function pageFromHash() {
   const page = location.hash.slice(1);
-  return TITLES[page] && (page !== "auto" || state.me.admin) ? page : "overview";
+  return TITLES[page] && (page !== "auto" || state.me.auto) ? page : "overview";
 }
 
 async function start() {
@@ -661,7 +662,8 @@ async function start() {
   $("app").hidden = false;
   $("avatar").src = state.me.user.avatar;
   $("name").textContent = state.me.user.name;
-  $("admin-link").hidden = $("auto-link").hidden = !state.me.admin;
+  $("admin-link").hidden = !state.me.admin;
+  $("auto-link").hidden = !state.me.auto;
   if (!state.me.modes["12"].track_mogis && state.me.modes["24"].track_mogis) state.mode = 24;
   state.page = pageFromHash();
   renderLive();

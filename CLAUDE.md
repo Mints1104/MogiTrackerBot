@@ -39,7 +39,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   `ADMIN_USER_IDS` is also set.
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`,
   `LOG_LEVEL`, `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`, and the dashboard's
-  `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `ADMIN_USER_IDS`).
+  `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `ADMIN_USER_IDS` / `AUTO_TESTER_IDS`).
 - `auto_mode/` — auto mode, a separate program for the user's PC (`python -m auto_mode.watch`): reads the track and place
   from OBS (12p, 1080p, English) and prints each race, plus team scores worked out from name tags (`teams.py`). With a
   `BOT_KEY` it sends each race to the bot (`sender.py`). `auto_mode/samples/` holds
@@ -178,6 +178,8 @@ same messages, each with its own database.
   added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
   within 10 minutes correct it. They're posted in the mogi's `channel_id`. It's private for now, so it isn't in
   `HELP_COMMANDS`, the README or the docs.
+- Who can use auto mode: `OverlaySettings.auto_user_ids`, the admins plus `AUTO_TESTER_IDS`. Testers get only the Auto mode
+  page and team scores, so its routes use `require_auto_user`, and everything else for admins (keys too) `require_admin`.
 - The Auto mode page sends races to `/dashboard/api/auto/race` with the login session, so it needs no key. Its reading
   rules are copies of `auto_mode/`'s, and its track and route lists are checked by `tests/test_auto_page.py`: change both
   together. It loads tesseract.js from jsDelivr with pinned hashes (`track_reader.js`), which must be redone when the
@@ -185,7 +187,8 @@ same messages, each with its own database.
 - Team scores (12p only) come from the Auto mode page as tags and points only: players' names must never be sent. They're
   kept in `team_scores` and shown by the overlay (`OverlayLook.teams`: off, compact, or full in its own `?teams` source).
   The overlay hides them once they're over a race behind. `team_scores.js` is a port of `auto_mode/teams.py`, checked by
-  `tests/test_auto_page_teams.py` (needs Node.js): change both together. The customise page only offers them to admins.
+  `tests/test_auto_page_teams.py` (needs Node.js): change both together. The customise page only offers them to
+  auto mode users.
 - Errors: anything that catches and logs an unexpected error should also call `save_error`. Its `source` is shown on the
   admin page, so keep tokens and typed text out of it (web requests use the route's pattern, since real overlay paths
   hold the token). Repeats count up on one row; rows go after 30 days, and only the newest 500 are kept.
