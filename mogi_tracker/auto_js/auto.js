@@ -38,7 +38,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   const readName = async (...name) => (await loadNameReader())(...name);
   // 12p scores come from each race's results, and 24p ones from everyone's totals on the next map or the final screen.
   const smallScores = new TeamScores(readName), roomScores = new RoomScores(readName);
-  let scores = smallScores, covered = false;
+  let scores = smallScores, covered = false, formatMogi = null;
   const pickScores = () => { if (mogi) scores = mogi.gamemode === ROOM ? roomScores : smallScores; };
   const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true });
 
@@ -133,6 +133,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     const changed = added || JSON.stringify(found) !== JSON.stringify(mogi);
     mogi = found;
     pickScores();
+    forgetFormat();
     if (!lookedForSaved) restoreTeams();
     if (!changed) return;
     draw("main");
@@ -141,6 +142,17 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
 
   // Teams
+
+  // The format picked for one mogi shouldn't carry on into the next.
+  function forgetFormat() {
+    if (!mogi || mogi.id === formatMogi) return;
+    const isNext = formatMogi !== null;
+    formatMogi = mogi.id;
+    if (!isNext) return;
+    smallScores.teamSize = roomScores.teamSize = null;
+    worker?.postMessage({ lookForColours: scores.couldHaveColours });
+    draw("teams");
+  }
 
   function onResults(pictures, place) {
     const race = lastRace;
