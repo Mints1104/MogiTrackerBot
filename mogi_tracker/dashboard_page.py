@@ -174,6 +174,7 @@ tr.detail td { padding: 6px 12px 14px; }
 .teamscores .format select { width: auto; color: var(--text, #fff); }
 .teamscores details { margin-top: 12px; }
 .teamscores .player { display: block; height: 30px; filter: invert(1); mix-blend-mode: screen; }
+.teamscores p .player { display: inline-block; vertical-align: middle; }
 .teamscores .you td { color: var(--good); }
 .fix { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .fix input, .fix select { width: 260px; max-width: 100%; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }

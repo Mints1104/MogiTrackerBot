@@ -47,6 +47,8 @@ LETTER_WIDTH = 20
 SAME_LETTER = 0.77
 # How much more alike each player has to be to their own team than to any other.
 CLEAR_LEAD = 0.02
+# When a player is back while whoever took over from them is still in the room, their spot is theirs again.
+BACK_BONUS = 0.1
 INDENT = " " * 9
 
 
@@ -60,6 +62,8 @@ class Player:
     last_race: int = 0
     # Set once the teams are known, or by the user.
     tag: str | None = None
+    # The name of the CPU or substitute playing in their place.
+    stand_in: np.ndarray | None = None
 
     @cached_property
     def first_letter(self) -> np.ndarray:
@@ -130,18 +134,21 @@ class TeamScores:
             self.reset()
             found = {}
             lines.append(f"{INDENT}These are new players, so team scores start again.")
+        for row, index in found.items():
+            player = self.players[index]
+            if player.stand_in is not None and alike(player.picture, names[row]) + BACK_BONUS >= alike(player.stand_in, names[row]):
+                player.stand_in = None
+        self._seat_newcomers(names, [row for row in there if row not in found], found)
         points = {}
         for row in there:
-            if row not in found:
-                self.players.append(Player(names[row]))
-                found[row] = len(self.players) - 1
             player = self.players[found[row]]
             points[found[row]] = placement_points(PLAYERS, row + 1)
             player.last_race = len(self._races) + 1
             colour = pictures[-1][row].colour
             if colour is not None:
                 player.colours[colour] += 1
-            self._read_name(player, names[row])
+            if player.stand_in is None:
+                self._read_name(player, names[row])
         self._places = {row + 1: index for row, index in sorted(found.items())}
         gone = self._disconnected(points)
         self._expected += sum(points.values()) + DISCONNECTED_POINTS * (PLAYERS - len(points))
@@ -157,6 +164,55 @@ class TeamScores:
                 lines.append(f"{INDENT}Disconnected: {names_gone} (+{DISCONNECTED_POINTS}{' each' if len(gone) > 1 else ''})")
             lines.append(self.score_line(race_number))
         return lines
+
+    def _seat_newcomers(self, names: list[np.ndarray], waiting: list[int], found: dict[int, int]) -> None:
+        """Puts everyone new in the room. Once all 12 players are known, they take over from someone who's missing: a CPU or
+        a substitute, whose points go to the player they replaced, or the same player with another name. The Auto mode page
+        also asks who they replaced when it isn't clear."""
+        taken = set(found.values())
+        free = [index for index in range(len(self.players)) if index not in taken]
+        free.sort(key=lambda index: self.players[index].last_race)  # whoever has been away longest is replaced first
+        while waiting and len(self.players) < PLAYERS:
+            self.players.append(Player(names[waiting[0]]))
+            found[waiting.pop(0)] = len(self.players) - 1
+
+        def take(row: int, index: int) -> None:
+            found[row] = index
+            waiting.remove(row)
+            free.remove(index)
+            self.players[index].stand_in = names[row]
+
+        if self.settled and len(free) > 1:
+            # Substitutes have the same tag as the player they're in for.
+            pairs = []
+            for row in waiting:
+                letter = Player(names[row]).first_letter
+                for index in free:
+                    tag = self.players[index].tag
+                    if tag is not None:
+                        team = [player for player in self.players if player.tag == tag]
+                        pairs.append((float(np.mean([alike(letter, mate.first_letter) for mate in team])), row, index))
+            for score, row, index in sorted(pairs, key=lambda pair: -pair[0]):
+                if score >= SAME_LETTER and row in waiting and index in free:
+                    take(row, index)
+        unsure = list(free)
+        for row in list(waiting):
+            seat = free[0]
+            player = self.players[seat]
+            is_clear = sum(self.players[index].last_race == player.last_race for index in unsure) == 1
+            take(row, seat)
+            if is_clear and self._added_tag(player):
+                self.players[seat] = Player(names[row], colours=player.colours)
+
+    def _added_tag(self, player: Player) -> bool:
+        """Whether the name now in this spot shows a tag that the one before it didn't have, before the teams are clear."""
+        if self.settled or self.team_size == FREE_FOR_ALL or player.tag is not None:
+            return False
+
+        def has_tag(letter: np.ndarray) -> bool:
+            return any(other is not player and alike(letter, other.first_letter) >= SAME_LETTER for other in self.players)
+
+        return has_tag(Player(player.stand_in).first_letter) and not has_tag(player.first_letter)
 
     def _disconnected(self, finished: dict[int, int]) -> list[int]:
         """Who is missing from a race. Once someone has been replaced the room is full again, so they don't count."""
@@ -216,8 +272,13 @@ class TeamScores:
 
     def _match(self, names: list[np.ndarray], there: list[int]) -> dict[int, int]:
         """Which known player each row is, best matches first so nobody is used twice."""
+        def likeness(player: Player, name: np.ndarray) -> float:
+            if player.stand_in is None:
+                return alike(player.picture, name)
+            return max(alike(player.picture, name) + BACK_BONUS, alike(player.stand_in, name))
+
         scores = sorted(
-            ((alike(player.picture, names[row]), row, index) for row in there for index, player in enumerate(self.players)),
+            ((likeness(player, names[row]), row, index) for row in there for index, player in enumerate(self.players)),
             reverse=True,
         )
         found: dict[int, int] = {}

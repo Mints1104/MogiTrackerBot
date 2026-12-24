@@ -516,9 +516,13 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       <td><img class="player" src="${nameUrl(scores.players[index].picture)}" alt="Player's name"></td><td class="num"><b>${points}</b></td><td class="gap">${isOwn ? "You" : own ? gapText(points - own.points) : ""}</td></tr>`).join("");
     return `<table><tbody>${rows}</tbody></table>${missing ? `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short.</p>` : ""}<p class="status">${raceNote()}</p>${doubtsHtml()}`;
   }
+  // For 12p, when two players were replaced at once.
+  const swapsHtml = () => scores.openSwaps().map((swap, number) => `<p class="status"><img class="player" src="${nameUrl(swap.name)}" alt="A new player"> joined in race ${swap.from + 1}. Who did they replace? ${swap.choices.map((seat) => (
+    `<button class="small" data-auto-do="swap" data-swap="${number}" data-seat="${seat}" aria-pressed="${seat === swap.seat}"><img class="player" src="${nameUrl(scores.players[seat].picture)}" alt="This player">${seat === swap.seat ? " ✓" : ""}</button>`
+  )).join(" ")}</p>`).join("");
   // For 24p, where some points can't be read.
   function doubtsHtml() {
-    if (scores !== roomScores) return "";
+    if (scores !== roomScores) return swapsHtml();
     const guess = scores.guessed ? `<p class="status">Some points are a guess, because this page missed a race that someone left.</p>` : "";
     return guess + scores.openDoubts().map((doubt, number) => `<p class="status">Players left during race ${doubt.race}, so check who got what: ${doubt.seats.map((seat, at) => (
       `<label><img class="player" src="${nameUrl(scores.players[seat].picture)}" alt=""> <select data-doubt="${number}" data-at="${at}" aria-label="Points">${[...new Set(doubt.values)].map((value) => `<option value="${value}"${value === doubt.values[at] ? " selected" : ""}>+${value}</option>`).join("")}</select></label>`
@@ -544,7 +548,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         }).join("")}</tbody></table>`;
         const missing = missingRaces();
         if (missing) body += `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short and your overlay hides them.</p>`;
-        if (scores === roomScores) body += `<p class="status">${raceNote()}</p>${doubtsHtml()}`;
+        body += (scores === roomScores ? `<p class="status">${raceNote()}</p>` : "") + doubtsHtml();
       } else body = `<p class="bad">Someone isn't in a team yet, so the scores are hidden. Pick their team below.</p>`;
     }
     if (covered) body += `<p class="bad">Something is covering the list of players on the loading screen, so the scores can't update. In OBS, check that the virtual camera only shows your game.</p>`;
@@ -602,6 +606,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     else if (action === "picture-right") { pictureCheck = ""; localStorage.setItem(CHECKED_KEY, "yes"); draw(); }
     else if (action === "picture-wrong") { pictureCheck = "fix"; draw(); }
     else if (action === "edit") startEdit(Number(button.dataset.race));
+    else if (action === "swap") { scores.answerSwap(scores.openSwaps()[button.dataset.swap], Number(button.dataset.seat)); changeTeams(); }
     else if (action === "cancel-edit") { editing = null; draw("main"); }
     else if (action === "skip") { help = help.filter((race) => race.id !== button.closest("[data-help]").dataset.help); draw("help"); }
   });

@@ -150,7 +150,8 @@ def test_a_disconnected_player_gets_one_point_until_replaced() -> None:
     assert scores.totals()["B"] == 30 + 11
     assert len(play(scores, names, [*eleven, "Ben"], race=4)) == 1  # Ben takes Bob's spot
     assert scores.totals()["B"] == 41 + 10 + 1  # Bea 3rd, Ben 12th
-    assert "Disconnected: Ben" in play(scores, names, eleven, race=5)[0]
+    assert "Disconnected: Bob" in play(scores, names, eleven, race=5)[0]
+    assert len(scores.players) == 12
 
 
 def test_a_whole_mogi_adds_up_to_984_and_says_when_it_does_not() -> None:

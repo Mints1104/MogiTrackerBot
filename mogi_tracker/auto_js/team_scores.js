@@ -8,6 +8,8 @@ const POINTS = [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1], DISCONNECTED_POINTS = 1;
 export const LETTER_WIDTH = 20, SAME_NAME = 0.65, SAME_LETTER = 0.77;
 const COMPARED_HEIGHT = 25, MOST_NEW_PLAYERS = 5, RACES_TO_READ = 4, TAGGED_NEEDED = 9;
 const CLEAR_LEAD = 0.02;
+// When a player is back while whoever took over from them is still in the room, their spot is theirs again.
+const BACK_BONUS = 0.1;
 const { width: WIDTH, height: HEIGHT } = NAME;
 
 export const sum = (values) => values.reduce((total, value) => total + value, 0);
@@ -23,6 +25,8 @@ export class Player {
   lastRace = 0;
   // Set once the teams are known, or by the user.
   tag = null;
+  // The name of the CPU or substitute playing in their place.
+  standIn = null;
 
   constructor(picture) {
     this.picture = picture;
@@ -51,6 +55,9 @@ export class TeamScores {
     this.expected = 0;  // what all the points should add up to
     this.own = null;
     this.places = new Map();  // who finished where in the latest race
+    // Newcomers who could have replaced any of `choices`. They were put in `seat`, for the races before `to` (null if they're
+    // still there).
+    this.swaps = [];
   }
   // Everything so far as plain data, for `restore` to carry on from after the page is reloaded.
   save() {
@@ -59,15 +66,17 @@ export class TeamScores {
       teamSize, settled, coloured, expected, own,
       places: [...this.places],
       races: this.races.map((points) => [...points]),
-      players: this.players.map(({ picture, readings, colours, racesRead, lastRace, tag }) => (
-        { picture: packed(picture), readings: [...readings], colours: [...colours], racesRead, lastRace, tag }
+      swaps: this.swaps.map(({ name, ...swap }) => ({ ...swap, name: packed(name) })),
+      players: this.players.map(({ picture, standIn, readings, colours, racesRead, lastRace, tag }) => (
+        { picture: packed(picture), standIn: standIn && packed(standIn), readings: [...readings], colours: [...colours], racesRead, lastRace, tag }
       )),
     };
   }
-  restore({ players, races, places, ...rest }) {
+  restore({ players, races, places, swaps = [], ...rest }) {
     Object.assign(this, rest, { places: new Map(places), races: races.map((points) => new Map(points)) });
-    this.players = players.map(({ picture, readings, colours, ...others }) => (
-      Object.assign(new Player(unpacked(picture)), others, { readings: new Map(readings), colours: new Map(colours) })
+    this.swaps = swaps.map(({ name, ...swap }) => ({ ...swap, name: unpacked(name) }));
+    this.players = players.map(({ picture, standIn, readings, colours, ...others }) => (
+      Object.assign(new Player(unpacked(picture)), others, { standIn: standIn ? unpacked(standIn) : null, readings: new Map(readings), colours: new Map(colours) })
     ));
   }
   get raceCount() {
@@ -95,17 +104,20 @@ export class TeamScores {
       this.reset();
       found = new Map();
     }
+    for (const [row, index] of found) {
+      const player = this.players[index];
+      if (!player.standIn || alike(player.picture, names[row]) + BACK_BONUS < alike(player.standIn, names[row])) continue;
+      player.standIn = null;
+      this.closeSwaps(index);
+    }
+    this.seatNewcomers(names, there.filter((row) => !found.has(row)), found);
     const points = new Map();
     for (const row of there) {
-      if (!found.has(row)) {
-        this.players.push(new Player(names[row]));
-        found.set(row, this.players.length - 1);
-      }
       const player = this.players[found.get(row)], { colour } = pictures.at(-1)[row];
       points.set(found.get(row), POINTS[row]);
       player.lastRace = this.races.length + 1;
       if (colour) add(player.colours, colour);
-      await this.readName(player, names[row]);
+      if (!player.standIn) await this.readName(player, names[row]);
     }
     this.places = new Map([...found].sort((a, b) => a[0] - b[0]).map(([row, index]) => [row + 1, index]));
     const gone = this.disconnected(points);
@@ -115,6 +127,77 @@ export class TeamScores {
     this.own = found.get(ownPlace - 1) ?? null;
     this.coloured = pictures.at(-1).filter((row) => row.colour).length >= TEAM_ROWS_NEEDED;
     this.settle(this.coloured, [...points.keys()]);
+  }
+
+  // Puts everyone new in the room. Once all 12 players are known, they take over from someone who's missing: a CPU or a
+  // substitute, whose points go to the player they replaced, or the same player with another name.
+  seatNewcomers(names, rows, found) {
+    const taken = new Set(found.values()), waiting = [...rows];
+    // Whoever has been away longest is replaced first.
+    const free = [...this.players.keys()].filter((index) => !taken.has(index)).sort((a, b) => this.players[a].lastRace - this.players[b].lastRace);
+    while (waiting.length && this.players.length < PLAYERS) {
+      this.players.push(new Player(names[waiting[0]]));
+      found.set(waiting.shift(), this.players.length - 1);
+    }
+    const take = (row, index) => {
+      found.set(row, index);
+      waiting.splice(waiting.indexOf(row), 1);
+      free.splice(free.indexOf(index), 1);
+      this.closeSwaps(index);
+      this.players[index].standIn = names[row];
+    };
+    if (this.settled && free.length > 1) {
+      // Substitutes have the same tag as the player they're in for.
+      const pairs = waiting.flatMap((row) => {
+        const letter = firstLetter(names[row]);
+        return free.filter((index) => this.players[index].tag !== null).map((index) => {
+          const team = this.players.filter((player) => player.tag === this.players[index].tag);
+          return { row, index, score: mean(team.map((player) => alike(letter, player.firstLetter, LETTER_WIDTH))) };
+        });
+      });
+      pairs.sort((a, b) => b.score - a.score);
+      for (const { row, index, score } of pairs) if (score >= SAME_LETTER && waiting.includes(row) && free.includes(index)) take(row, index);
+    }
+    const unsure = [...free];
+    for (const row of [...waiting]) {
+      const seat = free[0], player = this.players[seat];
+      const choices = unsure.filter((index) => this.players[index].lastRace === player.lastRace);
+      take(row, seat);
+      if (choices.length > 1) this.swaps.push({ seat, choices, from: this.races.length, to: null, name: names[row] });
+      else if (this.addedTag(seat)) {
+        this.players[seat] = Object.assign(new Player(names[row]), { colours: player.colours });
+      }
+    }
+  }
+  // Whether the name now in this spot shows a tag that the one before it didn't have, before the teams are clear.
+  addedTag(seat) {
+    const player = this.players[seat];
+    if (this.settled || this.teamSize === FREE_FOR_ALL || player.tag !== null) return false;
+    const hasTag = (letter) => this.players.some((other) => other !== player && alike(letter, other.firstLetter, LETTER_WIDTH) >= SAME_LETTER);
+    return hasTag(firstLetter(player.standIn)) && !hasTag(player.firstLetter);
+  }
+
+  // Someone else is in this spot from the next race on, so an answer only changes the races before it.
+  closeSwaps(index) {
+    for (const swap of this.swaps) if (swap.to === null && swap.from < this.races.length && swap.choices.includes(index)) swap.to = this.races.length;
+  }
+  // The newcomers to ask about: when it changes a team's points, or anyone's in a free for all.
+  openSwaps() {
+    return this.settled ? this.swaps.filter(({ choices }) => new Set(choices.map((index) => this.players[index].tag)).size > 1) : this.swaps;
+  }
+  // The user says who the newcomer replaced.
+  answerSwap(swap, seat) {
+    const { seat: before, from, to } = swap;
+    if (seat === before || !swap.choices.includes(seat)) return;
+    const other = (index) => (index === before ? seat : index === seat ? before : index);
+    const swapped = (points) => new Map([...points].map(([index, value]) => [other(index), value]));
+    this.races = this.races.map((points, race) => (race >= from && (to === null || race < to) ? swapped(points) : points));
+    if (to === null) {
+      const one = this.players[before], two = this.players[seat];
+      [one.standIn, two.standIn, one.lastRace, two.lastRace] = [two.standIn, one.standIn, two.lastRace, one.lastRace];
+      this.places = new Map([...this.places].map(([place, index]) => [place, other(index)]));
+    }
+    for (const same of this.swaps) if (same.from === from) same.seat = other(same.seat);
   }
 
   // Who is missing from a race. Once someone has been replaced the room is full again, so they don't count.
@@ -162,7 +245,9 @@ export class TeamScores {
 
   // Which known player each row is, best matches first so nobody is used twice.
   match(names, there) {
-    const scores = there.flatMap((row) => this.players.map((player, index) => [alike(player.picture, names[row]), row, index]));
+    const scores = there.flatMap((row) => this.players.map((player, index) => [
+      Math.max(alike(player.picture, names[row]) + (player.standIn ? BACK_BONUS : 0), player.standIn ? alike(player.standIn, names[row]) : 0), row, index,
+    ]));
     scores.sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
     const found = new Map(), used = new Set();
     for (const [score, row, index] of scores) {

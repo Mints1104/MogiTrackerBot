@@ -199,6 +199,8 @@ same messages, each with its own database.
   The overlay hides them once they're over a race behind. `team_scores.js` is a port of `auto_mode/teams.py`, checked by
   `tests/test_auto_page_teams.py` (needs Node.js): change both together. The customise page only offers them to
   auto mode users.
+- In 12p, once all 12 players are known, a new name takes over the spot (and points) of whoever is missing: a CPU, a substitute
+  or a rename (`seatNewcomers`). If two could have been replaced, the page asks (`openSwaps`); the PC program just guesses.
 - 24p team scores (`room_scores.js`, page only) come from all 24 totals on the map before each race and on the final screen, read by
   `standings.js`, because the results only show 13 players. So they're one race behind until the next map. Every race gives 144
   points, which shows what the game leaves out when someone quits, comes back from 0, or is replaced by a CPU or substitute.

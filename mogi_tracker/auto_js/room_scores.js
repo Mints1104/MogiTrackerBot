@@ -4,7 +4,7 @@
 // starts a player who comes back to the lobby from 0. A CPU takes over from anyone who leaves, and its points are theirs. A
 // substitute can take over too. So each of the 24 players here is a seat: it keeps its team and its points whoever is in it.
 import {
-  LETTER_WIDTH, Player, SAME_LETTER, SAME_NAME, FREE_FOR_ALL, TeamScores, alike, firstLetter, likenesses, mean, mostCommon, packed, sum, teamsByTag, unpacked,
+  LETTER_WIDTH, Player, SAME_LETTER, SAME_NAME, FREE_FOR_ALL, TeamScores, alike, firstLetter, likenesses, mean, mostCommon, sum, teamsByTag,
 } from "./team_scores.js";
 
 export const ROOM = 24;
@@ -30,12 +30,8 @@ export class RoomScores extends TeamScores {
   }
   save() {
     const { counted, doubts, guessed } = this, saved = super.save();
-    this.players.forEach(({ total, shown, spot, standIn, wasCpu }, i) => Object.assign(saved.players[i], { total, shown, spot, wasCpu, standIn: standIn && packed(standIn) }));
+    this.players.forEach(({ total, shown, spot, wasCpu }, i) => Object.assign(saved.players[i], { total, shown, spot, wasCpu }));
     return { ...saved, counted, doubts, guessed };
-  }
-  restore(saved) {
-    super.restore(saved);
-    for (const player of this.players) player.standIn = player.standIn && unpacked(player.standIn);
   }
 
   // Adds what `readMapStandings` or `readFinalStandings` gave. Returns "added", "same" if there's been no race since the last

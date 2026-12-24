@@ -35,7 +35,8 @@ for (const race of races) {
     scores.restore(JSON.parse(saved));
   }
   await scores.addRace([rows, rows, rows], race.place);
-  out.push(players ? scores.playerScores() : scores.teams());
+  if (race.replaced !== undefined) scores.answerSwap(scores.openSwaps()[0], race.replaced);
+  out.push(race.asks ? scores.openSwaps().map(({ seat, choices }) => ({ seat, choices })) : players ? scores.playerScores() : scores.teams());
 }
 console.log(JSON.stringify(out));
 """
@@ -66,15 +67,18 @@ def run_page(size: int | None, races: list[dict], reload: bool = False, players:
         ([PAIRS, SWAPPED, PAIRS[::-1]], None, False, True),
         ([PAIRS, SWAPPED[:-1], SWAPPED[:-1]], None, False, True),  # someone disconnects
         ([PAIRS, [*PAIRS[:-1], "Fred"]], 2, False, True),  # someone is replaced
+        ([PAIRS, [*PAIRS[1:-1], "Ann", "Toadette"], [*PAIRS[1:], "Ann"]], None, False, True),  # by a CPU, and comes back
+        ([["Ann", "Xan", "Bob", "Zed", *PAIRS[4:]], ["Ann", "Abe", "Bob", "Zed", *PAIRS[4:]]], 2, False, None),  # Xan adds their tag
+        ([PAIRS, ["Ann", *PAIRS[4:], "Bree", "Zed"]], None, False, True),  # Abe, Bob and Bea leave, and two join
         ([PAIRS, ["Gus", "Gil", "Hal", "Hope", "Ian", "Ivy", "Jo", "Jim", "Ken", "Kay", "Lou", "Ann"]], None, False, True),
         ([PAIRS, SWAPPED], FREE_FOR_ALL, False, False),
         ([["Ann", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "Jo", "Kay", "Lou"]], None, False, False),
         ([FOURS, FOURS[::-1]], None, True, True),
     ],
-    ids=["pairs", "disconnected", "replaced", "new room", "ffa picked", "ffa", "team colours"],
+    ids=["pairs", "disconnected", "replaced", "cpu", "added tag", "two at once", "new room", "ffa picked", "ffa", "team colours"],
 )
 def test_the_page_scores_teams_like_the_pc_program(
-    orders: list[list[str]], size: int | None, coloured: bool, settles: bool
+    orders: list[list[str]], size: int | None, coloured: bool, settles: bool | None
 ) -> None:
     names, races, expected = Names(), [], []
     texts: list[str] = []
@@ -92,7 +96,8 @@ def test_the_page_scores_teams_like_the_pc_program(
 
     assert run_page(size, races) == expected
     assert run_page(size, races, reload=True) == expected
-    assert all((teams is not None) == settles for teams in expected)
+    # None means it's only clear after the last race.
+    assert [teams is not None for teams in expected] == ([settles] * len(orders) if settles is not None else [False] * (len(orders) - 1) + [True])
 
 
 @pytest.mark.skipif(NODE is None, reason="needs Node.js")
@@ -128,3 +133,56 @@ def test_a_free_for_all_shows_every_player(reload: bool) -> None:
     assert len(last) == 12 and points["Cat"] == 10 + 1 + 3 and points["Ann"] == 15 + 15 + 1
     assert [player["index"] for player in last if player["own"]] == [0]
     assert [player["points"] for player in last] == sorted(points.values(), reverse=True) and sum(points.values()) == 3 * 82
+
+
+PEOPLE = ["Ann", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "Jo", "Kay", "Lou"]
+
+
+def play_free_for_all(orders: list[list[str]], reload: bool, size: int | None = FREE_FOR_ALL, **last: object) -> list:
+    """What the page has after each race. `last` is added to the last one."""
+    names, races = Names(), []
+    for order in orders:
+        rows = [names.row(name) for name in order] + [ResultsRow(np.zeros((33, 156)), None)] * (12 - len(order))
+        races.append({"place": order.index("Ann") + 1, "texts": list(order), "rows": [picture(row) for row in rows]})
+    races[-1].update(last)
+    return run_page(size, races, reload, players=True)
+
+
+def points_of(players: list[dict]) -> dict[str, int]:
+    return {PEOPLE[player["index"]]: player["points"] for player in players}
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+@pytest.mark.parametrize("reload", [False, True])
+@pytest.mark.parametrize("size", [FREE_FOR_ALL, None])
+def test_a_cpu_scores_for_the_player_it_replaced(size: int | None, reload: bool) -> None:
+    without = [name for name in PEOPLE if name != "Cat"]
+    out = play_free_for_all([PEOPLE, without, [*without, "Toadette"], ["Toadette", *without], PEOPLE], reload, size)
+    assert [points_of(players)["Cat"] for players in out] == [10, 11, 12, 27, 37]
+    assert all(len(players) == 12 for players in out)
+    assert sum(points_of(out[-1]).values()) == 5 * 82
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+@pytest.mark.parametrize("reload", [False, True])
+def test_asks_who_was_replaced_when_two_leave_at_once(reload: bool) -> None:
+    ten = [name for name in PEOPLE if name not in ("Cat", "Dan")]
+    orders = [PEOPLE, ["Toadette", *ten, "Daisy"], ["Toadette", *ten, "Daisy"]]
+    assert play_free_for_all(orders, reload, asks=True)[-1] == [{"seat": 2, "choices": [2, 3]}, {"seat": 3, "choices": [2, 3]}]
+    guessed = points_of(play_free_for_all(orders, reload)[-1])
+    assert (guessed["Cat"], guessed["Dan"]) == (10 + 30, 9 + 2)
+    answered = points_of(play_free_for_all(orders, reload, replaced=3)[-1])
+    assert (answered["Cat"], answered["Dan"]) == (10 + 2, 9 + 30)
+    # Cat comes back, so only the races before that can be answered.
+    back = [*orders, ["Cat", *ten, "Daisy"]]
+    answered = points_of(play_free_for_all(back, reload, replaced=3)[-1])
+    assert (answered["Cat"], answered["Dan"]) == (10 + 2 + 15, 9 + 30 + 1)
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+def test_whoever_left_first_is_replaced_first() -> None:
+    no_cat = [name for name in PEOPLE if name != "Cat"]
+    both = [name for name in no_cat if name != "Dan"]
+    out = play_free_for_all([PEOPLE, no_cat, [*both, "Toadette"]], False)
+    assert points_of(out[-1])["Cat"] == 10 + 1 + 2  # 11th, as Dan left during this race
+    assert play_free_for_all([PEOPLE, no_cat, [*both, "Toadette"]], False, asks=True)[-1] == []
