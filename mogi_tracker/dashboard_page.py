@@ -240,7 +240,7 @@ dialog .danger { background: #da373c; color: #fff; }
       <a href="/dashboard/admin" id="admin-link" hidden>Admin</a>
     </nav>
     <div class="site">
-      <a href="https://mogitracker.com">↩ Home</a>
+      <a href="https://mogitracker.com">Home</a>
       <a href="https://mogitracker.com/docs/">Docs</a>
     </div>
     <div class="live" id="live" hidden></div>

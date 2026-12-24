@@ -457,7 +457,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         const own = teams.find((team) => team.own);
         body = `<table><tbody>${teams.map((team) => {
           const place = 1 + teams.filter((other) => other.points > team.points).length, gap = team.points - own.points;
-          return `<tr class="${team.own ? "own" : ""}"><td class="num gap">${ordinal(place)}</td><td><input data-team="${esc(team.tag)}" value="${esc(team.tag)}" maxlength="${MAX_TAG}" aria-label="Team tag" autocomplete="off"></td><td class="num"><b>${team.points}</b></td><td class="gap">${team.own ? "You" : gap > 0 ? "+" + gap : gap < 0 ? "−" + -gap : "Level"}</td></tr>`;
+          return `<tr class="${team.own ? "own" : ""}"><td class="num gap">${ordinal(place)}</td><td><input data-team="${esc(team.tag)}" value="${esc(team.tag)}" maxlength="${MAX_TAG}" aria-label="Team tag" autocomplete="off"></td><td class="num"><b>${team.points}</b></td><td class="gap">${team.own ? "You" : gap > 0 ? "+" + gap : gap < 0 ? "−" + -gap : "Tied"}</td></tr>`;
         }).join("")}</tbody></table>`;
         const missing = missingRaces();
         if (missing) body += `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short and your overlay hides them.</p>`;
