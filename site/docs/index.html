@@ -158,6 +158,12 @@
         text-align: center;
       }
 
+      .obs { width: 270px; margin-top: 18px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 0.78em; }
+      .obs small { color: var(--muted); }
+      .obs i { display: block; margin-top: 6px; padding: 5px; border-radius: 4px; background: #3c404d; font-style: normal; text-align: center; }
+      .obs span { display: grid; grid-template-columns: 1fr 32px; gap: 6px; }
+      .obs .hot { outline: 2px solid #f0b429; }
+
       @media (max-width: 800px) {
         main {
           grid-template-columns: minmax(0, 1fr);
@@ -202,6 +208,7 @@
           <li><a href="#finishing">Finishing a mogi</a></li>
           <li><a href="#stats">Stats</a></li>
           <li><a href="#overlay">Stream overlay</a></li>
+          <li><a href="#auto-mode">Auto mode</a></li>
           <li><a href="#commands">Commands</a></li>
           <li><a href="#tracks">Track names</a></li>
           <li><a href="#points">Points</a></li>
@@ -515,6 +522,91 @@
           </p>
         </section>
 
+        <section id="auto-mode">
+          <h2>Auto mode</h2>
+          <p>
+            Auto mode adds your races for you. It watches your game through OBS
+            and reads the track and your place. It works for 12 and 24 player
+            mogis, including routes.
+          </p>
+          <h3>What you need</h3>
+          <ul>
+            <li>OBS showing your game</li>
+            <li>Chrome, Edge or Firefox on the same PC</li>
+            <li>Your game in English</li>
+          </ul>
+          <h3>Set it up</h3>
+          <ol>
+            <li>In OBS, press the <strong>gear</strong> next to <strong>Start Virtual Camera</strong>.</li>
+            <li>Set the output type to <strong>Source</strong> and pick your game capture. This keeps your stream overlays out of the way.</li>
+            <li>Press <strong>Start Virtual Camera</strong>.</li>
+            <li>Run <code>/auto_mode</code>, open the page and press <strong>Connect OBS</strong>. If your browser asks to use your camera, press <strong>Allow</strong>.</li>
+            <li>Check that you can see only your game.</li>
+          </ol>
+          <div class="obs" aria-hidden="true"><small>In OBS, bottom right</small><i>Start Streaming</i><i>Start Recording</i><span><i class="hot">Start Virtual Camera</i><i class="hot">⚙</i></span><i>Studio Mode</i></div>
+          <h3>Playing with it</h3>
+          <p>
+            Press <strong>Start 12p</strong> or <strong>Start 24p</strong> on the
+            page when your mogi begins, then just play.
+            <code>/mogi_start</code> works too. Keep the page open. You can use
+            other tabs while it runs.
+          </p>
+          <p>
+            Your races get posted in the channel where you started your last
+            mogi. To use another one, run <code>/mogi_start</code> there.
+          </p>
+          <p>
+            If the page can’t read a race, it asks you for the track or your
+            place. If a race is wrong, press <strong>Edit</strong> next to it.
+          </p>
+          <p>
+            Don’t open the Switch’s album or home menu while the results are
+            showing, or the race could be missed.
+          </p>
+          <h3>Scores</h3>
+          <p>
+            The page adds up everyone’s points as you play. In team mogis, it
+            works out the teams from the tags in player names. If it gets one
+            wrong, change the <strong>Format</strong> or open
+            <strong>Fix the teams</strong>.
+          </p>
+          <p>
+            To show team scores on your stream, open the
+            <strong>Overlay</strong> tab on your
+            <a href="https://overlay.mogitracker.com/dashboard#overlay">dashboard</a>.
+          </p>
+          <p>
+            After race 12, <strong>Lounge table</strong> gives you a table to
+            copy into Lounge. Check the names first, as in-game names are often
+            different.
+          </p>
+          <h3>What it sends</h3>
+          <p>
+            Your video stays on your PC. The page sends the track, your place,
+            and each team’s tag and score. If it can’t tell where a route
+            started, it also sends where the route’s name was on the map.
+          </p>
+          <p>
+            Each race’s screenshots are saved in your browser. They’re only sent
+            if you press <strong>Report a problem</strong>, which sends pictures
+            of that race.
+          </p>
+          <h3>If it isn’t working</h3>
+          <div class="table">
+            <table>
+              <thead><tr><th scope="col">Problem</th><th scope="col">What to do</th></tr></thead>
+              <tbody>
+                <tr><td>The picture is black or shows the OBS logo</td><td>Press Start Virtual Camera in OBS</td></tr>
+                <tr><td>It shows your webcam</td><td>Under <strong>Check the picture</strong>, pick OBS Virtual Camera</td></tr>
+                <tr><td>There’s no gear in OBS</td><td>Update OBS</td></tr>
+                <tr><td>It couldn’t open the camera</td><td>Allow the camera in your browser. If OBS and Streamlabs are both open, close the one you aren’t using</td></tr>
+                <tr><td>Races aren’t being added</td><td>Check you have a mogi running, your game is in English, and nothing covers the map or results</td></tr>
+                <tr><td>It says OBS stopped sending video</td><td>Start the virtual camera again, then press Reconnect</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         <section id="commands">
           <h2>Commands</h2>
           <p>
@@ -632,6 +724,11 @@
             <dd>
               Your private link to a live OBS overlay of your current mogi, plus
               a page to change how it looks.
+            </dd>
+            <dt><code>/auto_mode</code></dt>
+            <dd>
+              Adds your races for you by watching your game through OBS. Needs
+              Chrome, Edge or Firefox, and the game in English.
             </dd>
           </dl>
         </section>

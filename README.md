@@ -16,6 +16,7 @@ keeps your stats and can show the mogi live on your stream.
 - **Practice:** `/practice` lists the tracks costing you the most points.
 - **Leaderboard:** rank against your server and compare stats. You're only listed if you join.
 - **Stream overlay:** a live bar for OBS with your races and points.
+- **Auto mode:** adds your races for you by watching your game through OBS.
 - **Web dashboard:** see your stats and fix old mogis in your browser.
 
 The [docs](https://mogitracker.com/docs/) cover every command, track name and overlay setting.
@@ -47,6 +48,7 @@ The bot also runs a web server for these, on port 8080 unless you change `OVERLA
   in this repo. Without them, the overlay shows track abbreviations.
 - **Dashboard:** set `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`, then add
   `<OVERLAY_PUBLIC_URL>/dashboard/callback` as a redirect in the developer portal, under OAuth2.
+- **Auto mode:** set `AUTO_MODE_PUBLIC=true` to open it to everyone. It needs the dashboard.
 - **Admin page:** put your Discord user ID in `ADMIN_USER_IDS` to see activity and errors at `/dashboard/admin`.
 
 To host it on a free Oracle Cloud server, follow [DEPLOY_ORACLE.md](DEPLOY_ORACLE.md).
