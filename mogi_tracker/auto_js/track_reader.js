@@ -96,7 +96,7 @@ function closest(text, snes) {
 }
 
 // The same measure as Python's difflib: 2 x the letters in matching runs / all letters.
-function likeness(a, b) {
+export function likeness(a, b) {
   const matching = (a0, a1, b0, b1) => {
     let size = 0, at = a0, bt = b0;
     for (let i = a0; i < a1; i++) {

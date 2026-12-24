@@ -5,6 +5,7 @@ Each request from the program carries the player's key, made on the dashboard. T
 races to their own current mogi. The bot saves the race and posts it in Discord (`MogiTrackerBot.add_auto_race`)."""
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
@@ -19,6 +20,9 @@ from mogi_tracker.routes import is_valid_route, route_abbr, split_route
 DEFAULT_GAMEMODE = 12
 MAX_TEAMS = 12
 MAX_TAG_LENGTH = 8
+# The same as PROBLEMS in auto_js/report.js.
+REPORT_PROBLEMS = frozenset({"track", "place", "missed", "scores", "obs", "other"})
+MAX_PICTURE_BYTES = 350_000
 # Name in command_usage, next to the bot's commands.
 AUTO_RACE = "auto:race"
 RACE_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
@@ -87,6 +91,42 @@ def parse_unclear_route(body: Any) -> tuple[str, int, int]:
     if finish is None or type(x) is not int or type(y) is not int or not (0 <= x <= 1280 and 0 <= y <= 720):
         raise ValueError("expected a track and a spot on the picture")
     return finish, x, y
+
+
+@dataclass(frozen=True)
+class AutoReport:
+    problem: str
+    note: str
+    race: int | None
+    details: str
+    # JPEGs of the race's map and results.
+    map_picture: bytes | None
+    result_picture: bytes | None
+
+
+def _picture(value: Any) -> bytes | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > MAX_PICTURE_BYTES * 4 // 3 + 4:
+        raise ValueError("a picture must be base64, up to 350 kB")
+    picture = base64.b64decode(value, validate=True)
+    if not picture.startswith(b"\xff\xd8\xff"):
+        raise ValueError("a picture must be a JPEG")
+    return picture
+
+
+def parse_report(body: Any) -> AutoReport:
+    """What someone sent with "Report a problem". Raises ValueError if anything is off."""
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    problem, note, race, details = body.get("problem"), body.get("note"), body.get("race"), body.get("details")
+    if not isinstance(problem, str) or problem not in REPORT_PROBLEMS:
+        raise ValueError("unknown problem")
+    if not isinstance(note, str) or len(note) > 500 or not isinstance(details, str) or len(details) > 8000:
+        raise ValueError("note and details must be text, up to 500 and 8000 characters")
+    if race is not None and (type(race) is not int or not 1 <= race <= MAX_MOGI_RACES):
+        raise ValueError("race must be a race's number")
+    return AutoReport(problem, note, race, details, _picture(body.get("map")), _picture(body.get("result")))
 
 
 def parse_team_scores(body: Any) -> tuple[int, int, list[dict[str, Any]] | None]:

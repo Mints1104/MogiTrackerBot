@@ -17,7 +17,7 @@ let racing = true, place = null, reads = 0, extraRows = 0;
 // No race is over this soon after its map shows up, which stays for about 10 seconds. Before the countdown the camera
 // stays still, so something yellow where the results go can look like one: DK Pass has a wall there.
 const EARLIEST_RESULT_MS = 55000;
-let mapAt = -Infinity;
+let mapAt = -Infinity, mapPhotoWanted = false;
 // The latest results' rows, while there are still pictures of them to collect, and whether to look for team colours.
 let results = null, teamColours = true;
 
@@ -66,6 +66,8 @@ function look(frame, now) {
   context.drawImage(frame, 0, 0, 1280, 720);
   const { data } = context.getImageData(0, 0, 1280, 720);
   checkMoving(data, now);
+  if (mapPhotoWanted) postPhoto("map");
+  mapPhotoWanted = false;
   const spots = findRouteLabels(data), top = spots.length ? null : findMapLabel(data);
   // The map stays still, unlike the many things in a race that look like a name for one picture.
   const still = spots.filter((spot) => lastSpots.some((other) => Math.hypot(spot.x - other.x, spot.y - other.y) < 4));
@@ -99,6 +101,8 @@ function look(frame, now) {
   place = seen;
   if (seen !== null && racing && reads >= 2 && now - mapAt >= EARLIEST_RESULT_MS) {
     racing = false;
+    postMessage({ type: "finished" });
+    postPhoto("result");
     if (seen === EXTRA_ROW) {
       extraRows = EXTRA_ROW_PICTURES;
       postExtraRow();
@@ -107,6 +111,10 @@ function look(frame, now) {
       results = { place: seen, pictures: [readRows(data)] };
     }
   }
+}
+// A picture for "Report a problem". The page keeps the latest ones, and only sends them if the player does.
+function postPhoto(kind) {
+  canvas.convertToBlob({ type: "image/jpeg", quality: 0.7 }).then((picture) => postMessage({ type: "photo", kind, picture })).catch(() => {});
 }
 function postExtraRow() {
   const { left, top, width, height } = EXTRA_ROW_NUMBER;
@@ -125,7 +133,7 @@ function take(frame, now) {
   }
 }
 
-onmessage = async ({ data: { readable, frame, askForPictures, newMap, lookForColours } }) => {
+onmessage = async ({ data: { readable, frame, askForPictures, newMap, ago = 0, lookForColours } }) => {
   if (askForPictures) {
     // Firefox: the page takes the pictures, but the timer is here because the page's own is slowed down in a background tab.
     setInterval(() => postMessage({ type: "next" }), MS_BETWEEN_PICTURES);
@@ -141,7 +149,8 @@ onmessage = async ({ data: { readable, frame, askForPictures, newMap, lookForCol
   }
   if (newMap) {
     racing = true;
-    mapAt = performance.now();
+    mapAt = performance.now() - ago;  // `ago` is for a map from before the page was refreshed
+    mapPhotoWanted = !ago;
     extraRows = 0;
     finalLists = [];
     finalSent = false;

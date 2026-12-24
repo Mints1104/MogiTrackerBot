@@ -44,6 +44,7 @@ class AdminData:
         user_ids = [int(user["id"]) for user in data["users"]]
         # Someone can hit an error before tracking their first mogi.
         user_ids += [int(error["user"]) for error in data["errors"] if error["user"] is not None]
+        user_ids += [int(report["user"]) for report in data["reports"]]
         names, servers = await asyncio.gather(self._find_names(list(dict.fromkeys(user_ids))), self._servers())
         for user in data["users"]:
             found = names.get(int(user["id"]))
@@ -52,6 +53,9 @@ class AdminData:
         for error in data["errors"]:
             found = names.get(int(error["user"])) if error["user"] is not None else None
             error["name"] = found.name if found else None
+        for report in data["reports"]:
+            found = names.get(int(report["user"]))
+            report["name"] = found.name if found else None
         return {**data, "servers": servers, "commands": sorted(self.source.command_names())}
 
     def _read_database(self) -> dict[str, Any]:
@@ -61,6 +65,7 @@ class AdminData:
             "usage": self.db.get_command_usage(),
             "tracks": self.db.get_all_track_totals(),
             "errors": self.db.get_all_errors(),
+            "reports": self.db.get_all_auto_reports(),
         }
 
     async def _servers(self) -> list[dict[str, Any]]:

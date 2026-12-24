@@ -148,6 +148,13 @@ tr.unused td { color: var(--muted); }
       <tbody id="commands"></tbody>
     </table></div>
   </section>
+  <section class="errors" id="reports-section" hidden>
+    <div class="bar"><h2>Auto mode reports <span class="count">· last 30 days</span></h2></div>
+    <div class="panel"><table>
+      <thead><tr><th>Sent</th><th>Problem</th><th>User</th><th>Report</th></tr></thead>
+      <tbody id="report-rows"></tbody>
+    </table></div>
+  </section>
   <section class="errors">
     <div class="bar"><h2>Recent errors <span class="count" id="error-count"></span></h2></div>
     <p class="sub" id="no-errors" hidden>No errors.</p>
@@ -407,6 +414,32 @@ const commandLabel = name => name.startsWith("typed:") ? name.slice(6)
 
 const formatTime = iso => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+const REPORT_PROBLEMS = { track: "Wrong track", place: "Wrong place", missed: "Missed race", scores: "Wrong scores", obs: "OBS won't connect", other: "Something else" };
+function renderReports() {
+  const reports = data.reports || [];
+  $("reports-section").hidden = !reports.length;
+  $("report-rows").replaceChildren(...reports.map(entry => {
+    const what = element("td", "what"), more = element("details");
+    let details = entry.details;
+    try { details = JSON.stringify(JSON.parse(details), null, 2); } catch {}
+    more.append(element("summary", "", entry.note || "No note"), element("pre", "", details));
+    for (const kind of ["map", "result"]) {
+      if (!entry[kind]) continue;
+      const link = element("a", "", kind === "map" ? "Map picture" : "Results picture");
+      link.href = "/dashboard/api/admin/report/" + entry.id + "/" + kind + ".jpg";
+      link.target = "_blank";
+      link.style.marginRight = "14px";
+      more.append(link);
+    }
+    what.append(more);
+    return row(
+      cell(formatTime(entry.at), "date"),
+      cell(REPORT_PROBLEMS[entry.problem], "", entry.race ? "Race " + entry.race : ""),
+      cell(entry.name || "Unknown user", "", entry.name ? "" : entry.user),
+      what);
+  }));
+}
+
 function renderErrors() {
   const errors = data.errors || [];
   $("error-count").textContent = "· last 30 days";
@@ -555,6 +588,7 @@ function render() {
   if (!data) return;
   renderActivity();
   renderUsage();
+  renderReports();
   renderErrors();
   renderTracks();
   $("user-count").textContent = data.users.length;

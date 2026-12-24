@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 from dataclasses import replace
@@ -14,9 +15,9 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from auto_mode.recognise import SNES_COURSES
 from auto_mode.watch import UK_NAMES
-from mogi_tracker.auto_races import AutoRace
+from mogi_tracker.auto_races import REPORT_PROBLEMS, AutoRace
 from mogi_tracker.dashboard import AUTO_JS, DiscordUser, add_dashboard_routes
-from mogi_tracker.database import TRACK_SEED, Database
+from mogi_tracker.database import MAX_AUTO_REPORTS, MAX_DAILY_REPORTS, TRACK_SEED, Database
 from mogi_tracker.overlay import create_overlay_app
 from mogi_tracker.routes import ROUTES_BY_DESTINATION
 from tests.test_admin import make_source
@@ -195,6 +196,66 @@ def test_unclear_routes_are_kept_for_the_admin(tmp_path: Path) -> None:
             assert [row["message"] for row in conn.execute("SELECT message FROM error_log")] == ["Route to rWSh, name at 1016, 539"]
 
     run(db, scenario)
+
+
+JPEG = b"\xff\xd8\xff" + b"x" * 100
+REPORT = {"problem": "track", "note": "It was DK Pass", "race": 3, "details": "{}", "map": base64.b64encode(JPEG).decode(), "result": None}
+
+
+def test_reports_reach_only_the_admin(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    path = "/dashboard/api/auto/report"
+    bad = [
+        [], {}, {**REPORT, "problem": "nope"}, {**REPORT, "problem": []}, {**REPORT, "note": "x" * 501}, {**REPORT, "race": 13},
+        {**REPORT, "race": True}, {**REPORT, "details": None}, {**REPORT, "map": "not base64!"},
+        {**REPORT, "map": base64.b64encode(b"<script>").decode()}, {**REPORT, "map": "A" * 480_000},
+    ]
+
+    async def admin(client: TestClient, page: dict[str, str]) -> None:
+        assert (await client.post(path, json=REPORT, headers=page)).status == 401
+        assert (await client.get("/dashboard/api/admin/report/1/map.jpg")).status == 401
+        await log_in(client)
+        assert (await client.post(path, json=REPORT)).status == 403
+        for data in bad:
+            assert (await client.post(path, json=data, headers=page)).status == 400, str(data)[:80]
+        assert (await client.post(path, json=REPORT, headers=page)).status == 200
+        [report] = (await (await client.get("/dashboard/api/admin")).json())["reports"]
+        assert (report["user"], report["problem"], report["note"], report["race"]) == (str(USER), "track", "It was DK Pass", 3)
+        assert (report["map"], report["result"]) == (1, 0)
+        picture = await client.get(f"/dashboard/api/admin/report/{report['id']}/map.jpg")
+        assert picture.content_type == "image/jpeg" and await picture.read() == JPEG
+        assert (await client.get(f"/dashboard/api/admin/report/{report['id']}/result.jpg")).status == 404
+
+    async def tester(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        for _ in range(MAX_DAILY_REPORTS - 1):
+            assert (await client.post(path, json=REPORT, headers=page)).status == 200
+        assert (await client.post(path, json=REPORT, headers=page)).status == 429
+        assert (await client.get("/dashboard/api/admin/report/1/map.jpg")).status == 404
+
+    async def someone_else(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        assert (await client.post(path, json=REPORT, headers=page)).status == 404
+
+    run(db, admin)
+    run(db, tester, admin=OTHER, testers=frozenset({USER}))
+    run(db, someone_else, admin=OTHER)
+
+
+def test_old_reports_go(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    for user in range(MAX_AUTO_REPORTS + 1):
+        assert db.add_auto_report(user, "other", "", None, "{}", None, None)
+    assert [report["user"] for report in db.get_all_auto_reports()][-1] == "1"
+    with db.connect() as conn:
+        conn.execute("UPDATE auto_reports SET created_at = '2020-01-01T00:00:00+00:00'")
+    db.initialize()
+    assert db.get_all_auto_reports() == []
+
+
+def test_the_page_and_the_bot_have_the_same_problems() -> None:
+    script = (AUTO_JS / "report.js").read_text(encoding="utf-8")
+    assert set(re.findall(r"(\w+): \"", re.search(r"PROBLEMS = {(.*)}", script)[1])) == REPORT_PROBLEMS
 
 
 def test_scripts_are_served_as_javascript(tmp_path: Path) -> None:

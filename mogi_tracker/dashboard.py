@@ -19,7 +19,7 @@ from aiohttp import web
 
 from mogi_tracker.admin import AdminData, AdminSource
 from mogi_tracker.admin_page import ADMIN_PAGE
-from mogi_tracker.auto_races import OnAutoRace, parse_auto_race, parse_team_scores, parse_unclear_route
+from mogi_tracker.auto_races import OnAutoRace, parse_auto_race, parse_report, parse_team_scores, parse_unclear_route
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.dashboard_page import DASHBOARD_PAGE
 from mogi_tracker.database import (
@@ -627,6 +627,29 @@ def add_dashboard_routes(
         db.record_error("auto mode: route start", f"Route to {finish}, name at {x}, {y}", "", session.user_id)
         return web.json_response({}, headers=NO_STORE)
 
+    async def auto_report(request: web.Request) -> web.Response:
+        """Keeps a "Report a problem" for the admin page."""
+        session = require_auto_user(request)
+        require_own_page(request)
+        try:
+            report = parse_report(await request.json())
+        except (ValueError, LookupError, RecursionError) as error:
+            raise web.HTTPBadRequest(text=str(error))
+        saved = await asyncio.to_thread(
+            db.add_auto_report, session.user_id, report.problem, report.note, report.race, report.details,
+            report.map_picture, report.result_picture,
+        )
+        if not saved:
+            raise web.HTTPTooManyRequests()
+        return web.json_response({}, headers=NO_STORE)
+
+    async def report_picture(request: web.Request) -> web.Response:
+        require_admin(request)
+        picture = db.get_auto_report_picture(int(request.match_info["report_id"]), request.match_info["kind"])
+        if picture is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=picture, content_type="image/jpeg", headers={**NO_STORE, "X-Content-Type-Options": "nosniff"})
+
     async def auto_teams(request: web.Request) -> web.Response:
         session = require_auto_user(request)
         require_own_page(request)
@@ -651,6 +674,7 @@ def add_dashboard_routes(
     if admin_data is not None:
         app.router.add_get(f"{COOKIE_PATH}/admin", admin_page)
         app.router.add_get(f"{COOKIE_PATH}/api/admin", admin_api)
+        app.router.add_get(COOKIE_PATH + "/api/admin/report/{report_id:[0-9]{1,18}}/{kind:map|result}.jpg", report_picture)
         app.router.add_get(f"{COOKIE_PATH}/api/auto_key", auto_key)
         app.router.add_post(f"{COOKIE_PATH}/api/auto_key", make_auto_key)
         app.router.add_delete(f"{COOKIE_PATH}/api/auto_key", delete_auto_key)
@@ -659,6 +683,7 @@ def add_dashboard_routes(
         app.router.add_get(f"{COOKIE_PATH}/api/auto/mogi", auto_mogi)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/teams", auto_teams)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/unclear_route", auto_unclear_route)
+        app.router.add_post(f"{COOKIE_PATH}/api/auto/report", auto_report)
         if on_auto_race is not None:
             app.router.add_post(f"{COOKIE_PATH}/api/auto/race", auto_race)
     # 18 digits at most, so the ID always fits in an SQLite integer.

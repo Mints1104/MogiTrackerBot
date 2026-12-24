@@ -87,6 +87,8 @@ COMMAND_USAGE_KEEP_DAYS = 365
 ERROR_KEEP_DAYS = 30
 # Something failing over and over must not fill the disk.
 MAX_SAVED_ERRORS = 500
+MAX_AUTO_REPORTS = 100
+MAX_DAILY_REPORTS = 20
 ERRORS_SHOWN = 50
 # How long a web dashboard login lasts.
 WEB_SESSION_DAYS = 30
@@ -374,6 +376,19 @@ class Database:
                     created_at TEXT NOT NULL
                 );
 
+                -- "Report a problem" on the Auto mode page. The pictures are JPEGs.
+                CREATE TABLE IF NOT EXISTS auto_reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    problem TEXT NOT NULL,
+                    note TEXT NOT NULL,
+                    race INTEGER,
+                    details TEXT NOT NULL,
+                    map_picture BLOB,
+                    result_picture BLOB,
+                    created_at TEXT NOT NULL
+                );
+
                 -- Every team's tag and points in a team mogi, from auto mode. `teams` is JSON.
                 CREATE TABLE IF NOT EXISTS team_scores (
                     mogi_id INTEGER PRIMARY KEY,
@@ -401,6 +416,7 @@ class Database:
             self._seed_tracks(conn)
             self._prune_command_usage(conn)
             self._prune_errors(conn)
+            self._prune_auto_reports(conn)
             self._prune_web_sessions(conn)
 
     def _prune_command_usage(self, conn: sqlite3.Connection) -> None:
@@ -436,6 +452,54 @@ class Database:
                     (source, message, details, user, _utc_now()),
                 )
                 self._prune_errors(conn)
+
+    def _prune_auto_reports(self, conn: sqlite3.Connection) -> None:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=ERROR_KEEP_DAYS)
+        conn.execute("DELETE FROM auto_reports WHERE created_at < ?", (cutoff.isoformat(),))
+        conn.execute(
+            "DELETE FROM auto_reports WHERE id NOT IN (SELECT id FROM auto_reports ORDER BY id DESC LIMIT ?)",
+            (MAX_AUTO_REPORTS,),
+        )
+
+    def add_auto_report(
+        self, user_id: int, problem: str, note: str, race: int | None, details: str,
+        map_picture: bytes | None, result_picture: bytes | None,
+    ) -> bool:
+        """Save a "Report a problem" for the admin page. False if the user has sent too many today."""
+        day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        with self.connect() as conn:
+            sent = conn.execute(
+                "SELECT COUNT(*) FROM auto_reports WHERE user_id = ? AND created_at >= ?", (str(user_id), day_ago)
+            ).fetchone()[0]
+            if sent >= MAX_DAILY_REPORTS:
+                return False
+            conn.execute(
+                """
+                INSERT INTO auto_reports (user_id, problem, note, race, details, map_picture, result_picture, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (str(user_id), problem, note, race, details, map_picture, result_picture, _utc_now()),
+            )
+            self._prune_auto_reports(conn)
+        return True
+
+    def get_all_auto_reports(self) -> list[dict[str, Any]]:
+        """Everyone's reports for the admin page, newest first. `map` and `result` say if there's a picture."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, user_id AS user, problem, note, race, details, created_at AS at,
+                       map_picture IS NOT NULL AS map, result_picture IS NOT NULL AS result
+                FROM auto_reports ORDER BY id DESC
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_auto_report_picture(self, report_id: int, kind: str) -> bytes | None:
+        column = {"map": "map_picture", "result": "result_picture"}[kind]
+        with self.connect() as conn:
+            row = conn.execute(f"SELECT {column} FROM auto_reports WHERE id = ?", (report_id,)).fetchone()
+        return row[0] if row else None
 
     def create_web_session(self, user_id: int, name: str, avatar: str | None) -> str:
         """Log a user in to the web dashboard. Returns the session token for their cookie; only its

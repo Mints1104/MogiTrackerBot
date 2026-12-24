@@ -151,6 +151,7 @@ tr.detail td { padding: 6px 12px 14px; }
 .automode .ok { color: var(--good); }
 .strip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; }
 .strip button { margin-left: auto; }
+.strip button + button { margin-left: 0; }
 .panel.warn { border: 1px solid #f0b429; }
 .racing { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; align-items: start; }
 .racing .panel { margin: 0 !important; }
@@ -176,6 +177,11 @@ tr.detail td { padding: 6px 12px 14px; }
 .teamscores .player { display: block; height: 30px; filter: invert(1); mix-blend-mode: screen; }
 .teamscores p .player { display: inline-block; vertical-align: middle; }
 .teamscores .you td { color: var(--good); }
+.lounge input[data-lounge-name] { width: min(210px, 34vw); }
+.lounge .todo { border-color: #f0b429; }
+.lounge .team td { padding-top: 14px; color: var(--muted); font-size: 14px; }
+.lounge .format input { width: 52px; color: var(--text); }
+.automode textarea { font: inherit; width: 100%; margin: 10px 0; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 8px; resize: vertical; }
 .fix { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .fix input, .fix select { width: 260px; max-width: 100%; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 .fix input[type=number] { width: 84px; }

@@ -1,0 +1,174 @@
+// "Lounge table" on the Auto mode page: everyone's points as the message that submits a mogi in Lounge. The game's names are
+// often not the Lounge ones, above all with team tags, so the player checks them. The names never leave the PC.
+import { nameUrl, likeness } from "./track_reader.js";
+import { FREE_FOR_ALL, mostCommon, sum } from "./team_scores.js";
+
+const TIER_KEY = "auto-tier";
+const FULL_ROOM = { 12: 984, 24: 1728 };
+const CLOSE_ENOUGH = 0.75, CLEAR_LEAD = 0.05, SHORTEST_PART = 3;
+
+// The Lounge bot's player list: a line that ends in "Tier B", then a team on each line, "1. Name, Name (12345 MMR)".
+// Gives { tier, teams, names }. Lists without the tier, numbers or MMR work too.
+export function readList(text) {
+  const lines = text.split("\n").map((line) => line.replace(/[`*]/g, "").trim()).filter(Boolean);
+  const tier = /\bTier\s+(\w{1,6})$/i.exec(lines[0] ?? "")?.[1].toUpperCase() ?? "";
+  const teams = lines.slice(tier ? 1 : 0).map((line) => (
+    line.replace(/^(\d{1,2}[.)]|[-•])\s+/, "").replace(/\s*\([^()]*\)$/, "").split(",").map((name) => name.trim()).filter((name) => name && name.length <= 40)
+  )).filter((team) => team.length);
+  return { tier, teams, names: [...new Set(teams.flat())] };
+}
+
+const plain = (name) => name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+function closeness(read, name) {
+  const [a, b] = [plain(read), plain(name)];
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  // The game cuts long names short.
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  if ([...short].length >= SHORTEST_PART && long.startsWith(short)) return 0.95;
+  return likeness(a, b);
+}
+
+// Who each player is in the list, as a Map from `index`, leaving out anyone unclear. `players` are { index, read, tag }.
+export function matchNames(players, list) {
+  const pairs = players.flatMap(({ index, read, tag }) => {
+    const reads = tag && plain(read).startsWith(plain(tag)) ? [read, plain(read).slice(plain(tag).length)] : [read];
+    return list.map((name) => ({ index, name, score: Math.max(...reads.map((part) => closeness(part, name))) }));
+  });
+  const found = new Map(), used = new Set();
+  const free = () => pairs.filter((pair) => pair.score >= CLOSE_ENOUGH && !found.has(pair.index) && !used.has(pair.name)).sort((a, b) => b.score - a.score);
+  const unclear = new Set();
+  for (let left = free(); left.length; left = free().filter((pair) => !unclear.has(pair))) {
+    const best = left[0];
+    // Someone else could just as well have this name, or this player another one.
+    const rivals = left.filter((pair) => pair !== best && (pair.index === best.index || pair.name === best.name) && best.score - pair.score < CLEAR_LEAD);
+    if (rivals.length) for (const pair of [best, ...rivals]) unclear.add(pair);
+    else {
+      found.set(best.index, best.name);
+      used.add(best.name);
+    }
+  }
+  return found;
+}
+
+// Like `matchNames`, but knowing who plays together: once a player is found, whoever is left in their team is too.
+export function matchTeams(players, { teams, names }) {
+  const found = matchNames(players, names), tags = [...new Set(players.map((player) => player.tag))];
+  const membersOf = (tag) => players.filter((player) => player.tag === tag);
+  if (tags.length !== teams.length || tags.some((tag) => tag === null)) return found;
+  const teamOf = (name) => teams.findIndex((team) => team.includes(name));
+  const claims = new Map(tags.map((tag) => [tag, new Set(membersOf(tag).filter(({ index }) => found.has(index)).map(({ index }) => teamOf(found.get(index))))]));
+  for (const tag of tags) {
+    const members = membersOf(tag), [number] = claims.get(tag);
+    if (number === undefined) continue;
+    if (claims.get(tag).size > 1 || tags.some((other) => other !== tag && claims.get(other).has(number))) {
+      // The list says they aren't together, so someone is wrong.
+      for (const { index } of members) found.delete(index);
+      continue;
+    }
+    const left = () => [members.filter(({ index }) => !found.has(index)), teams[number].filter((name) => !members.some(({ index }) => found.get(index) === name))];
+    for (const [index, name] of matchNames(...left())) found.set(index, name);
+    const [[player, ...others], [name, ...more]] = left();
+    if (player && name && !others.length && !more.length) found.set(player.index, name);
+  }
+  return found;
+}
+
+// `rows` are { name, points, tag }, with each team's players together. Teams have an empty line between them.
+export const tableText = (teamSize, tier, rows) => `!submit ${teamSize} ${tier}\n` + rows.map(({ name, points, tag }, i) => (
+  `${i && tag !== rows[i - 1].tag ? "\n" : ""}${name} ${points}`
+)).join("\n");
+
+// `finished` gives { mogi, scores, room, isFreeForAll } once all 12 races of a mogi have been seen, or null.
+export function createLoungeTable({ esc, finished, draw }) {
+  let mogiId = null, list = "", typed = new Map(), copied = false, failed = false, listOpen = false;
+  let tier = localStorage.getItem(TIER_KEY) ?? "";
+
+  // Everyone in the order they go in the table: { index, points, own, tag, name }. Null while someone has no team.
+  function readTable() {
+    const found = finished();
+    if (!found) return null;
+    if (found.mogi !== mogiId) [mogiId, list, typed, copied, failed, listOpen] = [found.mogi, "", new Map(), false, false, false];
+    const { scores, room, isFreeForAll } = found, ranked = scores.playerScores();
+    const players = ranked.map((row) => {
+      const player = scores.players[row.index];
+      return { ...row, tag: isFreeForAll ? null : player.tag, read: mostCommon(player.readings)?.[0] ?? "" };
+    });
+    if (!isFreeForAll && (!scores.settled || players.some((player) => player.tag === null))) return { problem: "Put everyone in a team above, and the table shows here." };
+    const total = (tag) => sum(players.filter((player) => player.tag === tag).map((player) => player.points));
+    const tags = [...new Set(players.map((player) => player.tag))].sort((a, b) => total(b) - total(a));
+    const matched = matchTeams(players, readList(list));
+    const rows = tags.flatMap((tag) => players.filter((player) => player.tag === tag)).map((player) => (
+      { ...player, name: typed.get(player.index) ?? matched.get(player.index) ?? (isFreeForAll ? player.read : "") }
+    ));
+    return { rows, teamSize: isFreeForAll ? FREE_FOR_ALL : Math.round(room / tags.length), sum: sum(rows.map((row) => row.points)), full: FULL_ROOM[room] };
+  }
+
+  function endHtml(table) {
+    const names = table.rows.map((row) => row.name.trim()), empty = names.filter((name) => !name).length;
+    const twice = names.find((name, i) => name && names.indexOf(name) !== i);
+    const todo = empty ? `${empty} ${empty === 1 ? "name" : "names"} left` : twice ? `${twice} is in here twice` : !tier.trim() ? "Add the tier" : "";
+    const adds = table.sum === table.full ? `<span class="ok">Adds up to ${table.sum} ✓</span>` : `<span class="bad">Adds up to ${table.sum}. A full room is ${table.full}.</span>`;
+    return `<button class="save" data-auto-do="copy-table"${todo ? " disabled" : ""}>${copied ? "Copied ✓" : "Copy table"}</button>
+      <span class="status" role="status">${failed ? `<span class="bad">Couldn't copy it. Please try again.</span>` : todo ? esc(todo) : adds}</span>`;
+  }
+  function html() {
+    const table = readTable();
+    if (!table) return "";
+    if (table.problem) return `<div class="panel"><h2>Lounge table</h2><p class="status">${table.problem}</p></div>`;
+    const isTeams = table.teamSize !== FREE_FOR_ALL, options = readList(list).names;
+    const rows = table.rows.map((row, i) => `${isTeams && row.tag !== table.rows[i - 1]?.tag ? `<tr class="team"><td colspan="3">Team ${esc(row.tag)}</td></tr>` : ""}<tr class="${row.own ? "you" : ""}">
+      <td><img class="player" src="${nameUrl(finished().scores.players[row.index].picture)}" alt="Name in the game"></td>
+      <td><input data-lounge-name="${row.index}" class="${row.name.trim() ? "" : "todo"}" list="lounge-names" value="${esc(row.name)}" maxlength="40" placeholder="Lounge name" aria-label="Lounge name" autocomplete="off"></td><td class="num"><b>${row.points}</b></td></tr>`).join("");
+    return `<div class="panel teamscores lounge"><h2>Lounge table <label class="format">Tier <input id="auto-tier" value="${esc(tier)}" maxlength="6" autocomplete="off"></label></h2>
+      <details id="auto-lounge-list"${isTeams || listOpen ? " open" : ""}><summary class="status">Paste the Lounge player list to fill in the names</summary><textarea id="auto-lounge-names" rows="3" aria-label="Lounge player list">${esc(list)}</textarea></details>
+      <p class="status">Check that the names match Lounge.</p>
+      <datalist id="lounge-names">${options.map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist>
+      <table><tbody>${rows}</tbody></table><div class="actions" id="auto-table-end">${endHtml(table)}</div></div>`;
+  }
+  // Only what changed, so nobody loses their place while typing, or a click on Copy table.
+  function update() {
+    const table = readTable(), end = document.getElementById("auto-table-end");
+    if (!table?.rows || !end) return;
+    for (const row of table.rows) {
+      const input = document.querySelector(`[data-lounge-name="${row.index}"]`);
+      if (!input) continue;
+      if (input !== document.activeElement) input.value = row.name;
+      input.classList.toggle("todo", !row.name.trim());
+    }
+    document.getElementById("lounge-names").innerHTML = readList(list).names.map((name) => `<option value="${esc(name)}"></option>`).join("");
+    end.innerHTML = endHtml(table);
+  }
+  async function copy() {
+    const { teamSize, rows } = readTable();
+    try {
+      await navigator.clipboard.writeText(tableText(teamSize, tier.trim().toUpperCase(), rows.map((row) => ({ ...row, name: row.name.trim() }))));
+      [copied, failed] = [true, false];
+    } catch (error) {
+      console.error(error);
+      [copied, failed] = [false, true];
+    }
+    update();
+  }
+
+  document.addEventListener("input", ({ target }) => {
+    if (target.dataset.loungeName !== undefined) {
+      // Emptying it brings back the name it was filled in with, once the player moves on.
+      if (target.value.trim()) typed.set(Number(target.dataset.loungeName), target.value);
+      else typed.delete(Number(target.dataset.loungeName));
+    } else if (target.id === "auto-lounge-names") {
+      list = target.value;
+      const found = readList(list).tier;
+      if (found) document.getElementById("auto-tier").value = tier = found;
+    }
+    else if (target.id === "auto-tier") {
+      tier = target.value;
+      localStorage.setItem(TIER_KEY, tier.trim().toUpperCase());
+    } else return;
+    copied = failed = false;
+    update();
+  });
+  document.addEventListener("toggle", ({ target }) => { if (target.id === "auto-lounge-list") listOpen = target.open; }, true);
+
+  return { html, copy, isTyping: () => Boolean(document.activeElement?.closest("#auto-table input, #auto-table textarea")) };
+}

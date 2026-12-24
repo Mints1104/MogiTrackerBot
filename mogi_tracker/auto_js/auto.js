@@ -3,6 +3,8 @@
 import { STARTS } from "./routes.js";
 import { createRaceReader } from "./race_reader.js";
 import { createNameReader, nameUrl } from "./track_reader.js";
+import { createLoungeTable } from "./lounge_table.js";
+import { createReport } from "./report.js";
 import { ROOM, RoomScores } from "./room_scores.js";
 import { FREE_FOR_ALL, TeamScores, looksLikeTeams } from "./team_scores.js";
 
@@ -17,6 +19,8 @@ const MAX_TAG = 8;
 const SOUND_KEY = "auto-sound", TEAMS_KEY = "auto-teams", CHECKED_KEY = "auto-picture-checked";
 // The camera this tab is reading, so it can connect again after a refresh. Gone once the player presses Stop.
 const CAMERA_KEY = "auto-camera";
+// The race being played, so a refresh doesn't forget its track. After this long, it must be over.
+const RACE_KEY = "auto-race", LONGEST_RACE_MS = 6 * 60000;
 // No race is this short, so results this soon after the last ones are the same ones, seen again after
 // reloading or reconnecting.
 const SHORTEST_RACE_MS = 30000;
@@ -50,15 +54,33 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true });
 
   const reading = () => phase === "on" || phase === "still";
+  const report = createReport({ api, esc, ordinal, mogi: () => shown(), draw: () => draw("report"), facts: () => ({
+    phase, problem, unreachable, waiting: help.length, track: current?.track ?? null, camera: stream?.getVideoTracks()[0]?.getSettings().height ?? null,
+    // Tags and points, without the players' names.
+    scores: mogi && teamsShown() ? { races: scores.raceCount, format: scores.teamSize, settled: scores.settled, teams: scores.teams(), players: scores.playerScores().map((player) => player.points) } : null,
+  }) });
+  const table = createLoungeTable({ esc, finished: () => (
+    shown() && teamsShown() && scores.raceCount >= 12 && !missingRaces() ? { mogi: mogi.id, scores, room: mogi.gamemode, isFreeForAll: showsPlayers() } : null
+  ) });
   const newId = () => crypto.randomUUID().replaceAll("-", "");
 
   // Races
 
+  function setCurrent(race) {
+    current = race;
+    if (race?.track) sessionStorage.setItem(RACE_KEY, JSON.stringify({ track: race.track, startedAt: Date.now() - (performance.now() - race.started) }));
+    else sessionStorage.removeItem(RACE_KEY);
+  }
+  // The race from before a refresh, or null.
+  function savedRace() {
+    const saved = JSON.parse(sessionStorage.getItem(RACE_KEY)), ago = saved ? Date.now() - saved.startedAt : Infinity;
+    return ago < LONGEST_RACE_MS ? { track: saved.track, started: performance.now() - ago } : null;
+  }
   function onMap() {
     mapSeen = performance.now();
     // One sighting isn't enough to give up on a race whose track is known. onTrack does that.
     if (current?.track) return;
-    current = { track: null, started: mapSeen };
+    setCurrent({ track: null, started: mapSeen });
     draw("main");
   }
   // The finish of a route whose start isn't clear, or null.
@@ -74,13 +96,13 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       if (current.track === name && mapSeen - current.started < SAME_RACE_MS) return;
       missed();
     }
-    current = { track: name, started: mapSeen };
+    setCurrent({ track: name, started: mapSeen });
     if (routeEnd(name)) reportRoute(routeEnd(name), spot);
     draw("main");
   }
   function onPlace(place) {
-    const now = performance.now(), race = { id: newId(), track: current?.track ?? null, place, started: current?.started ?? now - RACE_MS, finished: now };
-    current = null;
+    const now = performance.now(), race = { id: newId(), track: current?.track ?? null, place, started: current?.started ?? now - RACE_MS, finished: now, photos: report.photos() };
+    setCurrent(null);
     lastRace = race;
     if (race.track && !routeEnd(race.track) && place) send(race);
     else if (race.track && place) ask(race, whereFrom(routeEnd(race.track)));
@@ -125,6 +147,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         unreachable = false;
         if (["saved", "repeat", "typed"].includes(answer.status)) {
           await refresh(true);
+          if (mogi) report.onSaved(race, mogi);
           onSaved();
         } else {
           race.refused = true;
@@ -297,10 +320,14 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         if (data.type === "picture") onPicture(data.still);
         else if (data.type === "next") sendPicture(made);
         else if (data.type === "ended") setPhase("lost");
+        else if (data.type === "photo") report.onPhoto(data.kind, data.picture);
+        else if (data.type === "finished") report.onFinish();
         else onMessage(data)?.catch((error) => console.error(error));
       };
       made.onerror = () => setPhase("lost");
       made.postMessage({ lookForColours: scores.couldHaveColours });
+      current ??= savedRace();
+      if (current) made.postMessage({ newMap: true, ago: performance.now() - current.started });
       if (hasProcessor) {
         const { readable } = new MediaStreamTrackProcessor({ track });
         made.postMessage({ readable }, [readable]);
@@ -397,12 +424,12 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         <div class="obs" aria-hidden="true"><small>In OBS, bottom right</small><i>Start Streaming</i><i>Start Recording</i><span><i class="hot">Start Virtual Camera</i><i class="hot">⚙</i></span><i>Studio Mode</i></div></div>
         ${problem ? `<p class="bad" role="alert">${esc(problem)}</p>` : ""}
         <div class="actions"><button class="save" data-auto-do="connect"${phase === "starting" ? " disabled" : ""}>${phase === "starting" ? "Connecting..." : "Connect OBS"}</button>
-        ${guide ? `<span class="status">Stuck? <a href="${esc(guide)}" target="_blank" rel="noopener">See the guide</a></span>` : ""}</div></div>`;
+        ${guide ? `<span class="status">Stuck? <a href="${esc(guide)}" target="_blank" rel="noopener">See the guide</a></span>` : ""}<button data-auto-do="report">Report a problem</button></div></div>`;
     }
     if (phase === "lost") {
       return `<div class="panel strip warn" role="alert"><b><span class="bad">●</span> OBS stopped sending video</b>
         <span class="status">Races won't be added until it's back. Start the virtual camera again in OBS.</span>
-        <button data-auto-do="connect">Reconnect</button></div>`;
+        <button data-auto-do="report">Report a problem</button><button data-auto-do="connect">Reconnect</button></div>`;
     }
     if (checkingPicture()) return pictureCheck === "ask" ? askPictureHtml() : fixPictureHtml();
     const found = shown();
@@ -410,7 +437,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     let state = `<b><span class="ok">●</span> Reading OBS</b>`, note = facts;
     if (unreachable) [state, note] = [`<b><span class="bad">●</span> Can't reach the bot</b>`, "Your races are kept and will be added once it answers. Keep this tab open."];
     else if (phase === "still") note = "The picture isn't moving. If your game is, start the virtual camera again in OBS.";
-    return `<div class="panel strip${unreachable || phase === "still" ? " warn" : ""}">${state}<span class="status">${note}</span><button data-auto-do="stop">Stop</button></div>`;
+    return `<div class="panel strip${unreachable || phase === "still" ? " warn" : ""}">${state}<span class="status">${note}</span><button data-auto-do="report">Report a problem</button><button data-auto-do="stop">Stop</button></div>`;
   }
 
   // Picking a start gives the whole route.
@@ -437,7 +464,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     <li><b>It's black or shows the OBS logo:</b> press Start Virtual Camera in OBS.</li>
     <li><b>It's my webcam:</b> ${cameras.length < 2 ? "press Start Virtual Camera in OBS, then try again." : `pick OBS Virtual Camera here: ${cameraPicker()}`}</li>
     <li><b>I can see my overlays:</b> press the gear in OBS, choose Source, then pick your game capture.</li></ul>
-    <div class="actions"><button class="save" data-auto-do="connect">Try again</button></div></div>`;
+    <div class="actions"><button class="save" data-auto-do="connect">Try again</button><button data-auto-do="report">Report a problem</button></div></div>`;
   const cameraPicker = () => `<select id="auto-camera" aria-label="Camera">${cameras.map((camera) => `<option value="${esc(camera.deviceId)}"${camera.deviceId === cameraId ? " selected" : ""}>${esc(camera.label)}</option>`).join("")}</select>`;
 
   function mainHtml() {
@@ -574,14 +601,15 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       <details><summary class="status">Check the picture</summary><div id="auto-video"></div>${picker}</details>`;
   }
 
-  const parts = { status: statusHtml, help: helpHtml, main: mainHtml, teams: teamsHtml, foot: footHtml };
+  const parts = { status: statusHtml, report: report.html, help: helpHtml, main: mainHtml, teams: teamsHtml, table: table.html, foot: footHtml };
   function draw(only) {
     if (!isOpen()) return;
     for (const [name, html] of Object.entries(parts)) {
       const element = document.getElementById("auto-" + name);
       // A race can come in while another is being changed, so the player carries on typing where they were.
       const typing = name === "main" && document.activeElement?.closest("form[data-edit]") ? document.activeElement.name : "";
-      if (element && (!only || only === name)) {
+      const wanted = !only || only === name || (only === "teams" && name === "table");
+      if (element && wanted && !(name === "table" && table.isTyping())) {
         element.innerHTML = html();
         if (typing) element.querySelector(`form[data-edit] [name=${typing}]`)?.focus();
       }
@@ -602,9 +630,12 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (!button) return;
     const action = button.dataset.autoDo;
     if (action === "connect") connect(cameraId);
-    else if (action === "stop") { sessionStorage.removeItem(CAMERA_KEY); disconnect(); draw(); }
+    else if (action === "stop") { sessionStorage.removeItem(CAMERA_KEY); setCurrent(null); disconnect(); draw(); }
     else if (action === "picture-right") { pictureCheck = ""; localStorage.setItem(CHECKED_KEY, "yes"); draw(); }
     else if (action === "picture-wrong") { pictureCheck = "fix"; draw(); }
+    else if (action === "report") report.open();
+    else if (action === "report-close") report.close();
+    else if (action === "copy-table") table.copy();
     else if (action === "edit") startEdit(Number(button.dataset.race));
     else if (action === "swap") { scores.answerSwap(scores.openSwaps()[button.dataset.swap], Number(button.dataset.seat)); changeTeams(); }
     else if (action === "cancel-edit") { editing = null; draw("main"); }

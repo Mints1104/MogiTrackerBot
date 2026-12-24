@@ -31,7 +31,8 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/auto_races.py` — takes races from auto mode at `/auto/race` on the overlay server; the bot saves and posts
   them (`MogiTrackerBot.add_auto_race`).
 - `mogi_tracker/auto_js/` — the dashboard's Auto mode page (`/dashboard#auto`): reads OBS's virtual camera in Chrome, Edge
-  or Firefox (which needs a hidden video, see `sendPicture`). `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p), and
+  or Firefox (which needs a hidden video, see `sendPicture`). `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p),
+  `report.js` and `lounge_table.js` are "Report a problem" and the Lounge table, and
   `auto.js` draws the page and sends everything.
 - `mogi_tracker/errors.py` — `save_error`, which keeps errors in `error_log` for the admin page.
 - `mogi_tracker/admin.py` — data for the owner's admin page (`/dashboard/admin`): everyone's activity, with names and
@@ -205,6 +206,12 @@ same messages, each with its own database.
   `standings.js`, because the results only show 13 players. So they're one race behind until the next map. Every race gives 144
   points, which shows what the game leaves out when someone quits, comes back from 0, or is replaced by a CPU or substitute.
   Totals that don't add up are ignored. `tests/test_auto_page_room.py` plays all of these.
+- "Report a problem" on the Auto mode page (`report.js`) keeps the problem, a note, what was read and pictures of the race's map
+  and results in `auto_reports`, for the admin page only. The pictures show players' names, which is fine there and nowhere
+  else. The newest 100 are kept, for 30 days, and each user can send 20 a day.
+- The page's Lounge table (`lounge_table.js`) copies a finished mogi as Lounge's `!submit <team size> <tier>` message. In-game
+  names often aren't the Lounge ones, so it only fills in clear matches with the Lounge bot's pasted player list,
+  and their teammates, who are on the same line. The names stay on the PC.
 - Errors: anything that catches and logs an unexpected error should also call `save_error`. Its `source` is shown on the
   admin page, so keep tokens and typed text out of it (web requests use the route's pattern, since real overlay paths
   hold the token). Repeats count up on one row; rows go after 30 days, and only the newest 500 are kept.
