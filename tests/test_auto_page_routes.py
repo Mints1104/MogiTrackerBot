@@ -72,6 +72,32 @@ def test_a_name_in_the_wrong_place_has_no_start() -> None:
     assert find_starts([("Rainbow Road", 1006, 40), ("Acorn Heights", 1006, 700), ("Not a track", 1006, 200)]) == [None] * 3
 
 
+def test_a_track_is_not_a_route_when_the_map_looks_like_a_name(tmp_path: Path) -> None:
+    """The lava at Bowser's Castle looks more like a name than the name does, which made it a route with no start."""
+    for name in ("race_reader.js", "recognise.js", "routes.js"):
+        shutil.copy(AUTO_JS / name, tmp_path / name)
+    (tmp_path / "package.json").write_text('{"type": "module"}')
+    # Stands in for the text reader: a label is just what it says.
+    (tmp_path / "track_reader.js").write_text(
+        "export const createNumberReader = async () => null, createTrackReader = async () => async (label) => ({ track: label });"
+    )
+    script = """
+      import { readFileSync } from "node:fs";
+      const { createRaceReader } = await import(JSON.parse(readFileSync(0))), found = [];
+      for (const labels of [
+        [{ label: null, spot: [1022.5, 272] }, { label: "Bowser's Castle", spot: [1006.5, 248] }],
+        [{ label: null, spot: [1022.5, 272] }, { label: "DK Pass", spot: [1003, 184] }],
+        [{ label: "Bowser's Castle" }],
+      ]) {
+        const see = await createRaceReader({ map() {}, track: (name, spot) => found.push([name, spot ?? null]) }, () => {});
+        for (let i = 0; i < 3; i++) await see({ type: "map", labels });
+      }
+      console.log(JSON.stringify(found));
+    """
+    found = run_node(script, json.dumps((tmp_path / "race_reader.js").as_uri()).encode())
+    assert found == [["Bowser's Castle", None], ["Salty Salty Speedway → DK Pass", [1003, 184]], ["Bowser's Castle", None]]
+
+
 def test_single_player_routes() -> None:
     """The same sums, but with single player's larger map."""
     routes = [route for name, route in PICTURES.items() if "solo" in name]

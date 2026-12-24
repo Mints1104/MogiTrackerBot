@@ -122,6 +122,8 @@ export function findMapLabel(data) {
 const MAP_AREA = { left: 730, right: 1270, top: 20, bottom: 620 };
 const MOST_LABELS = 3;
 const TRACK_NAME = { x: 1006, ys: [250, 226], within: 12 };
+// Whether a name's middle is where a track's is. No route's name comes within 40 pixels of it.
+export const isTrackSpot = (x, y) => Math.abs(x - TRACK_NAME.x) <= TRACK_NAME.within && TRACK_NAME.ys.some((at) => Math.abs(y - at) <= TRACK_NAME.within);
 export function findRouteLabels(data) {
   let sum = 0;
   each(data, 60, 560, [20, 690], (r, g, b) => { sum += r + g + b; });
@@ -170,7 +172,7 @@ export function findRouteLabels(data) {
   for (const { top, left, right } of spots.sort((a, b) => b.score - a.score)) {
     const x = (left + right) / 2, y = top + 12;
     if (labels.some((label) => Math.abs(label.y - y) < 24 && left < label.right && right > label.left)) continue;
-    if (!labels.length && Math.abs(x - TRACK_NAME.x) <= TRACK_NAME.within && TRACK_NAME.ys.some((at) => Math.abs(y - at) <= TRACK_NAME.within)) return [];
+    if (!labels.length && isTrackSpot(x, y)) return [];
     labels.push({ x, y, top: top - 3, left: Math.max(MAP_AREA.left, left - 30), right: right + 30 });
     if (labels.length === MOST_LABELS) break;
   }

@@ -1,5 +1,6 @@
 // Turns what the worker sees into races: a track or route from the map, then the first result that follows it.
 import { createNumberReader, createTrackReader } from "./track_reader.js";
+import { isTrackSpot } from "./recognise.js";
 import { findStart } from "./routes.js";
 
 // The same rule as auto_mode/races.py: enough reads that agree, and at least twice as many as for anything else.
@@ -37,7 +38,8 @@ export async function createRaceReader(on, newMap) {
     try {
       for (const found of labels) {
         ({ track } = await readTrack(found.label));
-        spot = found.spot;
+        // Part of the map can look more like a name than a track's own does, like the lava at Bowser's Castle.
+        spot = found.spot && isTrackSpot(...found.spot) ? undefined : found.spot;
         if (track) break;
       }
     } finally {
