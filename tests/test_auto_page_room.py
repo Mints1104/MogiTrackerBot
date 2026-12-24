@@ -193,6 +193,28 @@ def test_substitutes_take_the_seat_with_their_tag() -> None:
     assert out[-2]["result"] == "added" and {team["tag"] for team in out[-1]["teams"]} == set("ABCDEFGHIJKL")
 
 
+@pytest.mark.parametrize("size", [None, 2])
+@pytest.mark.parametrize("cpu", [False, True])
+def test_someone_who_comes_back_with_their_tag_on(size: int | None, cpu: bool) -> None:
+    room, expected = Room([*PAIRS[:17], "Cesar", *PAIRS[18:]]), []  # the second I forgot their tag, so there are three Cs
+    room.show()
+    room.race(quit_race=(17,))
+    if cpu:
+        room.join(17, "Daisy", cpu=True)
+        room.show()
+        room.race(quit_race=(17,))
+    room.join(17, "Iob")
+    room.show()
+    for race in range(3):
+        expected.append(room.teams())
+        room.race()
+        room.show(final=race == 2)
+    expected.append(room.teams())
+    out = room.play(size, reload=True)
+    assert all(step["teams"] is None for step in out[:2 if cpu else 1])
+    assert [points_of(step["teams"]) for step in out[-5:-1]] == expected
+
+
 def test_catches_up_after_missing_a_map() -> None:
     room = Room()
     room.race()

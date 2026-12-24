@@ -65,8 +65,10 @@ export class RoomScores extends TeamScores {
       player.total += gains.points[i];
       player.shown = row.total;
       if (!final) player.spot = i;
-      if (seats[i].isNew && player.wasCpu && !row.cpu) {
-        // Someone who was away when this page first saw the room, so it's their name that has the tag.
+      const isOther = seats[i].isNew || (player.standIn && !seats[i].isBack);
+      if (!row.cpu && ((seats[i].isNew && player.wasCpu) || (isOther && !this.settled))) {
+        // Someone who was away when this page first saw the room, or who isn't in a team yet and came back with another
+        // name, maybe to add their tag. A substitute has the tag too. So it's this name that shows the team.
         Object.assign(player, { picture: row.name, firstLetter: firstLetter(row.name), readings: new Map(), racesRead: 0, standIn: null, wasCpu: false });
         seats[i].isNew = false;
       } else if (seats[i].isNew) player.standIn = row.name;
