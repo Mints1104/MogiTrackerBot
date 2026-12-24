@@ -27,6 +27,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PATTERNS = ["bot.py", "mogi_tracker/*.py", "mogi_tracker/auto_js/*.js", "requirements.txt"]
 TEST_TEMP = ROOT / ".pytest_tmp"
+# These take about as long as half of the others together, so each runs on its own.
+SLOW_TESTS = ["test_auto_mode.py", "test_auto_mode_teams.py"]
 
 # Exits 3 if the bot is busy, 1 if the new version was rolled back. $1 app folder, $2 service,
 # $3 "busy-ok" or "check-busy", $4 uploaded tar, then the files in it.
@@ -107,6 +109,34 @@ def unix(content: bytes) -> bytes:
     return content.replace(b"\r\n", b"\n")
 
 
+def run_tests() -> bool:
+    """Run every test file, in four groups at the same time. Returns whether they all passed."""
+    files = sorted((ROOT / "tests").glob("test_*.py"))
+    slow = [file for file in files if file.name in SLOW_TESTS]
+    others = [file for file in files if file.name not in SLOW_TESTS]
+    groups = [[file] for file in slow] + [others[::2], others[1::2]]
+    TEST_TEMP.mkdir(exist_ok=True)
+    # They'd all write to the same cache folder, so it's off.
+    command = [sys.executable, "-m", "pytest", "-q", "--disable-warnings", "-p", "no:cacheprovider"]
+    running = []
+    for number, group in enumerate(groups):
+        output = open(TEST_TEMP / f"{number}.txt", "w+", encoding="utf-8", errors="replace")
+        names = [str(file) for file in group]
+        running.append((subprocess.Popen(
+            [*command, f"--basetemp={TEST_TEMP / str(number)}", *names], cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
+        ), output))
+    passed = True
+    for tests, output in running:
+        failed = tests.wait() != 0
+        passed = passed and not failed
+        output.seek(0)
+        text = output.read()
+        output.close()
+        print(text if failed else text.strip().splitlines()[-1])
+    shutil.rmtree(TEST_TEMP, ignore_errors=True)
+    return passed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Deploy the bot to the server.")
     parser.add_argument("--remote", required=True, help="e.g. opc@203.0.113.5")
@@ -154,10 +184,7 @@ def main() -> int:
         sys.exit("Stopped: check what's on the server first, or use --force to overwrite it.")
 
     sys.stdout.flush()  # Keep our output in order with the test output.
-    command = [sys.executable, "-m", "pytest", "-q", "--disable-warnings", f"--basetemp={TEST_TEMP}"]
-    tests = subprocess.run(command, cwd=ROOT)
-    shutil.rmtree(TEST_TEMP, ignore_errors=True)
-    if tests.returncode != 0:
+    if not run_tests():
         sys.exit("Stopped: the tests failed.")
 
     buffer = io.BytesIO()
