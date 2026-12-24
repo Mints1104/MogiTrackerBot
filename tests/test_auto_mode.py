@@ -44,8 +44,8 @@ def team_results_frame(place: int, team: str, players: int = 12) -> np.ndarray:
     return frame
 
 
-def play(tracker: RaceTracker, places: list[int | None]) -> list[Race]:
-    return [race for place in places if (race := tracker.see_place(place)) is not None]
+def play(tracker: RaceTracker, places: list[int | None], at: float = 100.0) -> list[Race]:
+    return [race for place in places if (race := tracker.see_place(at, place)) is not None]
 
 
 def test_finds_every_place_but_not_between_rows() -> None:
@@ -109,6 +109,14 @@ def test_takes_the_result_and_ignores_the_scroll_and_standings() -> None:
     for second in range(4):
         tracker.see_map(second, "DK Pass")
     assert play(tracker, [None, 6, 8, None, 12, 12, 12, None, 3, 3, 3]) == [Race("DK Pass", 12)]
+
+
+def test_nothing_is_a_result_just_after_the_map() -> None:
+    tracker = RaceTracker()
+    for second in range(4):
+        tracker.see_map(second, "DK Pass 2")
+    assert play(tracker, [1, 1, 1], at=13) == []  # a yellow wall, before the countdown
+    assert play(tracker, [7, 7], at=130) == [Race("DK Pass 2", 7)]
 
 
 def test_unclear_tracks_and_missed_results_are_marked() -> None:

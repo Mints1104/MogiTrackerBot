@@ -14,6 +14,10 @@ let last = -Infinity, lastSpots = [];
 // Between a map and its result, as in auto_mode/races.py. True at first, so a results screen from the gallery works too.
 // The page says when there's a new map, since only its name tells it from other dark pictures.
 let racing = true, place = null, reads = 0, extraRows = 0;
+// No race is over this soon after its map shows up, which stays for about 10 seconds. Before the countdown the camera
+// stays still, so something yellow where the results go can look like one: DK Pass has a wall there.
+const EARLIEST_RESULT_MS = 55000;
+let mapAt = -Infinity;
 // The latest results' rows, while there are still pictures of them to collect, and whether to look for team colours.
 let results = null, teamColours = true;
 
@@ -93,7 +97,7 @@ function look(frame, now) {
   }
   reads = seen !== null && seen === place ? reads + 1 : 1;
   place = seen;
-  if (seen !== null && racing && reads >= 2) {
+  if (seen !== null && racing && reads >= 2 && now - mapAt >= EARLIEST_RESULT_MS) {
     racing = false;
     if (seen === EXTRA_ROW) {
       extraRows = EXTRA_ROW_PICTURES;
@@ -137,6 +141,7 @@ onmessage = async ({ data: { readable, frame, askForPictures, newMap, lookForCol
   }
   if (newMap) {
     racing = true;
+    mapAt = performance.now();
     extraRows = 0;
     finalLists = [];
     finalSent = false;

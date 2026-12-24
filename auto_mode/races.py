@@ -10,6 +10,9 @@ TRACK_READS_NEEDED = 3
 PLACE_READS_NEEDED = 2
 # The map stays up for about 10 seconds. A sighting this long after the last one is a new map.
 SAME_MAP_SECONDS = 30.0
+# No race is over this soon after its map. Before the countdown the camera stays still, so something yellow where the
+# results go can look like one: DK Pass has a wall there.
+EARLIEST_RESULT_SECONDS = 45.0
 
 
 @dataclass(frozen=True)
@@ -56,9 +59,10 @@ class RaceTracker:
             self.track = self._agreed_track()
         return missed
 
-    def see_place(self, place: int | None) -> Race | None:
+    def see_place(self, at: float, place: int | None) -> Race | None:
         """The highlighted place in a picture, or None if there isn't one. Returns the race if it's its result."""
-        if place is None or not self.racing:
+        too_soon = self._map_seen_at is not None and at - self._map_seen_at < EARLIEST_RESULT_SECONDS
+        if place is None or not self.racing or too_soon:
             self._forget_place()
             return None
         self._place_reads = self._place_reads + 1 if place == self._place else 1

@@ -80,7 +80,7 @@ class Watcher:
         place = find_place(frame, self.teams.could_have_colours)
         if self._results:
             self._collect(frame, place)
-        race = self.tracker.see_place(place)
+        race = self.tracker.see_place(at, place)
         if race is not None:
             self._finish(race, at, frame)
             self._results = [read_rows(frame)]
