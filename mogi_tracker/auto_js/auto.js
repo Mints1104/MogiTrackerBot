@@ -6,7 +6,7 @@ import { createNameReader, nameUrl } from "./track_reader.js";
 import { ROOM, RoomScores } from "./room_scores.js";
 import { FREE_FOR_ALL, TeamScores, looksLikeTeams } from "./team_scores.js";
 
-const NO_PICTURE_MS = 5000, STILL_MS = 30000, REFRESH_MS = 20000;
+const NO_PICTURE_MS = 5000, STILL_MS = 30000;
 const FIRST_RETRY_MS = 5000, LONGEST_RETRY_MS = 60000;
 // How long before its result a race is taken to have started, if its map wasn't seen.
 const RACE_MS = 180000;
@@ -541,9 +541,6 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   setInterval(() => {
     if (reading() && performance.now() - lastPicture > NO_PICTURE_MS) setPhase("lost");
   }, 1000);
-  setInterval(() => {
-    if (!document.hidden && isOpen() && !unreachable) refresh().catch(() => {});
-  }, REFRESH_MS);
 
   return {
     // The page's HTML, for the dashboard to show. `drawn` has to be called once it has.
@@ -553,5 +550,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       return `<div class="automode">${Object.entries(parts).map(([name, html]) => `<div id="auto-${name}">${html()}</div>`).join("")}</div>`;
     },
     drawn: () => draw("foot"),
+    // For the dashboard to call every few seconds, for races typed in Discord.
+    check: () => (isOpen() && !unreachable ? refresh() : null),
   };
 }

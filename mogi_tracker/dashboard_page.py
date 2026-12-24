@@ -570,9 +570,10 @@ async function renderAuto() {
   return autoMode.html();
 }
 
-let renderToken = 0;
+let renderToken = 0, statsOld = false;
 async function render() {
   const token = ++renderToken;
+  statsOld = false;
   $("notice").textContent = "";
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === state.page));
   document.querySelectorAll("#modes button").forEach((b) => b.classList.toggle("on", Number(b.dataset.mode) === state.mode));
@@ -581,13 +582,10 @@ async function render() {
   const courses = state.page === "tracks" || state.page === "routes";
   $("search").hidden = !courses;
   $("search").placeholder = state.page === "routes" ? "Find a route" : "Find a track";
-  const months = state.me.modes[state.mode].months;
-  if (state.month !== "all" && !months.includes(state.month)) state.month = "all";
-  $("month").innerHTML = `<option value="all">All time</option>` + months.map((m) => `<option value="${m}">${monthName(m)}</option>`).join("");
-  $("month").value = state.month;
+  drawMonths();
   let html;
   try {
-    html = await ({ overview: renderOverview, tracks: renderCourses, routes: renderCourses, mogis: renderMogis, auto: renderAuto })[state.page]();
+    html = await pageHtml();
   } catch (error) {
     if (error.message === "logged out") return;
     html = `<p class="empty">Couldn't load your stats. Please refresh the page.</p>`;
@@ -601,6 +599,29 @@ async function render() {
     if (target) { target.scrollIntoView({ block: "center" }); target.click(); }
   }
 }
+function pageHtml() {
+  return { overview: renderOverview, tracks: renderCourses, routes: renderCourses, mogis: renderMogis, auto: renderAuto }[state.page]();
+}
+let shownMonths = "";
+function drawMonths() {
+  const months = state.me.modes[state.mode].months;
+  if (state.month !== "all" && !months.includes(state.month)) state.month = "all";
+  const options = `<option value="all">All time</option>` + months.map((m) => `<option value="${m}">${monthName(m)}</option>`).join("");
+  if (options !== shownMonths) $("month").innerHTML = shownMonths = options;  // only then, as it closes the list if it's open
+  $("month").value = state.month;
+}
+
+// Shows a mogi that has just finished, once nothing is open that this would close.
+const isBusy = () => state.page === "auto" || Boolean(document.querySelector("#content tr.open")) || $("confirm").open;
+async function updateStats() {
+  if (!statsOld || isBusy()) return;
+  drawMonths();
+  const token = renderToken, html = await pageHtml();
+  // Something was opened, or another page was picked, while that loaded.
+  if (token !== renderToken || isBusy()) return;
+  statsOld = false;
+  $("content").innerHTML = html;
+}
 
 function renderLive() {
   const live = state.me.live;
@@ -613,7 +634,7 @@ async function refreshMe() {
   state.me = await api("me");
   renderLive();
   // A mogi finished: drop cached track histories so opened charts include it.
-  if (["12", "24"].some((mode) => before[mode].track_mogis !== state.me.modes[mode].track_mogis)) historyCache.clear();
+  if (["12", "24"].some((mode) => before[mode].track_mogis !== state.me.modes[mode].track_mogis)) { historyCache.clear(); statsOld = true; }
 }
 
 function pageFromHash() {
@@ -667,11 +688,17 @@ $("content").addEventListener("click", (event) => {
   const mogi = event.target.closest("tr.item[data-mogi]");
   if (mogi) toggleMogi(mogi).catch(() => {});
 });
-// Keep the "mogi in progress" box current while the tab is open.
-setInterval(async () => {
-  if (document.hidden || !state.me) return;
-  try { await refreshMe(); } catch (error) { /* try again next time */ }
-}, 60000);
+// Races are typed in Discord, so keep up with them while the tab can be seen, and catch up as soon as it can be again.
+let checking = false;
+async function check() {
+  if (checking || document.hidden || !state.me || $("app").hidden) return;
+  checking = true;
+  try { await Promise.all([refreshMe().then(updateStats), autoMode?.check()]); } catch (error) { /* try again next time */ }
+  checking = false;
+}
+setInterval(check, 5000);
+document.addEventListener("visibilitychange", check);
+window.addEventListener("focus", check);
 
 start();
 </script>
