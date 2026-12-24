@@ -574,10 +574,9 @@ async function deleteMogi(tr, mogi) {
 }
 
 // Reads the game and adds races, even while other pages are open (see auto_js/auto.js). Loaded the first time it's needed.
-let autoMode;
-async function renderAuto() {
-  if (!autoMode) {
-    const { createAutoMode } = await import("/dashboard/auto/auto.js");
+let autoMode, autoLoading;
+function loadAuto() {
+  autoLoading ??= import("/dashboard/auto/auto.js").then(({ createAutoMode }) => {
     autoMode = createAutoMode({
       api, esc, ordinal, courseIcon,
       options: loadEditOptions,
@@ -585,7 +584,12 @@ async function renderAuto() {
       onSaved: () => { refreshMe().catch(() => {}); },
       guide: state.me.auto_public ? "https://mogitracker.com/docs/#auto-mode" : "",
     });
-  }
+    autoMode.reconnect().catch((error) => console.error(error));
+  }).catch((error) => { autoLoading = undefined; throw error; });
+  return autoLoading;
+}
+async function renderAuto() {
+  await loadAuto();
   return autoMode.html();
 }
 
@@ -682,6 +686,8 @@ async function start() {
   state.page = pageFromHash();
   renderLive();
   render();
+  // It was reading the game before a refresh, so it carries on whichever page is open.
+  if (state.me.auto && sessionStorage.getItem("auto-camera") !== null) loadAuto().catch(() => {});
 }
 
 window.addEventListener("hashchange", () => { state.page = pageFromHash(); render(); });

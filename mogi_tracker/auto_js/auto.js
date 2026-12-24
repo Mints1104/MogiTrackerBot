@@ -15,6 +15,8 @@ const SAME_RACE_MS = 60000;
 const FORMATS = [["", "Work it out"], [String(FREE_FOR_ALL), "FFA"], ["2", "2v2"], ["3", "3v3"], ["4", "4v4"], ["6", "6v6"]];
 const MAX_TAG = 8;
 const SOUND_KEY = "auto-sound", TEAMS_KEY = "auto-teams", CHECKED_KEY = "auto-picture-checked";
+// The camera this tab is reading, so it can connect again after a refresh. Gone once the player presses Stop.
+const CAMERA_KEY = "auto-camera";
 // No race is this short, so results this soon after the last ones are the same ones, seen again after
 // reloading or reconnecting.
 const SHORTEST_RACE_MS = 30000;
@@ -23,7 +25,7 @@ const SHORTEST_RACE_MS = 30000;
 // `guide` links to the setup guide, or is empty.
 export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen, onSaved, guide }) {
   // "off", "starting", "on", "still" (the picture isn't changing) or "lost".
-  let phase = "off", problem = "", unreachable = false;
+  let phase = "off", problem = "", unreachable = false, reconnecting = false;
   // The first time OBS is connected, the player is asked if the picture is right: "ask", "fix" (it isn't) or "" once it is.
   let pictureCheck = localStorage.getItem(CHECKED_KEY) ? "" : "ask";
   const checkingPicture = () => reading() && pictureCheck !== "";
@@ -278,7 +280,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (pictureCheck) pictureCheck = "ask";
     draw();
     try {
-      audio ??= new AudioContext();  // only allowed after a click
+      audio ??= new AudioContext();  // silent until a click, which it may not have had after a refresh
       let track = await openCamera(id);
       // Cameras only have names once one is allowed.
       cameras = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === "videoinput");
@@ -313,6 +315,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       video.play().catch(() => {});
       lastPicture = performance.now();
       phase = "on";
+      sessionStorage.setItem(CAMERA_KEY, cameraId);
     } catch (error) {
       console.error(error);
       disconnect();
@@ -323,6 +326,17 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       }[error.name] || "Couldn't start. Check your connection, then try again.";
     }
     draw();
+  }
+  // After a refresh, carries on with the camera this tab was reading.
+  async function reconnect() {
+    const id = sessionStorage.getItem(CAMERA_KEY);
+    if (id === null || phase !== "off") return;
+    reconnecting = true;
+    phase = "starting";  // so it can't be started twice
+    const known = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    await connect(known.some((device) => device.deviceId === id) ? id : "");
+    reconnecting = false;
+    draw("status");
   }
   function disconnect() {
     worker?.terminate();
@@ -364,8 +378,14 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   const points = (found) => found.races.reduce((sum, race) => sum + race.points, 0);
 
   function statusHtml() {
+    if (phase === "starting" && reconnecting) {
+      return `<div class="panel strip"><b>Connecting to OBS again...</b><span class="status">If your browser asks to use your camera, press Allow.</span></div>`;
+    }
     if (phase === "off" || phase === "starting") {
-      return `<div class="panel"><h2>Add your races automatically</h2>
+      const warning = phase === "off" && mogi?.active
+        ? `<div class="panel strip warn" role="alert"><b><span class="bad">●</span> Not reading your game</b><span class="status">You have a mogi running, but its races won't be added until you connect OBS.</span><button data-auto-do="connect">Connect OBS</button></div>`
+        : "";
+      return `${warning}<div class="panel"><h2>Add your races automatically</h2>
         <p>Play your mogi like normal. This page watches your game through OBS and adds each race for you.</p>
         <ul class="needs" aria-label="What you need"><li>OBS showing your game</li><li>Chrome or Edge on this PC</li><li>Game in English</li></ul>
         <div class="setup"><ol><li>In OBS, press the <b>gear</b> next to <b>Start Virtual Camera</b>.</li>
@@ -442,6 +462,14 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     return `<div class="racing"><div class="panel now">${now}</div>${list}</div>`;
   }
 
+  // Everyone's totals only show on the map before the next race, so the latest race isn't in them yet.
+  function raceNote() {
+    const counted = scores.raceCount, waiting = mogi.races.length === counted + 1 && (mogi.active || counted === 11);
+    if (counted >= 12) return "After race 12.";
+    if (!waiting) return `After race ${counted}.`;
+    return `After race ${counted}. Race ${counted + 1} gets added when ${counted === 11 ? "the final results show" : "the next map loads"}.`;
+  }
+
   function teamsHtml() {
     if (checkingPicture()) return "";
     if ((!reading() && !teamsShown()) || (shown() && ![12, ROOM].includes(shown().gamemode))) return "";
@@ -462,7 +490,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         const missing = missingRaces();
         if (missing) body += `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short and your overlay hides them.</p>`;
         if (scores === roomScores) {
-          body += `<p class="status">After race ${scores.raceCount}. They update when the next track loads.</p>`;
+          body += `<p class="status">${raceNote()}</p>`;
           if (scores.guessed) body += `<p class="status">Some points are a guess, because this page missed a race that someone left.</p>`;
           body += scores.openDoubts().map((doubt, number) => `<p class="status">Players left during race ${doubt.race}, so check who got what: ${doubt.seats.map((seat, at) => (
             `<label><img class="player" src="${nameUrl(scores.players[seat].picture)}" alt=""> <select data-doubt="${number}" data-at="${at}" aria-label="Points">${[...new Set(doubt.values)].map((value) => `<option value="${value}"${value === doubt.values[at] ? " selected" : ""}>+${value}</option>`).join("")}</select></label>`
@@ -516,11 +544,12 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (!button) return;
     const action = button.dataset.autoDo;
     if (action === "connect") connect(cameraId);
-    else if (action === "stop") { disconnect(); draw(); }
+    else if (action === "stop") { sessionStorage.removeItem(CAMERA_KEY); disconnect(); draw(); }
     else if (action === "picture-right") { pictureCheck = ""; localStorage.setItem(CHECKED_KEY, "yes"); draw(); }
     else if (action === "picture-wrong") { pictureCheck = "fix"; draw(); }
     else if (action === "skip") { help = help.filter((race) => race.id !== button.closest("[data-help]").dataset.help); draw("help"); }
   });
+  document.addEventListener("pointerdown", () => { if (audio?.state === "suspended") audio.resume(); });
   document.addEventListener("submit", (event) => {
     const form = event.target.closest("form[data-help]");
     if (!form) return;
@@ -575,6 +604,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       return `<div class="automode">${Object.entries(parts).map(([name, html]) => `<div id="auto-${name}">${html()}</div>`).join("")}</div>`;
     },
     drawn: () => draw("foot"),
+    // For the dashboard to call once after it loads.
+    reconnect,
     // For the dashboard to call every few seconds, for races typed in Discord.
     check: () => (isOpen() && !unreachable ? refresh() : null),
   };
