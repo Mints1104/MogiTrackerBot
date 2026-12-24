@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -160,3 +161,41 @@ def test_bot_dms_show_only_the_button_you_need(db: Database) -> None:
         assert labels(click.edit_original_response.await_args.kwargs["view"]) == ["Join"]
 
     asyncio.run(check())
+
+
+PUBLIC = replace(DASHBOARD, auto_mode_public=True)
+
+
+def test_auto_mode_is_mentioned_once_after_the_leaderboard_invite(db: Database) -> None:
+    client = MogiTrackerBot(db, None, PUBLIC)
+    texts = [finish(client).await_args.args[0] for _ in range(3)]
+    assert ["/auto_mode" in text for text in texts] == [False, True, False]
+
+
+def test_auto_mode_users_arent_told_about_it(db: Database) -> None:
+    client = MogiTrackerBot(db, None, PUBLIC)
+    finish(client)
+    db.create_mogi_or_get_active(0, ME, 12)
+    assert db.add_auto_race(ME, 12, "a" * 32, "FO", 1, 0, 0).status == "saved"
+    db.stop_mogi(db.get_active_mogi(0, ME).mogi_id)
+    assert "/auto_mode" not in finish(client).await_args.args[0]
+
+
+@pytest.mark.parametrize("settings, public", [(DASHBOARD, False), (PUBLIC, True)])
+def test_auto_mode_only_shows_once_its_public(db: Database, settings: OverlaySettings, public: bool) -> None:
+    client = MogiTrackerBot(db, None, settings)
+    client.register_commands()
+    command = client.tree.get_command("auto_mode")
+    assert (command is not None) == public
+    message = client.overlay_link_message(ME, reset=False)
+    assert ("/auto_mode" in message) == public and len(message) < 2000
+    fields = [field.name for embed in bot_module.build_help_embeds(client.auto_mode_on) for field in embed.fields]
+    assert ("auto_mode" in fields) == public
+    if public:
+        made = interaction(client)
+        asyncio.run(command.callback(made))
+        sent = made.response.send_message.await_args.kwargs
+        assert sent["ephemeral"]
+        assert [button.url for button in sent["view"].children] == [
+            "https://overlay.example.com/dashboard#auto", "https://mogitracker.com/docs/#auto-mode"
+        ]

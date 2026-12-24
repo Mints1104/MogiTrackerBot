@@ -1055,6 +1055,18 @@ class Database:
                     return False
         return True
 
+    def has_used_auto_mode(self, user_id: int) -> bool:
+        with self.connect() as conn:
+            return conn.execute(
+                """
+                SELECT 1 FROM race_entries
+                JOIN mogis ON mogis.id = race_entries.mogi_id
+                WHERE mogis.user_id = ? AND race_entries.auto_id IS NOT NULL
+                LIMIT 1
+                """,
+                (str(user_id),),
+            ).fetchone() is not None
+
     def has_seen_notice(self, user_id: int, notice: str) -> bool:
         with self.connect() as conn:
             row = conn.execute(

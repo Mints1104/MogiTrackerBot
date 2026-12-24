@@ -18,11 +18,16 @@ class OverlaySettings:
     admin_user_ids: frozenset[int] = frozenset()
     # Discord users trying out auto mode. They get its dashboard page and team scores, but nothing else of the admins'.
     auto_tester_ids: frozenset[int] = frozenset()
+    # Opens auto mode to everyone, and tells people about it.
+    auto_mode_public: bool = False
+
+    def can_use_auto_mode(self, user_id: int) -> bool:
+        return self.auto_mode_public or user_id in self.admin_user_ids or user_id in self.auto_tester_ids
 
     @property
-    def auto_user_ids(self) -> frozenset[int]:
-        """Who can use auto mode so far."""
-        return self.admin_user_ids | self.auto_tester_ids
+    def auto_mode_enabled(self) -> bool:
+        """Whether anyone can use auto mode."""
+        return self.auto_mode_public or bool(self.admin_user_ids or self.auto_tester_ids)
 
     @property
     def dashboard_enabled(self) -> bool:
@@ -70,6 +75,7 @@ def load_overlay_settings() -> OverlaySettings | None:
         discord_client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
         admin_user_ids=parse_user_ids(os.getenv("ADMIN_USER_IDS", "")),
         auto_tester_ids=parse_user_ids(os.getenv("AUTO_TESTER_IDS", ""), "AUTO_TESTER_IDS"),
+        auto_mode_public=os.getenv("AUTO_MODE_PUBLIC", "").strip().lower() == "true",
     )
 
 

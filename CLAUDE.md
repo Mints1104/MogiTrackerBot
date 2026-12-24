@@ -39,7 +39,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   `ADMIN_USER_IDS` is also set.
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`,
   `LOG_LEVEL`, `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`, and the dashboard's
-  `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `ADMIN_USER_IDS` / `AUTO_TESTER_IDS`).
+  `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `ADMIN_USER_IDS` / `AUTO_TESTER_IDS` / `AUTO_MODE_PUBLIC`).
 - `auto_mode/` — auto mode, a separate program for the user's PC (`python -m auto_mode.watch`): reads the track and place
   from OBS (12p, 1080p, English) and prints each race, plus team scores worked out from name tags (`teams.py`). With a
   `BOT_KEY` it sends each race to the bot (`sender.py`). `auto_mode/samples/` holds
@@ -178,7 +178,9 @@ same messages, each with its own database.
   added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
   within 10 minutes correct it. They're posted in the mogi's `channel_id`. It's private for now, so it isn't in
   `HELP_COMMANDS`, the README or the docs.
-- Who can use auto mode: `OverlaySettings.auto_user_ids`, the admins plus `AUTO_TESTER_IDS`. Testers get only the Auto mode
+- Who can use auto mode: `OverlaySettings.can_use_auto_mode`, the admins plus `AUTO_TESTER_IDS`, until `AUTO_MODE_PUBLIC=true` opens it to
+  everyone. That also turns on `/auto_mode`, its line in `/overlay`, a one-time message after race 12 and the menu's "New" label
+  (`MogiTrackerBot.auto_mode_on`). The docs need an `#auto-mode` section first. Testers get only the Auto mode
   page and team scores, so its routes use `require_auto_user`, and everything else for admins (keys too) `require_admin`.
 - The Auto mode page sends races to `/dashboard/api/auto/race` with the login session, so it needs no key. Its reading
   rules are copies of `auto_mode/`'s, and its track and route lists are checked by `tests/test_auto_page.py`: change both

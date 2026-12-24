@@ -492,7 +492,7 @@ def add_dashboard_routes(
 
     async def me(request: web.Request) -> web.Response:
         session = require_session(request)
-        return web.json_response({**build_me(db, session), "admin": is_admin(session), "auto": session.user_id in settings.auto_user_ids}, headers=NO_STORE)
+        return web.json_response({**build_me(db, session), "admin": is_admin(session), "auto": settings.can_use_auto_mode(session.user_id), "auto_public": settings.auto_mode_public}, headers=NO_STORE)
 
     async def overview(request: web.Request) -> web.Response:
         session = require_session(request)
@@ -570,9 +570,9 @@ def add_dashboard_routes(
         return web.json_response(await admin_data.load(), headers=NO_STORE)
 
     def require_auto_user(request: web.Request) -> WebSession:
-        """Auto mode is only for admins and testers so far."""
+        """Auto mode is only for admins and testers until it's public."""
         session = require_session(request)
-        if session.user_id not in settings.auto_user_ids:
+        if not settings.can_use_auto_mode(session.user_id):
             raise web.HTTPNotFound()
         return session
 
@@ -654,7 +654,7 @@ def add_dashboard_routes(
         app.router.add_get(f"{COOKIE_PATH}/api/auto_key", auto_key)
         app.router.add_post(f"{COOKIE_PATH}/api/auto_key", make_auto_key)
         app.router.add_delete(f"{COOKIE_PATH}/api/auto_key", delete_auto_key)
-    if settings.auto_user_ids:
+    if settings.auto_mode_enabled:
         app.router.add_get(COOKIE_PATH + "/auto/{name:[a-z_]+}.js", auto_file)
         app.router.add_get(f"{COOKIE_PATH}/api/auto/mogi", auto_mogi)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/teams", auto_teams)

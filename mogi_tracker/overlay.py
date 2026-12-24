@@ -127,8 +127,8 @@ def create_overlay_app(
 
     async def state(request: web.Request) -> web.Response:
         user_id = user_for(request)
-        # Team scores need auto mode, which is only for admins and testers so far, so the customise page only offers them then.
-        can_show_teams = dashboard is not None and user_id in dashboard.auto_user_ids
+        # Team scores need auto mode, which is only for admins and testers until it's public, so the customise page only offers them then.
+        can_show_teams = dashboard is not None and dashboard.can_use_auto_mode(user_id)
         return web.json_response({**build_overlay_state(db, user_id), "can_show_teams": can_show_teams}, headers=no_store)
 
     async def save_settings(request: web.Request) -> web.Response:

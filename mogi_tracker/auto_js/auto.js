@@ -14,15 +14,19 @@ const RACE_MS = 180000;
 const SAME_RACE_MS = 60000;
 const FORMATS = [["", "Work it out"], [String(FREE_FOR_ALL), "FFA"], ["2", "2v2"], ["3", "3v3"], ["4", "4v4"], ["6", "6v6"]];
 const MAX_TAG = 8;
-const SOUND_KEY = "auto-sound", TEAMS_KEY = "auto-teams";
+const SOUND_KEY = "auto-sound", TEAMS_KEY = "auto-teams", CHECKED_KEY = "auto-picture-checked";
 // No race is this short, so results this soon after the last ones are the same ones, seen again after
 // reloading or reconnecting.
 const SHORTEST_RACE_MS = 30000;
 
 // `tools` are the dashboard's own helpers, and `isOpen` says whether this page is the one showing.
-export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen, onSaved }) {
+// `guide` links to the setup guide, or is empty.
+export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen, onSaved, guide }) {
   // "off", "starting", "on", "still" (the picture isn't changing) or "lost".
   let phase = "off", problem = "", unreachable = false;
+  // The first time OBS is connected, the player is asked if the picture is right: "ask", "fix" (it isn't) or "" once it is.
+  let pictureCheck = localStorage.getItem(CHECKED_KEY) ? "" : "ask";
+  const checkingPicture = () => reading() && pictureCheck !== "";
   // The mogi from the server, and the one races went into, which stays on the page once it's finished.
   let mogi = null, playedMogi = null;
   // The race being played: { track, started }. The track is null until enough reads agree.
@@ -271,6 +275,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       return draw("status");
     }
     phase = "starting";
+    if (pictureCheck) pictureCheck = "ask";
     draw();
     try {
       audio ??= new AudioContext();  // only allowed after a click
@@ -361,19 +366,23 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   function statusHtml() {
     if (phase === "off" || phase === "starting") {
       return `<div class="panel"><h2>Add your races automatically</h2>
-        <p>This page watches your game through OBS and adds each race to your mogi.</p>
-        <ol><li>In OBS, press the gear next to <b>Start Virtual Camera</b>.</li>
-        <li>Set the output type to <b>Source</b> and pick your game capture so your stream overlays won't get in the way.</li>
-        <li>Press <b>Start Virtual Camera</b>.</li></ol>
+        <p>Play your mogi like normal. This page watches your game through OBS and adds each race for you.</p>
+        <ul class="needs" aria-label="What you need"><li>OBS showing your game</li><li>Chrome or Edge on this PC</li><li>Game in English</li></ul>
+        <div class="setup"><ol><li>In OBS, press the <b>gear</b> next to <b>Start Virtual Camera</b>.</li>
+        <li>Set the output type to <b>Source</b> and pick your game capture, so your stream overlays won't get in the way.</li>
+        <li>Press <b>Start Virtual Camera</b>.</li>
+        <li>Press <b>Connect OBS</b> here. If your browser asks to use your camera, press <b>Allow</b>.</li></ol>
+        <div class="obs" aria-hidden="true"><small>In OBS, bottom right</small><i>Start Streaming</i><i>Start Recording</i><span><i class="hot">Start Virtual Camera</i><i class="hot">⚙</i></span><i>Studio Mode</i></div></div>
         ${problem ? `<p class="bad" role="alert">${esc(problem)}</p>` : ""}
         <div class="actions"><button class="save" data-auto-do="connect"${phase === "starting" ? " disabled" : ""}>${phase === "starting" ? "Connecting..." : "Connect OBS"}</button>
-        <span class="status">Works in Chrome and Edge, with English game language only.</span></div></div>`;
+        ${guide ? `<span class="status">Stuck? <a href="${esc(guide)}" target="_blank" rel="noopener">See the guide</a></span>` : ""}</div></div>`;
     }
     if (phase === "lost") {
       return `<div class="panel strip warn" role="alert"><b><span class="bad">●</span> OBS stopped sending video</b>
         <span class="status">Races won't be added until it's back. Start the virtual camera again in OBS.</span>
         <button data-auto-do="connect">Reconnect</button></div>`;
     }
+    if (checkingPicture()) return pictureCheck === "ask" ? askPictureHtml() : fixPictureHtml();
     const found = shown();
     const facts = !found ? "" : `${found.gamemode}p mogi · ${found.races.length} of 12 races · ${points(found)} pts`;
     let state = `<b><span class="ok">●</span> Reading OBS</b>`, note = facts;
@@ -400,8 +409,21 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     }).join("");
   }
 
+  const askPictureHtml = () => `<div class="panel"><h2>Can you see only your game?</h2><div id="auto-check"></div>
+    <div class="actions"><button class="save" data-auto-do="picture-right">Yes, that's it</button><button data-auto-do="picture-wrong">No</button></div></div>`;
+  const fixPictureHtml = () => `<div class="panel"><h2>Let's fix the picture</h2><ul class="fixes">
+    <li><b>It's black or shows the OBS logo:</b> press Start Virtual Camera in OBS.</li>
+    <li><b>It's my webcam:</b> ${cameras.length < 2 ? "press Start Virtual Camera in OBS, then try again." : `pick OBS Virtual Camera here: ${cameraPicker()}`}</li>
+    <li><b>I can see my overlays:</b> press the gear in OBS, choose Source, then pick your game capture.</li></ul>
+    <div class="actions"><button class="save" data-auto-do="connect">Try again</button></div></div>`;
+  const cameraPicker = () => `<select id="auto-camera" aria-label="Camera">${cameras.map((camera) => `<option value="${esc(camera.deviceId)}"${camera.deviceId === cameraId ? " selected" : ""}>${esc(camera.label)}</option>`).join("")}</select>`;
+
   function mainHtml() {
+    if (checkingPicture()) return "";
     const found = shown();
+    if (!found && reading()) {
+      return `<div class="panel"><h2>You're ready</h2><p class="status">Type <b>/mogi_start</b> in Discord when your mogi begins. Your races show up here as you play.</p></div>`;
+    }
     if (!found) {
       return `<div class="panel"><h2>Your mogi</h2><p class="status">You don't have a mogi running. Start one in Discord with <b>/mogi_start</b>, and races will go into it from then on.</p></div>`;
     }
@@ -421,6 +443,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
 
   function teamsHtml() {
+    if (checkingPicture()) return "";
     if ((!reading() && !teamsShown()) || (shown() && ![12, ROOM].includes(shown().gamemode))) return "";
     const picker = `<label class="format">Format <select id="auto-format">${FORMATS.map(([size, name]) => `<option value="${size}"${size === String(scores.teamSize ?? "") ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
     let body = "";
@@ -463,8 +486,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
 
   function footHtml() {
-    if (!reading() && phase !== "lost") return "";
-    const picker = cameras.length < 2 ? "" : `<select id="auto-camera" aria-label="Camera">${cameras.map((camera) => `<option value="${esc(camera.deviceId)}"${camera.deviceId === cameraId ? " selected" : ""}>${esc(camera.label)}</option>`).join("")}</select>`;
+    if ((!reading() && phase !== "lost") || checkingPicture()) return "";
+    const picker = cameras.length < 2 ? "" : cameraPicker();
     return `<p class="status">You can switch to another tab, but keep this one open.</p>
       <label class="status"><input type="checkbox" id="auto-sound"${localStorage.getItem(SOUND_KEY) === "on" ? " checked" : ""}> Play a sound when a race needs me</label>
       <details><summary class="status">Check the picture</summary><div id="auto-video"></div>${picker}</details>`;
@@ -477,7 +500,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       const element = document.getElementById("auto-" + name);
       if (element && (!only || only === name)) element.innerHTML = html();
     }
-    document.getElementById("auto-video")?.append(video);
+    (document.getElementById("auto-check") ?? document.getElementById("auto-video"))?.append(video);
     if (video.srcObject && video.paused) video.play().catch(() => {});  // moving it in the page pauses it
   }
 
@@ -494,6 +517,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     const action = button.dataset.autoDo;
     if (action === "connect") connect(cameraId);
     else if (action === "stop") { disconnect(); draw(); }
+    else if (action === "picture-right") { pictureCheck = ""; localStorage.setItem(CHECKED_KEY, "yes"); draw(); }
+    else if (action === "picture-wrong") { pictureCheck = "fix"; draw(); }
     else if (action === "skip") { help = help.filter((race) => race.id !== button.closest("[data-help]").dataset.help); draw("help"); }
   });
   document.addEventListener("submit", (event) => {

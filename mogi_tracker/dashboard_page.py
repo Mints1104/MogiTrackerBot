@@ -130,6 +130,19 @@ tr.detail td { padding: 6px 12px 14px; }
 .automode p { margin: 0 0 10px; }
 .automode ol { padding-left: 20px; line-height: 1.9; }
 .automode .panel + .panel { margin-top: 12px; }
+.new { margin-left: 6px; padding: 1px 8px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; }
+.automode .needs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; padding: 0; list-style: none; }
+.needs li { padding: 3px 12px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-size: 13px; }
+.setup { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 26px; align-items: start; margin-bottom: 16px; }
+.setup ol { margin: 0; }
+.obs { padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--ground); font-size: 13px; }
+.obs small { color: var(--muted); }
+.obs i { display: block; margin-top: 6px; padding: 5px; border-radius: 4px; background: #3c404d; font-style: normal; text-align: center; }
+.obs span { display: grid; grid-template-columns: 1fr 30px; gap: 6px; }
+.obs .hot { outline: 2px solid #f0b429; }
+.automode #auto-check video { max-width: 760px; }
+.fixes { margin: 0 0 14px; padding-left: 20px; line-height: 1.9; color: var(--muted); }
+.fixes b { color: var(--text); }
 .automode button, .fix button { background: var(--line); border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
 .automode .save { background: var(--accent); color: #fff; }
 .automode button:disabled { opacity: .45; cursor: default; }
@@ -148,6 +161,10 @@ tr.detail td { padding: 6px 12px 14px; }
 @media (max-width: 1150px) {
   .racing { grid-template-columns: minmax(0, 1fr); }
   .now { min-height: 0; }
+}
+@media (max-width: 900px) {
+  .setup { grid-template-columns: minmax(0, 1fr); }
+  .obs { max-width: 280px; }
 }
 .teamscores table { width: auto; }
 .teamscores .own { color: var(--good); }
@@ -219,7 +236,7 @@ dialog .danger { background: #da373c; color: #fff; }
       <a href="#tracks" data-page="tracks">Tracks</a>
       <a href="#routes" data-page="routes">Routes</a>
       <a href="#mogis" data-page="mogis">Mogis</a>
-      <a href="#auto" data-page="auto" id="auto-link" hidden>Auto mode</a>
+      <a href="#auto" data-page="auto" id="auto-link" hidden>Auto mode<span class="new" id="auto-new" hidden>New</span></a>
       <a href="/dashboard/admin" id="admin-link" hidden>Admin</a>
     </nav>
     <div class="site">
@@ -295,6 +312,7 @@ function showLogin() {
   $("app").hidden = true;
   $("login").hidden = false;
   $("login-error").hidden = new URLSearchParams(location.search).get("login") !== "failed";
+  if (location.hash) sessionStorage.setItem("open", location.hash);  // logging in comes back without it
 }
 
 // A line chart as SVG. `values` are numbers; `lo`/`hi` the y range; `invert` puts lo at the top.
@@ -565,6 +583,7 @@ async function renderAuto() {
       options: loadEditOptions,
       isOpen: () => state.page === "auto",
       onSaved: () => { refreshMe().catch(() => {}); },
+      guide: state.me.auto_public ? "https://mogitracker.com/docs/#auto-mode" : "",
     });
   }
   return autoMode.html();
@@ -649,13 +668,16 @@ async function start() {
     if (error.message !== "logged out") { showLogin(); $("login-error").hidden = false; }
     return;
   }
-  if (location.search) history.replaceState(null, "", location.pathname + location.hash);
+  const page = location.hash || sessionStorage.getItem("open") || "";
+  sessionStorage.removeItem("open");
+  history.replaceState(null, "", location.pathname + page);
   $("login").hidden = true;
   $("app").hidden = false;
   $("avatar").src = state.me.user.avatar;
   $("name").textContent = state.me.user.name;
   $("admin-link").hidden = !state.me.admin;
   $("auto-link").hidden = !state.me.auto;
+  $("auto-new").hidden = !state.me.auto_public;
   if (!state.me.modes["12"].track_mogis && state.me.modes["24"].track_mogis) state.mode = 24;
   state.page = pageFromHash();
   renderLive();

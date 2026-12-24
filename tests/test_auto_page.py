@@ -26,7 +26,7 @@ RACE = {"id": "a" * 32, "gamemode": 24, "track": "Boo Cinema → Acorn Heights",
 NAMES = dict(TRACK_SEED)
 
 
-def run(db: Database, scenario: Any, admin: int = USER, testers: frozenset[int] = frozenset()) -> AsyncMock:
+def run(db: Database, scenario: Any, admin: int = USER, testers: frozenset[int] = frozenset(), public: bool = False) -> AsyncMock:
     async def save(user_id: int, race: AutoRace) -> dict[str, Any]:
         db.add_auto_race(user_id, race.gamemode, race.race_id, race.track_abbr, race.placement, race.started_ago, race.finished_ago)
         return {"status": "saved", "message": "Added."}
@@ -38,7 +38,7 @@ def run(db: Database, scenario: Any, admin: int = USER, testers: frozenset[int] 
 
     async def main() -> None:
         app = create_overlay_app(db, "")
-        settings = replace(SETTINGS, admin_user_ids=frozenset({admin}), auto_tester_ids=testers)
+        settings = replace(SETTINGS, admin_user_ids=frozenset({admin}), auto_tester_ids=testers, auto_mode_public=public)
         add_dashboard_routes(app, db, settings, fetch_user, make_source(), on_race)
         async with TestClient(TestServer(app)) as client:
             await scenario(client, {"Origin": str(client.make_url("/")).rstrip("/")})
@@ -117,6 +117,20 @@ def test_testers_get_auto_mode_but_nothing_else_of_the_admins(tmp_path: Path) ->
 
     run(db, scenario, admin=OTHER, testers=frozenset({USER}))
     run(db, not_on_the_list, admin=OTHER)
+
+
+def test_going_public_opens_auto_mode_but_not_the_admin_pages(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        me = await (await client.get("/dashboard/api/me")).json()
+        assert (me["admin"], me["auto"], me["auto_public"]) == (False, True, True)
+        assert (await client.get("/dashboard/api/auto/mogi")).status == 200
+        for path in ("/dashboard/admin", "/dashboard/api/admin", "/dashboard/api/auto_key"):
+            assert (await client.get(path)).status == 404
+
+    run(db, scenario, admin=OTHER, public=True)
 
 
 def test_the_customise_page_offers_team_scores_to_auto_mode_users(tmp_path: Path) -> None:

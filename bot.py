@@ -168,6 +168,22 @@ DASHBOARD_NOTICE: Final[str] = (
 # Notices shown once per person, as stored in seen_notices.
 SEEN_DASHBOARD: Final[str] = "dashboard"
 SEEN_LEADERBOARD: Final[str] = "leaderboard"
+SEEN_AUTO_MODE: Final[str] = "auto mode"
+
+# Auto mode. All of this only shows once it's public (`auto_mode_on`).
+AUTO_MODE_GUIDE_URL: Final[str] = "https://mogitracker.com/docs/#auto-mode"
+AUTO_MODE_MESSAGE: Final[str] = (
+    "**Auto mode adds your races for you.** It watches your game through OBS and reads the track and your place, so you "
+    "don't have to type anything.\n\n"
+    "You need OBS showing your game, and Chrome or Edge on the same PC. Your game has to be in English."
+)
+AUTO_MODE_OVERLAY_LINE: Final[str] = (
+    "**Auto mode** can add your races for you through OBS. Set it up with `/auto_mode`."
+)
+# Sent once per person, after a mogi's last race.
+AUTO_MODE_NOTICE: Final[str] = (
+    "> **New: auto mode.** Tired of typing races? If you use OBS, the bot can add them for you. Try `/auto_mode`."
+)
 
 T = TypeVar("T")
 
@@ -291,6 +307,12 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
         use_case="Type this in chat to fix a race in your current mogi. Name a track to change it too: edit 5 FO 3.",
     ),
 ]
+
+AUTO_MODE_HELP: Final[HelpCommandInfo] = HelpCommandInfo(
+    name="auto_mode",
+    usage="/auto_mode",
+    use_case="Adds your races for you by watching your game through OBS. Needs Chrome or Edge, and the game in English.",
+)
 
 
 class AuthorOnlyView(discord.ui.View):
@@ -1118,7 +1140,7 @@ class MogiTrackerBot(discord.Client):
     def register_commands(self) -> None:
         @self.tree.command(name="help", description="Show command help and usage examples.")
         async def help_command(interaction: discord.Interaction) -> None:
-            pages = build_help_embeds()
+            pages = build_help_embeds(self.auto_mode_on)
             view = EmbedPaginationView(pages, interaction.user.id)
             await interaction.response.send_message(
                 embed=pages[0],
@@ -1672,6 +1694,21 @@ class MogiTrackerBot(discord.Client):
                 ephemeral=True,
             )
 
+        if self.auto_mode_on:
+
+            @self.tree.command(
+                name="auto_mode",
+                description="Add your races automatically by watching your game through OBS.",
+            )
+            async def auto_mode(interaction: discord.Interaction) -> None:
+                if not self.auto_mode_on:  # the web server didn't start
+                    await interaction.response.send_message("Auto mode isn't available right now.", ephemeral=True)
+                    return
+                view = discord.ui.View()
+                view.add_item(discord.ui.Button(label="Set up auto mode", url=self.dashboard_url + "#auto"))
+                view.add_item(discord.ui.Button(label="Guide", url=AUTO_MODE_GUIDE_URL))
+                await interaction.response.send_message(AUTO_MODE_MESSAGE, view=view, ephemeral=True)
+
     def user_timezone(self, user_id: int) -> tzinfo:
         name = self.db.get_user_timezone(user_id)
         if name is None:
@@ -1822,7 +1859,16 @@ class MogiTrackerBot(discord.Client):
             return None
         if self.db.has_seen_notice(user_id, SEEN_DASHBOARD):
             return None
-        return DASHBOARD_NOTICE.format(url=self.overlay.public_url.rstrip("/") + "/dashboard")
+        return DASHBOARD_NOTICE.format(url=self.dashboard_url)
+
+    @property
+    def dashboard_url(self) -> str:
+        return self.overlay.public_url.rstrip("/") + "/dashboard"
+
+    @property
+    def auto_mode_on(self) -> bool:
+        """Whether auto mode is open to everyone, so people should be told about it."""
+        return self.overlay is not None and self.overlay.dashboard_enabled and self.overlay.auto_mode_public
 
     async def compare_players(
         self, board_id: int, author: discord.User | discord.Member, player: str, gamemode: int
@@ -1967,6 +2013,7 @@ class MogiTrackerBot(discord.Client):
             f"<{customise_url(self.overlay, token)}>",
             "",
             "Use `/overlay new_link:true` to get a new link if this one leaks.",
+            *(["", AUTO_MODE_OVERLAY_LINE] if self.auto_mode_on else []),
         ]
         return "\n".join(lines)
 
@@ -2026,15 +2073,23 @@ class MogiTrackerBot(discord.Client):
     ) -> None:
         """Send the "mogi saved" message with its recap card, or with the races as text if the card can't be
         made or sent (the bot may not be allowed to attach files in this channel). The first time, it also
-        invites the user to the leaderboard there, unless they're on it."""
+        invites the user to the leaderboard there, unless they're on it. The next time, it tells them about auto mode."""
         mogi_id = mogi.mogi_id
-        invite = ""
+        invite = notice = ""
         extras: dict[str, discord.ui.View] = {}
         if not self.db.has_seen_notice(user.id, SEEN_LEADERBOARD) and not self.db.is_on_leaderboard(
             board_id, user.id
         ):
             invite = "\n\n" + format_leaderboard_invite(board_id)
+            notice = SEEN_LEADERBOARD
             extras["view"] = LeaderboardPromptView(mogi.gamemode)
+        elif (
+            self.auto_mode_on
+            and not self.db.has_seen_notice(user.id, SEEN_AUTO_MODE)
+            and not self.db.has_used_auto_mode(user.id)
+        ):
+            invite = "\n\n" + AUTO_MODE_NOTICE
+            notice = SEEN_AUTO_MODE
         card = await recap_file(self.db, user, mogi_id, self.user_timezone(user.id))
         if card is not None:
             try:
@@ -2046,7 +2101,7 @@ class MogiTrackerBot(discord.Client):
             races = format_race_lines(self.db.list_entries(mogi_id))
             await send("\n".join([text, "", "Races", *races]) + invite, **extras)
         if invite:
-            self.db.mark_notice_seen(user.id, SEEN_LEADERBOARD)
+            self.db.mark_notice_seen(user.id, notice)
 
     async def active_mogi_or_reply(
         self, interaction: discord.Interaction, no_mogi_message: str = NO_ACTIVE_MOGI_MESSAGE
@@ -2816,8 +2871,12 @@ async def course_autocomplete(
     ]
 
 
-def build_help_embeds() -> list[discord.Embed]:
-    pages = chunk_items(HELP_COMMANDS, HELP_PAGE_SIZE)
+def build_help_embeds(auto_mode: bool = False) -> list[discord.Embed]:
+    commands = list(HELP_COMMANDS)
+    if auto_mode:
+        overlay = next(index for index, item in enumerate(commands) if item.name == "overlay")
+        commands.insert(overlay + 1, AUTO_MODE_HELP)
+    pages = chunk_items(commands, HELP_PAGE_SIZE)
     embeds: list[discord.Embed] = []
 
     for index, page in enumerate(pages, start=1):
