@@ -106,16 +106,7 @@ def discord_fetcher(settings: OverlaySettings) -> FetchUser:
             ) as response:
                 response.raise_for_status()
                 user = await response.json()
-            # The token was only needed to read who logged in, so hand it straight back.
-            try:
-                async with http.post(
-                    f"{DISCORD_API}/oauth2/token/revoke",
-                    auth=auth,
-                    data={"token": access_token, "token_type_hint": "access_token"},
-                ):
-                    pass
-            except aiohttp.ClientError:
-                logging.warning("Could not revoke a dashboard login's Discord token")
+            # The token isn't saved, and expires by itself. Don't revoke it: that removes the bot from the person's Discord apps.
         return DiscordUser(
             id=int(user["id"]),
             name=user.get("global_name") or user["username"],

@@ -5,8 +5,11 @@ import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import pytest
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from mogi_tracker import dashboard
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.dashboard import (
     SESSION_COOKIE,
@@ -365,3 +368,34 @@ def test_edit_options_can_be_typed_in_any_case(tmp_path: Path) -> None:
     # The page looks up what was typed in lower case, so no two may only differ by case.
     assert len({abbr.lower() for abbr in COURSE_NAMES}) == len(COURSE_NAMES)
     assert len({name.lower() for name in COURSE_NAMES.values()}) == len(COURSE_NAMES)
+
+
+def test_logging_in_leaves_the_bot_in_the_persons_apps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Revoking the login's token would remove the bot from their Discord apps."""
+    asked: list[str] = []
+
+    async def token(request: web.Request) -> web.Response:
+        asked.append(request.path)
+        return web.json_response({"access_token": "secret"})
+
+    async def me(request: web.Request) -> web.Response:
+        asked.append(request.path)
+        assert request.headers["Authorization"] == "Bearer secret"
+        return web.json_response({"id": "5", "username": "mints", "global_name": "Mints", "avatar": None})
+
+    async def revoke(request: web.Request) -> web.Response:
+        asked.append(request.path)
+        return web.json_response({})
+
+    async def scenario() -> DiscordUser:
+        app = web.Application()
+        app.router.add_post("/oauth2/token", token)
+        app.router.add_get("/users/@me", me)
+        app.router.add_post("/oauth2/token/revoke", revoke)
+        async with TestServer(app) as server:
+            monkeypatch.setattr(dashboard, "DISCORD_API", str(server.make_url("")).rstrip("/"))
+            return await dashboard.discord_fetcher(SETTINGS)("code")
+
+    user = asyncio.run(scenario())
+    assert (user.id, user.name) == (5, "Mints")
+    assert asked == ["/oauth2/token", "/users/@me"]
