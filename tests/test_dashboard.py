@@ -263,6 +263,27 @@ def test_editing_a_mogi_changes_only_the_listed_races(tmp_path: Path) -> None:
     assert placements(db, mogi_id) == [1, 1, 7] + [1] * 9
 
 
+def test_a_mogi_can_be_edited_while_its_being_played(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 12)
+    others, _ = db.create_mogi_or_get_active(0, OTHER, 12)
+    for mogi in (mogi_id, others):
+        db.add_race_entry(mogi, "FO", 11)
+    body = {"races": [{"number": 1, "placement": 9}]}
+
+    async def scenario(client: TestClient) -> None:
+        await log_in(client)
+        page = own_origin(client)
+        assert (await client.put(f"/dashboard/api/mogi/{mogi_id}", json=body, headers=page)).status == 200
+        assert (await client.put(f"/dashboard/api/mogi/{others}", json=body, headers=page)).status == 404
+        db.stop_mogi(mogi_id)  # stopped early
+        again = {"races": [{"number": 1, "placement": 2}]}
+        assert (await client.put(f"/dashboard/api/mogi/{mogi_id}", json=again, headers=page)).status == 200
+
+    run(db, scenario)
+    assert (placements(db, mogi_id), placements(db, others)) == ([2], [11])
+
+
 def test_bad_edits_change_nothing(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     mogi_id = complete_mogi(db)
@@ -309,7 +330,7 @@ def test_deleting_a_mogi_takes_it_out_of_the_stats(tmp_path: Path) -> None:
     assert db.get_mogi_for_user(0, USER, mogi_id).status == STATUS_DELETED
 
 
-def test_only_your_own_completed_mogis_can_be_changed(tmp_path: Path) -> None:
+def test_only_your_own_mogis_can_be_changed(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     theirs = complete_mogi(db, OTHER)
     active, _ = db.create_mogi_or_get_active(0, USER, 12)
@@ -320,9 +341,9 @@ def test_only_your_own_completed_mogis_can_be_changed(tmp_path: Path) -> None:
         assert (await client.put(f"/dashboard/api/mogi/{theirs}", json=body)).status == 401
         assert (await client.delete(f"/dashboard/api/mogi/{theirs}")).status == 401
         await log_in(client)
+        assert (await client.put(f"/dashboard/api/mogi/{theirs}", json=body, headers=own_origin(client))).status == 404
         for mogi_id in (theirs, active):
             url = f"/dashboard/api/mogi/{mogi_id}"
-            assert (await client.put(url, json=body, headers=own_origin(client))).status == 404
             assert (await client.delete(url, headers=own_origin(client))).status == 404
 
     run(db, scenario)
@@ -350,7 +371,7 @@ def test_changes_from_other_websites_are_refused(tmp_path: Path) -> None:
 def test_edit_missing_a_race_rolls_back(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     mogi_id = complete_mogi(db)
-    assert not db.edit_completed_mogi(USER, mogi_id, [RaceChange(1, 5), RaceChange(99, 5)])
+    assert not db.edit_mogi(USER, mogi_id, [RaceChange(1, 5), RaceChange(99, 5)])
     assert placements(db, mogi_id) == [1] * MAX_MOGI_RACES
 
 

@@ -20,7 +20,7 @@ NODE = shutil.which("node")
 SCRIPT = """
 import { readFileSync } from "node:fs";
 const { TeamScores } = await import(process.argv[1]);
-const { size, races, reload } = JSON.parse(readFileSync(0));
+const { size, races, reload, players } = JSON.parse(readFileSync(0));
 let texts;
 const start = () => new TeamScores(async () => texts.shift());
 let scores = start();
@@ -35,7 +35,7 @@ for (const race of races) {
     scores.restore(JSON.parse(saved));
   }
   await scores.addRace([rows, rows, rows], race.place);
-  out.push(scores.teams());
+  out.push(players ? scores.playerScores() : scores.teams());
 }
 console.log(JSON.stringify(out));
 """
@@ -48,11 +48,12 @@ def picture(row: ResultsRow) -> dict[str, str | None]:
     return {"name": base64.b64encode(row.name.astype("<f4").tobytes()).decode(), "colour": row.colour}
 
 
-def run_page(size: int | None, races: list[dict], reload: bool = False) -> list:
-    """The teams after each race, from the page's script. `reload` saves and restores the scores before each one."""
+def run_page(size: int | None, races: list[dict], reload: bool = False, players: bool = False) -> list:
+    """The teams (or `players`) after each race, from the page's script. `reload` saves and restores the scores before
+    each one."""
     done = subprocess.run(
         [NODE, "--input-type=module", "-e", SCRIPT, Path(AUTO_JS / "team_scores.js").as_uri()],
-        input=json.dumps({"size": size, "races": races, "reload": reload}), capture_output=True, encoding="utf-8", timeout=60,
+        input=json.dumps({"size": size, "races": races, "reload": reload, "players": players}), capture_output=True, encoding="utf-8", timeout=60,
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
@@ -110,3 +111,20 @@ def test_the_page_can_name_a_team_after_a_japanese_tag() -> None:
     texts = ["\u3046\u306b", "\u3046\u307f", *PAIRS[2:]]
     races = [{"place": 1, "texts": texts, "rows": rows}] * 2
     assert run_page(None, races)[-1][0]["tag"] == "\u3046"
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+@pytest.mark.parametrize("reload", [False, True])
+def test_a_free_for_all_shows_every_player(reload: bool) -> None:
+    """Someone who disconnects and comes back keeps the points the game took from them."""
+    names = Names()
+    people = ["Ann", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "Jo", "Kay", "Lou"]
+    races = []
+    for order in (people, [name for name in people if name != "Cat"], people[::-1]):
+        rows = [names.row(name) for name in order] + [ResultsRow(np.zeros((33, 156)), None)] * (12 - len(order))
+        races.append({"place": order.index("Ann") + 1, "texts": list(order), "rows": [picture(row) for row in rows]})
+    last = run_page(FREE_FOR_ALL, races, reload, players=True)[-1]
+    points = {people[player["index"]]: player["points"] for player in last}
+    assert len(last) == 12 and points["Cat"] == 10 + 1 + 3 and points["Ann"] == 15 + 15 + 1
+    assert [player["index"] for player in last if player["own"]] == [0]
+    assert [player["points"] for player in last] == sorted(points.values(), reverse=True) and sum(points.values()) == 3 * 82

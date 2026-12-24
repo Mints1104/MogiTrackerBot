@@ -179,8 +179,13 @@ export class RoomScores extends TeamScores {
     return { points, races, doubt, guessed: false };
   }
 
-  // The doubts that matter: ones between different teams.
+  playerScores() {
+    return this.ranked(this.players.map((player, index) => [index, player.total]));
+  }
+
+  // The doubts that matter: ones between different teams, or all of them in a free for all.
   openDoubts() {
+    if (this.teamSize === FREE_FOR_ALL) return this.doubts;
     return this.settled ? this.doubts.filter(({ seats }) => new Set(seats.map((index) => this.players[index].tag)).size > 1) : [];
   }
   // The player says who got what. Whoever had those points gets theirs.

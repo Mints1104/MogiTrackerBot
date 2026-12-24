@@ -37,7 +37,7 @@ for (const { rows, final } of screens) {
     scores.restore(JSON.parse(saved));
   }
   const result = await scores.addStandings(rows.map((row) => ({ ...row, name: known[row.name] })), final);
-  out.push({ result, races: scores.raceCount, teams: scores.teams(), guessed: scores.guessed, doubts: structuredClone(scores.openDoubts()) });
+  out.push({ result, races: scores.raceCount, teams: scores.teams(), guessed: scores.guessed, players: scores.playerScores(), doubts: structuredClone(scores.openDoubts()) });
 }
 for (const [doubt, at, value] of answers) scores.answerDoubt(scores.openDoubts()[doubt], at, value);
 console.log(JSON.stringify([...out, { teams: scores.teams() }]));
@@ -275,6 +275,23 @@ def test_a_free_for_all_has_no_teams() -> None:
     room.race()
     room.show()
     assert room.play()[-1]["teams"] is None and room.play(size=1)[-1]["teams"] is None
+
+
+def test_a_free_for_all_shows_every_player() -> None:
+    room = Room()
+    room.show()
+    room.race()
+    room.show()
+    room.race(quit_race=(3, 8))
+    room.join(3, "CPU", cpu=True)
+    room.join(8, "CPU2", cpu=True)
+    room.show()
+    last = room.play(size=1)[-2]  # the one after it is for answers
+    assert [player["index"] for player in last["players"] if player["own"]] == [0]
+    points = {player["index"]: player["points"] for player in last["players"]}
+    assert sum(points.values()) == 288 and all(points[seat] == room.points[seat] for seat in range(24) if seat not in (3, 8))
+    # Nobody can know which of the two got what, so the player is asked, even though there are no teams.
+    assert [sorted(doubt["seats"]) for doubt in last["doubts"]] == [[3, 8]]
 
 
 def test_a_new_room_starts_again() -> None:

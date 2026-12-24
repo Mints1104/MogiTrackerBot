@@ -144,6 +144,7 @@ tr.detail td { padding: 6px 12px 14px; }
 .fixes { margin: 0 0 14px; padding-left: 20px; line-height: 1.9; color: var(--muted); }
 .fixes b { color: var(--text); }
 .automode button, .fix button { background: var(--line); border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+.automode .small { padding: 3px 12px; font-size: 14px; }
 .automode .save { background: var(--accent); color: #fff; }
 .automode button:disabled { opacity: .45; cursor: default; }
 .automode tbody tr:last-child td { border: 0; }
@@ -172,7 +173,8 @@ tr.detail td { padding: 6px 12px 14px; }
 .automode .format { display: inline-block; margin: 0 0 0 12px; font-size: 14px; font-weight: 400; color: var(--muted); }
 .teamscores .format select { width: auto; color: var(--text, #fff); }
 .teamscores details { margin-top: 12px; }
-.teamscores .player { display: block; height: 30px; border-radius: 4px; }
+.teamscores .player { display: block; height: 30px; filter: invert(1); mix-blend-mode: screen; }
+.teamscores .you td { color: var(--good); }
 .fix { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .fix input, .fix select { width: 260px; max-width: 100%; background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 .fix input[type=number] { width: 84px; }

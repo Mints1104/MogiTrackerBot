@@ -1029,13 +1029,13 @@ class Database:
             )
             return result.rowcount > 0
 
-    def edit_completed_mogi(self, user_id: int, mogi_id: int, changes: list[RaceChange]) -> bool:
-        """Change some races in one of the user's completed mogis: all of them, or none if the mogi isn't
-        theirs, isn't completed, or lacks one of the races."""
+    def edit_mogi(self, user_id: int, mogi_id: int, changes: list[RaceChange]) -> bool:
+        """Change some races in one of the user's mogis: all of them, or none if the mogi isn't theirs, was
+        deleted or cancelled, or lacks one of the races."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             owned = conn.execute(
-                "SELECT 1 FROM mogis WHERE id = ? AND user_id = ? AND status = 'COMPLETED'",
+                "SELECT 1 FROM mogis WHERE id = ? AND user_id = ? AND status IN ('ACTIVE', 'COMPLETED', 'PARTIAL')",
                 (mogi_id, str(user_id)),
             ).fetchone()
             if owned is None:

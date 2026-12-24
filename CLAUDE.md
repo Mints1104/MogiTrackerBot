@@ -172,7 +172,7 @@ same messages, each with its own database.
 - Dashboard: the session cookie (`mt_session`, path `/dashboard`, HttpOnly, SameSite=Lax) is the only access
   control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`,
   except the admin page's. Requests that change data must also call `require_own_page` (Origin check). Mogi edits go
-  through `edit_completed_mogi`, which checks the owner. The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
+  through `edit_mogi`, which checks the owner and allows active mogis too (the Auto mode page's Edit buttons). The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
 - Auto mode: each user's key (`auto_keys`, only its hash stored, for the PC program; the dashboard no longer shows them, but `/dashboard/api/auto_key` still works) is the only access control on
   `/auto/*`, so those routes may only add races to that user's own active mogi. Only admins can make one so far. Races it
   added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
@@ -195,6 +195,7 @@ same messages, each with its own database.
   on from them after a reload. Anything new that `TeamScores` remembers has to be in its `save` and `restore`.
 - Team scores come from the Auto mode page as tags and points only: players' names must never be sent. They're
   kept in `team_scores` and shown by the overlay (`OverlayLook.teams`: off, compact, or full in its own `?teams` source).
+  Without teams the page lists every player's points instead (`playerScores`), which are never sent.
   The overlay hides them once they're over a race behind. `team_scores.js` is a port of `auto_mode/teams.py`, checked by
   `tests/test_auto_page_teams.py` (needs Node.js): change both together. The customise page only offers them to
   auto mode users.

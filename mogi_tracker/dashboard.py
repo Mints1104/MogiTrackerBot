@@ -289,7 +289,7 @@ def build_history(
 
 def build_mogi(db: Database, user_id: int, mogi_id: int) -> dict[str, Any] | None:
     mogi = db.get_mogi_for_user(0, user_id, mogi_id)
-    if mogi is None or mogi.status not in (STATUS_ACTIVE, STATUS_COMPLETED):
+    if mogi is None or mogi.status not in (STATUS_ACTIVE, STATUS_COMPLETED, STATUS_PARTIAL):
         return None
     return {
         "id": mogi.mogi_id,
@@ -391,10 +391,10 @@ def add_dashboard_routes(
         if not origin.netloc or origin.netloc != request.host:
             raise web.HTTPForbidden(text="wrong origin")
 
-    def completed_mogi(request: web.Request, session: WebSession) -> MogiRecord:
-        """The mogi in the URL, if it's one of the user's completed ones."""
+    def own_mogi(request: web.Request, session: WebSession, statuses: tuple[str, ...]) -> MogiRecord:
+        """The mogi in the URL, if it's the user's and has one of these statuses."""
         found = db.get_mogi_for_user(0, session.user_id, int(request.match_info["mogi_id"]))
-        if found is None or found.status != STATUS_COMPLETED:
+        if found is None or found.status not in statuses:
             raise web.HTTPNotFound()
         return found
 
@@ -528,12 +528,12 @@ def add_dashboard_routes(
     async def edit_mogi(request: web.Request) -> web.Response:
         session = require_session(request)
         require_own_page(request)
-        found = completed_mogi(request, session)
+        found = own_mogi(request, session, (STATUS_ACTIVE, STATUS_COMPLETED, STATUS_PARTIAL))
         try:
             changes = parse_race_changes(await request.json(), found.gamemode)
         except ValueError as error:  # includes invalid JSON
             raise web.HTTPBadRequest(text=str(error))
-        if not db.edit_completed_mogi(session.user_id, found.mogi_id, changes):
+        if not db.edit_mogi(session.user_id, found.mogi_id, changes):
             raise web.HTTPNotFound()
         count_use(WEB_EDIT, session.user_id)
         return web.json_response(build_mogi(db, session.user_id, found.mogi_id), headers=NO_STORE)
@@ -541,7 +541,7 @@ def add_dashboard_routes(
     async def delete_mogi(request: web.Request) -> web.Response:
         session = require_session(request)
         require_own_page(request)
-        found = completed_mogi(request, session)
+        found = own_mogi(request, session, (STATUS_COMPLETED,))
         if not db.soft_delete_mogi_for_user(0, session.user_id, found.mogi_id):
             raise web.HTTPNotFound()
         count_use(WEB_DELETE, session.user_id)

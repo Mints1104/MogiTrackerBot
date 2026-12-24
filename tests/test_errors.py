@@ -120,7 +120,7 @@ def test_dashboard_changes_are_counted_and_their_errors_saved(tmp_path: Path) ->
         assert (await client.put(url, json=body, headers=own_origin(client))).status == 200
         assert (await client.put(url, json={}, headers=own_origin(client))).status == 400
         assert sources(db) == []
-        db.edit_completed_mogi = boom
+        db.edit_mogi = boom
         assert (await client.put(url, json=body, headers=own_origin(client))).status == 500
         assert (await client.delete(url, headers=own_origin(client))).status == 200
 

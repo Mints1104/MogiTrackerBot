@@ -371,6 +371,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
 
   let fixing = false;  // whether "Fix the teams" is open
+  // The race being changed: { mogi, number, was, track, place, problem, saving }. `track` and `place` are what's typed.
+  let editing = null;
 
   // The page. Its parts are drawn separately, so a race coming in doesn't clear what's being typed.
 
@@ -447,10 +449,10 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (!found) {
       return `<div class="panel"><h2>Your mogi</h2><p class="status">You don't have a mogi running. Start one in Discord with <b>/mogi_start</b>, and races will go into it from then on.</p></div>`;
     }
-    const rows = [...found.races].reverse().map((race) => `<tr><td class="num gap">${race.number}</td>
+    const rows = [...found.races].reverse().map((race) => (editing?.mogi === found.id && editing.number === race.number ? editHtml(race, found) : `<tr><td class="num gap">${race.number}</td>
       <td><span class="course">${courseIcon(race.abbr)}<b>${esc(race.name)}</b></span></td>
       <td class="num"><b>${ordinal(race.placement)}</b></td><td class="num gap">+${race.points}</td>
-      <td class="${race.auto ? "ok" : "gap"} hide-sm">${race.auto ? "Added" : "You typed this"}</td></tr>`).join("");
+      <td class="num"><button class="small" data-auto-do="edit" data-race="${race.number}" aria-label="Edit race ${race.number}">Edit</button></td></tr>`)).join("");
     const list = `<div class="panel">${rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="status">No races yet.</p>`}</div>`;
     if (!found.active) return `<div class="panel"><h2>Mogi finished: ${points(found)} pts</h2><p class="status">Start the next one in Discord with <b>/mogi_start</b>.</p></div>${list}`;
     if (!reading() && phase !== "lost") return list;
@@ -462,12 +464,65 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     return `<div class="racing"><div class="panel now">${now}</div>${list}</div>`;
   }
 
+  function editHtml(race, found) {
+    const off = editing.saving ? " disabled" : "";
+    return `<tr><td class="num gap">${race.number}</td><td colspan="4"><form class="fix" data-edit>${courseIcon(race.abbr)}
+      <input name="track" list="courses" value="${esc(editing.track)}" aria-label="Track" autocomplete="off" required${off}>
+      <input name="place" type="number" min="1" max="${found.gamemode}" value="${esc(String(editing.place))}" aria-label="Place" required${off}>
+      <button class="save"${off}>Save</button><button type="button" data-auto-do="cancel-edit"${off}>Cancel</button>
+      ${editing.problem ? `<span class="bad" role="alert">${esc(editing.problem)}</span>` : ""}</form></td></tr>`;
+  }
+  function startEdit(number) {
+    const race = shown()?.races.find((other) => other.number === number);
+    if (!race) return;
+    editing = { mogi: mogi.id, number, was: race, track: race.name, place: race.placement, problem: "", saving: false };
+    draw("main");
+    document.querySelector("form[data-edit] [name=place]")?.select();
+  }
+  async function saveEdit() {
+    const change = editing, name = fullName(change.track), abbr = Object.keys(courses).find((key) => courses[key] === name);
+    change.problem = abbr ? "" : "Pick a track or route from the list.";
+    change.saving = Boolean(abbr);
+    draw("main");
+    if (!abbr) return;
+    const race = { number: change.number, placement: Number(change.place), ...(abbr === change.was.abbr ? {} : { abbr }) };
+    try {
+      await api("mogi/" + change.mogi, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ races: [race] }) });
+    } catch (error) {
+      change.saving = false;
+      change.problem = error.message === "HTTP 404" ? "This race isn't there any more." : "Couldn't save. Please try again.";
+      return draw("main");
+    }
+    if (editing === change) editing = null;
+    draw("main");
+    onSaved();
+    await refresh().catch((error) => console.error(error));
+  }
+
   // Everyone's totals only show on the map before the next race, so the latest race isn't in them yet.
   function raceNote() {
     const counted = scores.raceCount, waiting = mogi.races.length === counted + 1 && (mogi.active || counted === 11);
     if (counted >= 12) return "After race 12.";
-    if (!waiting) return `After race ${counted}.`;
+    if (scores !== roomScores || !waiting) return `After race ${scores === roomScores ? counted : Math.max(counted, mogi.races.length)}.`;
     return `After race ${counted}. Race ${counted + 1} gets added when ${counted === 11 ? "the final results show" : "the next map loads"}.`;
+  }
+
+  // The page shows each player's points if it's a free for all, or looks like one.
+  const showsPlayers = () => scores.teamSize === FREE_FOR_ALL || (scores.teamSize === null && !scores.settled && !looksLikeTeams(scores));
+  const gapText = (gap) => (gap > 0 ? "+" + gap : gap < 0 ? "−" + -gap : "Tied");
+  function playersHtml() {
+    const players = scores.playerScores(), own = players.find((player) => player.own), missing = missingRaces();
+    const rows = players.map(({ index, points, own: isOwn }) => `<tr class="${isOwn ? "you" : ""}"><td class="num gap">${ordinal(1 + players.filter((other) => other.points > points).length)}</td>
+      <td><img class="player" src="${nameUrl(scores.players[index].picture)}" alt="Player's name"></td><td class="num"><b>${points}</b></td><td class="gap">${isOwn ? "You" : own ? gapText(points - own.points) : ""}</td></tr>`).join("");
+    return `<table><tbody>${rows}</tbody></table>${missing ? `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short.</p>` : ""}<p class="status">${raceNote()}</p>${doubtsHtml()}`;
+  }
+  // For 24p, where some points can't be read.
+  function doubtsHtml() {
+    if (scores !== roomScores) return "";
+    const guess = scores.guessed ? `<p class="status">Some points are a guess, because this page missed a race that someone left.</p>` : "";
+    return guess + scores.openDoubts().map((doubt, number) => `<p class="status">Players left during race ${doubt.race}, so check who got what: ${doubt.seats.map((seat, at) => (
+      `<label><img class="player" src="${nameUrl(scores.players[seat].picture)}" alt=""> <select data-doubt="${number}" data-at="${at}" aria-label="Points">${[...new Set(doubt.values)].map((value) => `<option value="${value}"${value === doubt.values[at] ? " selected" : ""}>+${value}</option>`).join("")}</select></label>`
+    )).join(" ")}</p>`).join("");
   }
 
   function teamsHtml() {
@@ -475,30 +530,24 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if ((!reading() && !teamsShown()) || (shown() && ![12, ROOM].includes(shown().gamemode))) return "";
     const picker = `<label class="format">Format <select id="auto-format">${FORMATS.map(([size, name]) => `<option value="${size}"${size === String(scores.teamSize ?? "") ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
     let body = "";
-    if (!teamsShown()) body = `<p class="status">If this is a team mogi, the scores show here ${scores === roomScores ? "when race 2 loads" : "after the first race"}.</p>`;
+    if (!teamsShown()) body = `<p class="status">Scores show here ${scores === roomScores ? "when race 2 loads" : "after the first race"}.</p>`;
     else if (!scores.raceCount) body = "";
-    else if (scores.teamSize === FREE_FOR_ALL) body = "";
-    else if (!scores.settled) body = `<p class="status">${looksLikeTeams(scores) ? "The teams aren't clear yet. The next race may settle it, or you can put players in teams below." : "No teams found. If this is a team mogi, pick the format."}</p>`;
+    else if (showsPlayers()) body = `${scores.teamSize === null ? `<p class="status">No teams found. If this is a team mogi, pick the format.</p>` : ""}${playersHtml()}`;
+    else if (!scores.settled) body = `<p class="status">The teams aren't clear yet. The next race may settle it, or you can put players in teams below.</p>`;
     else {
       const teams = scores.teams();
       if (teams) {
         const own = teams.find((team) => team.own);
         body = `<table><tbody>${teams.map((team) => {
           const place = 1 + teams.filter((other) => other.points > team.points).length, gap = team.points - own.points;
-          return `<tr class="${team.own ? "own" : ""}"><td class="num gap">${ordinal(place)}</td><td><input data-team="${esc(team.tag)}" value="${esc(team.tag)}" maxlength="${MAX_TAG}" aria-label="Team tag" autocomplete="off"></td><td class="num"><b>${team.points}</b></td><td class="gap">${team.own ? "You" : gap > 0 ? "+" + gap : gap < 0 ? "−" + -gap : "Tied"}</td></tr>`;
+          return `<tr class="${team.own ? "own" : ""}"><td class="num gap">${ordinal(place)}</td><td><input data-team="${esc(team.tag)}" value="${esc(team.tag)}" maxlength="${MAX_TAG}" aria-label="Team tag" autocomplete="off"></td><td class="num"><b>${team.points}</b></td><td class="gap">${team.own ? "You" : gapText(gap)}</td></tr>`;
         }).join("")}</tbody></table>`;
         const missing = missingRaces();
         if (missing) body += `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short and your overlay hides them.</p>`;
-        if (scores === roomScores) {
-          body += `<p class="status">${raceNote()}</p>`;
-          if (scores.guessed) body += `<p class="status">Some points are a guess, because this page missed a race that someone left.</p>`;
-          body += scores.openDoubts().map((doubt, number) => `<p class="status">Players left during race ${doubt.race}, so check who got what: ${doubt.seats.map((seat, at) => (
-            `<label><img class="player" src="${nameUrl(scores.players[seat].picture)}" alt=""> <select data-doubt="${number}" data-at="${at}" aria-label="Points">${[...new Set(doubt.values)].map((value) => `<option value="${value}"${value === doubt.values[at] ? " selected" : ""}>+${value}</option>`).join("")}</select></label>`
-          )).join(" ")}</p>`).join("");
-        }
+        if (scores === roomScores) body += `<p class="status">${raceNote()}</p>${doubtsHtml()}`;
       } else body = `<p class="bad">Someone isn't in a team yet, so the scores are hidden. Pick their team below.</p>`;
     }
-    if (covered) body += `<p class="bad">Something is covering the list of players on the loading screen, so the team scores can't update. In OBS, check that the virtual camera only shows your game.</p>`;
+    if (covered) body += `<p class="bad">Something is covering the list of players on the loading screen, so the scores can't update. In OBS, check that the virtual camera only shows your game.</p>`;
     if (teamsShown() && scores.raceCount && scores.teamSize !== FREE_FOR_ALL) {
       const known = scores.settled ? [...new Set(scores.players.map((player) => player.tag).filter((tag) => tag !== null))] : null;
       const rows = [...scores.places].map(([place, index]) => {
@@ -510,7 +559,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       }).join("");
       body += `<details${fixing ? " open" : ""} id="auto-fix"><summary class="status">Fix the teams</summary><p class="status">Who's in each team, ${scores === roomScores ? "by points" : "from the latest race"}. You can also change a team's tag above.</p><table><tbody>${rows}</tbody></table></details>`;
     }
-    return `<div class="panel teamscores"><h2>Team scores ${picker}</h2>${body}</div>`;
+    return `<div class="panel teamscores"><h2>${teamsShown() && scores.raceCount && !showsPlayers() ? "Team scores" : teamsShown() && scores.raceCount ? "Player scores" : "Scores"} ${picker}</h2>${body}</div>`;
   }
 
   function footHtml() {
@@ -526,7 +575,12 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (!isOpen()) return;
     for (const [name, html] of Object.entries(parts)) {
       const element = document.getElementById("auto-" + name);
-      if (element && (!only || only === name)) element.innerHTML = html();
+      // A race can come in while another is being changed, so the player carries on typing where they were.
+      const typing = name === "main" && document.activeElement?.closest("form[data-edit]") ? document.activeElement.name : "";
+      if (element && (!only || only === name)) {
+        element.innerHTML = html();
+        if (typing) element.querySelector(`form[data-edit] [name=${typing}]`)?.focus();
+      }
     }
     (document.getElementById("auto-check") ?? document.getElementById("auto-video"))?.append(video);
     if (video.srcObject && video.paused) video.play().catch(() => {});  // moving it in the page pauses it
@@ -547,10 +601,23 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     else if (action === "stop") { sessionStorage.removeItem(CAMERA_KEY); disconnect(); draw(); }
     else if (action === "picture-right") { pictureCheck = ""; localStorage.setItem(CHECKED_KEY, "yes"); draw(); }
     else if (action === "picture-wrong") { pictureCheck = "fix"; draw(); }
+    else if (action === "edit") startEdit(Number(button.dataset.race));
+    else if (action === "cancel-edit") { editing = null; draw("main"); }
     else if (action === "skip") { help = help.filter((race) => race.id !== button.closest("[data-help]").dataset.help); draw("help"); }
   });
   document.addEventListener("pointerdown", () => { if (audio?.state === "suspended") audio.resume(); });
+  document.addEventListener("input", (event) => {
+    const form = event.target.closest("form[data-edit]");
+    if (!editing || !form) return;
+    editing[event.target.name] = event.target.value;
+    editing.problem = "";
+    form.querySelector(".bad")?.remove();
+  });
   document.addEventListener("submit", (event) => {
+    if (event.target.closest("form[data-edit]")) {
+      event.preventDefault();
+      return saveEdit();
+    }
     const form = event.target.closest("form[data-help]");
     if (!form) return;
     event.preventDefault();

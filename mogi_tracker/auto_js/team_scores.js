@@ -150,6 +150,16 @@ export class TeamScores {
     return [...totals].sort((a, b) => b[1] - a[1]).map(([tag, points]) => ({ tag, points, own: tag === own }));
   }
 
+  // Each player's { index, points, own }, most points first and the player before anyone tied with them, for a free for all.
+  playerScores() {
+    const totals = new Map();
+    for (const race of this.races) for (const [index, points] of race) add(totals, index, points);
+    return this.ranked([...totals]);
+  }
+  ranked(totals) {
+    return totals.sort((a, b) => b[1] - a[1] || (b[0] === this.own) - (a[0] === this.own)).map(([index, points]) => ({ index, points, own: index === this.own }));
+  }
+
   // Which known player each row is, best matches first so nobody is used twice.
   match(names, there) {
     const scores = there.flatMap((row) => this.players.map((player, index) => [alike(player.picture, names[row]), row, index]));
