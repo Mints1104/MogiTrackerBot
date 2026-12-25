@@ -31,10 +31,15 @@ button, select, input { font: inherit; color: inherit; }
 
 .app { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
 aside { position: sticky; top: 0; height: 100vh; border-right: 1px solid var(--line); padding: 22px 14px; display: flex; flex-direction: column; gap: 2px; }
-.brand { font-weight: 600; padding: 0 10px 20px; text-decoration: none; display: flex; align-items: center; gap: 8px; }
+.head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 16px 10px; }
+.brand { font-weight: 600; text-decoration: none; display: flex; align-items: center; gap: 8px; }
 .brand:hover .brand-name { text-decoration: underline; text-underline-offset: 4px; }
 .home-icon { display: none; color: var(--muted); }
 .site { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+nav a, .site a { display: flex; align-items: center; gap: 12px; }
+.icn { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fold { display: grid; padding: 6px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.fold:hover { background: var(--raised); color: var(--text); }
 .site a { color: var(--muted); text-decoration: none; padding: 6px 10px; border-radius: 8px; font-size: 14px; }
 .site a:hover { color: var(--text); background: var(--raised); }
 nav { display: flex; flex-direction: column; gap: 2px; }
@@ -202,10 +207,24 @@ dialog .danger { background: #da373c; color: #fff; }
 .good { color: var(--good); } .bad { color: var(--bad); }
 .foot { color: var(--muted); font-size: 13px; margin-top: 24px; }
 
+/* The sidebar once collapsed: icons only, whose names show beside them when pointed at. */
+@media (min-width: 761px) {
+  .folded { grid-template-columns: 64px 1fr; }
+  .folded aside { padding-inline: 10px; z-index: 2; }
+  .folded .head { justify-content: center; padding-inline: 0; }
+  .folded .brand, .folded .live, .folded .me .name, .folded .me form { display: none; }
+  .folded nav a, .folded .site a { position: relative; justify-content: center; padding: 10px 0; }
+  .folded .label { position: absolute; left: 100%; margin-left: 8px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--text); font-size: 13px; white-space: nowrap; opacity: 0; pointer-events: none; }
+  .folded a:hover .label, .folded a:focus-visible .label { opacity: 1; }
+  .folded .new { position: absolute; top: 6px; right: 8px; width: 8px; height: 8px; margin: 0; padding: 0; font-size: 0; }
+  .folded .me { justify-content: center; padding-inline: 0; }
+  .folded main { max-width: 1276px; }
+}
 @media (max-width: 760px) {
   .app { display: block; }
+  .head { flex: 1; padding: 0; }
+  .fold, .icn { display: none; }
   aside { position: sticky; top: 0; z-index: 2; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px 16px 0; background: var(--ground); border-right: 0; border-bottom: 1px solid var(--line); }
-  .brand { padding: 0; flex: 1; }
   .home-icon { display: inline; }
   .site { display: none; }
   .me { margin: 0; padding: 0; order: 2; }
@@ -241,18 +260,21 @@ dialog .danger { background: #da373c; color: #fff; }
 
 <div class="app" id="app" hidden>
   <aside>
-    <a class="brand" href="https://mogitracker.com"><span class="home-icon" aria-hidden="true">↩</span><span class="brand-name">Mogi Tracker</span></a>
+    <div class="head">
+      <a class="brand" href="https://mogitracker.com"><span class="home-icon" aria-hidden="true">↩</span><span class="brand-name">Mogi Tracker</span></a>
+      <button type="button" class="fold" id="fold" aria-label="Sidebar"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4h13A2.5 2.5 0 0 1 21 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11A2.5 2.5 0 0 1 5.5 4M9 4v16"/></svg></button>
+    </div>
     <nav>
-      <a href="#overview" data-page="overview">Overview</a>
-      <a href="#tracks" data-page="tracks">Tracks</a>
-      <a href="#routes" data-page="routes">Routes</a>
-      <a href="#mogis" data-page="mogis">Mogis</a>
-      <a href="#auto" data-page="auto" id="auto-link" hidden>Auto mode<span class="new" id="auto-new" hidden>New</span></a>
-      <a href="/dashboard/admin" id="admin-link" hidden>Admin</a>
+      <a href="#overview" data-page="overview"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-9M10 20V4M16 20v-7M22 20H2"/></svg><span class="label">Overview</span></a>
+      <a href="#tracks" data-page="tracks"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h14l-3 4.5 3 4.5H5"/></svg><span class="label">Tracks</span></a>
+      <a href="#routes" data-page="routes"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5M3.5 19a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M15.5 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span class="label">Routes</span></a>
+      <a href="#mogis" data-page="mogis"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="label">Mogis</span></a>
+      <a href="#auto" data-page="auto" id="auto-link" hidden><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M15 10.5 22 7v10l-7-3.5"/></svg><span class="label">Auto mode</span><span class="new" id="auto-new" hidden>New</span></a>
+      <a href="/dashboard/admin" id="admin-link" hidden><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.5 3 7.8 7.5 9.5 4.5-1.7 7.5-5 7.5-9.5V6z"/></svg><span class="label">Admin</span></a>
     </nav>
     <div class="site">
-      <a href="https://mogitracker.com">Home</a>
-      <a href="https://mogitracker.com/docs/">Docs</a>
+      <a href="https://mogitracker.com"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5"/></svg><span class="label">Home</span></a>
+      <a href="https://mogitracker.com/docs/"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3 4.5V18c4 0 7 .5 9 2 2-1.5 5-2 9-2V4.5c-4 0-7 .5-9 2zM12 6.5V20"/></svg><span class="label">Docs</span></a>
     </div>
     <div class="live" id="live" hidden></div>
     <div class="me">
@@ -288,6 +310,20 @@ const TITLES = { overview: "Overview", tracks: "Tracks", routes: "Routes", mogis
 const state = { me: null, mode: 12, month: "all", page: "overview", sort: { key: "average", dir: 1 }, rows: [] };
 const historyCache = new Map();
 const $ = (id) => document.getElementById(id);
+
+// Collapses the sidebar to icons, or opens it again. Each browser remembers its own.
+const SIDEBAR_KEY = "sidebar";
+function setSidebar(folded) {
+  $("app").classList.toggle("folded", folded);
+  $("fold").title = folded ? "Open sidebar" : "Collapse sidebar";
+  $("fold").setAttribute("aria-expanded", String(!folded));
+}
+setSidebar(localStorage.getItem(SIDEBAR_KEY) === "folded");
+$("fold").addEventListener("click", () => {
+  const folded = !$("app").classList.contains("folded");
+  setSidebar(folded);
+  localStorage.setItem(SIDEBAR_KEY, folded ? "folded" : "open");
+});
 
 function esc(value) {
   return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
