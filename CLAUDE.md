@@ -205,10 +205,12 @@ same messages, each with its own database.
 - In 12p, once all 12 players are known, a new name takes over the spot (and points) of whoever is missing: a CPU, a substitute
   or a rename (`seatNewcomers`). If two could have been replaced, the page asks (`openSwaps`); the PC program just guesses.
 - 24p team scores (`room_scores.js`, page only) come from all 24 totals on the map before each race and on the final screen, read by
-  `standings.js`, because the results only show 13 players. So they're one race behind until the next map. Every race gives 144
+  `standings.js`, because the results only stay on 13 players. So they're one race behind until the next map. Every race gives 144
   points, which shows what the game leaves out when someone quits, comes back from 0, or is replaced by a CPU or substitute.
   Totals that don't add up are ignored. The list changes order when someone leaves, and one-letter names look alike, so totals
-  help match players too. `tests/test_auto_page_room.py` plays all of these.
+  help match players too. If players on different teams are missing points from the same race, the page asks who got what
+  (`openDoubts`), unless it read them from the race's own results (`readRaceList`): the game scrolls through all 24 for about 1.5
+  seconds, just before the player's own result shows. `tests/test_auto_page_room.py` plays all of these.
 - "Report a problem" on the Auto mode page (`report.js`) keeps the problem, a note, what was read and pictures of the race's map
   and results in `auto_reports`, for the admin page only. The pictures show players' names, which is fine there and nowhere
   else. The newest 100 are kept, for 30 days, and each user can send 20 a day.

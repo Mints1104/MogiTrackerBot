@@ -18,12 +18,15 @@ const MOST_NEW_PLAYERS = 12, LONGEST_TAG = 4;
 const WRONG_TOTAL = 0.2;
 // Two names this close could each be the other: two teammates can both be called "T".
 const MOST_ALIKE = 0.1;
+// How alike a name in the race's results has to be when the total from before the race is the same too. Long names look less
+// alike there, as the letters are another size: "RRRRRRRRRR" is only 0.6 like itself.
+const LIKELY_NAME = 0.5;
 
 export class RoomScores extends TeamScores {
   reset() {
     super.reset();
     this.counted = 0;  // races in everyone's totals so far
-    // Points nobody can be sure about, from people leaving in the same race: `values[i]` went to the player `seats[i]`.
+    // Points nobody can be sure about, when two players are missing some from the same race: `values[i]` went to the player `seats[i]`.
     this.doubts = [];
     this.guessed = false;  // whether some points had to be shared out without knowing the values
   }
@@ -35,7 +38,7 @@ export class RoomScores extends TeamScores {
   }
   save() {
     const { counted, doubts, guessed } = this, saved = super.save();
-    this.players.forEach(({ total, shown, spot, wasCpu }, i) => Object.assign(saved.players[i], { total, shown, spot, wasCpu }));
+    this.players.forEach(({ total, shown, spot, wasCpu, gained }, i) => Object.assign(saved.players[i], { total, shown, spot, wasCpu, gained }));
     return { ...saved, counted, doubts, guessed };
   }
 
@@ -82,6 +85,7 @@ export class RoomScores extends TeamScores {
       } else if (seats[i].isNew) player.standIn = row.name;
       else if (seats[i].isBack) player.standIn = null;
     });
+    for (const player of this.players) player.gained = null;
     this.counted += gains.races;
     if (gains.doubt) this.doubts.push(gains.doubt);
     if (gains.guessed) this.guessed = true;
@@ -91,6 +95,22 @@ export class RoomScores extends TeamScores {
     await this.readNames(rows, seats);
     this.settle();
     return "added";
+  }
+
+  // Adds what `readRaceList` read in every picture of a race's results. They show what everyone got, even someone who's gone by
+  // the next map, so they settle who got what. The next standings use them, if there's only been that race since the last ones.
+  addRaceList(rows) {
+    const reads = this.players.map(() => []);
+    for (const { name, before, gain } of rows) {
+      const could = this.players
+        .map((player, index) => ({ index, score: player.shown === before ? alike(player.standIn || player.picture, name) : 0 }))
+        .filter(({ score }) => score >= LIKELY_NAME);
+      const best = Math.max(...could.map(({ score }) => score));
+      for (const { index, score } of could) if (best - score <= MOST_ALIKE) reads[index].push(gain);
+    }
+    this.players.forEach((player, i) => {
+      player.gained = new Set(reads[i]).size === 1 ? reads[i][0] : null;
+    });
   }
 
   async readNames(rows, seats) {
@@ -198,6 +218,10 @@ export class RoomScores extends TeamScores {
     // A CPU that has just taken over starts from 0, or from the player's total if they left after the race. So it can show
     // what it got, unless both could be right.
     const unsure = unknown.filter((i) => {
+      const at = left.indexOf(this.players[seats[i].index].gained);
+      if (at >= 0) [points[i]] = left.splice(at, 1);
+      return at < 0;
+    }).filter((i) => {
       const { total } = rows[i], could = new Set([total, total - this.players[seats[i].index].shown].filter((gain) => left.includes(gain)));
       const at = seats[i].isNew && rows[i].cpu && could.size === 1 ? left.indexOf([...could][0]) : -1;
       if (at >= 0) [points[i]] = left.splice(at, 1);

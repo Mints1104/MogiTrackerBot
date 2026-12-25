@@ -20,7 +20,7 @@ const count = (names, name) => names.set(name, (names.get(name) || 0) + 1);
 // Kept between connections, because they take a second to load.
 let readers;
 
-// `on` has map(), track(name, spot), results(rows, place), standings(rows, final) and place(number, or null if it couldn't be
+// `on` has map(), track(name, spot), results(rows, place), raceList(rows), standings(rows, final) and place(number, or null if it couldn't be
 // read), and beforeRace1(), whether race 1 is still to be saved. `newMap` tells the worker to
 // expect a result. A route whose start isn't clear is named "? → Acorn Heights", and `spot` is where its name was. `load` is only for tests.
 export async function createRaceReader(on, newMap, load = () => Promise.all([createNumberReader(), createTrackReader()])) {
@@ -87,6 +87,8 @@ export async function createRaceReader(on, newMap, load = () => Promise.all([cre
       on.place(message.place);
     } else if (message.type === "results") {
       return on.results(message.pictures, message.place);
+    } else if (message.type === "raceList") {
+      return on.raceList(message.rows);
     } else if (message.type === "standings") {
       return on.standings(message.rows, message.final);
     } else if (message.type === "extraRow") {

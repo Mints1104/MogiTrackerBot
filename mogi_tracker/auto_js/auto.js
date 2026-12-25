@@ -214,6 +214,16 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     }).catch((error) => console.error(error));
     return sending;
   }
+  // What everyone got in a 24p race, for anyone who's gone when the next map shows.
+  function onRaceList(rows) {
+    sending = sending.then(async () => {
+      await refresh().catch(() => {});
+      if (mogi?.gamemode !== ROOM || scoresMogi !== mogi.id) return;
+      scores.addRaceList(rows);
+      saveTeams();
+    }).catch((error) => console.error(error));
+    return sending;
+  }
   function onStandings(rows, final) {
     sending = sending.then(async () => {
       await refresh().catch(() => {});
@@ -316,7 +326,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       cameraId = track.getSettings().deviceId;
       worker?.terminate();
       const made = new Worker("/dashboard/auto/worker.js", { type: "module" });
-      const onMessage = await createRaceReader({ map: onMap, track: onTrack, place: onPlace, results: onResults, standings: onStandings, beforeRace1 }, () => made.postMessage({ newMap: true }));
+      const onMessage = await createRaceReader({ map: onMap, track: onTrack, place: onPlace, results: onResults, raceList: onRaceList, standings: onStandings, beforeRace1 }, () => made.postMessage({ newMap: true }));
       worker = made;
       loadNameReader().catch((error) => console.error(error));  // early, as the first time is a big download
       made.onmessage = ({ data }) => {
@@ -555,7 +565,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   function doubtsHtml() {
     if (scores !== roomScores) return swapsHtml();
     const guess = scores.guessed ? `<p class="status">Some points are a guess, because this page missed a race that someone left.</p>` : "";
-    return guess + scores.openDoubts().map((doubt, number) => `<p class="status">Players left during race ${doubt.race}, so check who got what: ${doubt.seats.map((seat, at) => (
+    return guess + scores.openDoubts().map((doubt, number) => `<p class="status">Some points are missing from race ${doubt.race}, so check who got what: ${doubt.seats.map((seat, at) => (
       `<label><img class="player" src="${nameUrl(scores.players[seat].picture)}" alt=""> <select data-doubt="${number}" data-at="${at}" aria-label="Points">${[...new Set(doubt.values)].map((value) => `<option value="${value}"${value === doubt.values[at] ? " selected" : ""}>+${value}</option>`).join("")}</select></label>`
     )).join(" ")}</p>`).join("");
   }

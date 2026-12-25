@@ -1,6 +1,6 @@
 // Reads the camera's pictures away from the page, because browsers slow a hidden page's own timers down.
 import { EXTRA_ROW, EXTRA_ROW_NUMBER, LABEL, findMapLabel, findPlace, findRouteLabels, readRows } from "./recognise.js";
-import { readFinalStandings, readMapStandings } from "./standings.js";
+import { readFinalStandings, readMapStandings, readRaceList } from "./standings.js";
 import { middle } from "./team_scores.js";
 
 const MS_BETWEEN_PICTURES = 250;
@@ -51,6 +51,19 @@ function lookAtFinalStandings(data) {
   postStandings(finalLists, agreed, true);
 }
 
+// What everyone got in a race, for 24p. The game scrolls through all 24 for about 1.5 seconds, just before the player's own
+// result can be read. The pictures from around then are kept until a moment after it is.
+const LIST_PICTURES = 16, LIST_PICTURES_AFTER = 4;
+let raceLists = [], listEnds = 0;
+function lookAtRaceList(data) {
+  if (!racing && !listEnds) return;
+  raceLists = [...raceLists, readRaceList(data)].slice(-LIST_PICTURES);
+  if (listEnds && !--listEnds) {
+    postMessage({ type: "raceList", rows: raceLists.flat() });
+    raceLists = [];
+  }
+}
+
 // A few pixels of the last picture, and when they last changed: OBS keeps sending one picture when its camera is off.
 let sample = null, changed = 0;
 function checkMoving(data, now) {
@@ -83,6 +96,7 @@ function look(frame, now) {
     mapLists = [];
     lookAtFinalStandings(data);
   }
+  lookAtRaceList(data);
   const seen = findPlace(data, teamColours);
   if (results) {
     // The list changes to overall standings soon after, usually with the player in another place.
@@ -101,6 +115,7 @@ function look(frame, now) {
   place = seen;
   if (seen !== null && racing && reads >= 2 && now - mapAt >= EARLIEST_RESULT_MS) {
     racing = false;
+    listEnds = LIST_PICTURES_AFTER;
     postMessage({ type: "finished" });
     postPhoto("result");
     if (seen === EXTRA_ROW) {
@@ -158,6 +173,8 @@ onmessage = async ({ data: { readable, frame, askForPictures, newMap, ago = 0, f
     mapAt = performance.now() - ago;  // `ago` is for a map from before the page was refreshed
     mapPhotoWanted = !ago;
     extraRows = 0;
+    raceLists = [];
+    listEnds = 0;
     finalLists = [];
     finalSent = false;
     return;

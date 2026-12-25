@@ -30,7 +30,8 @@ const start = () => new RoomScores(async (picture) => decoded.find(([, other]) =
 let scores = start();
 scores.teamSize = size;
 const out = [];
-for (const { rows, final } of screens) {
+for (const { rows, final, results } of screens) {
+  if (results) scores.addRaceList(results.map((row) => ({ ...row, name: known[row.name] })));
   if (reload) {
     const saved = JSON.stringify(scores.save());
     scores = start();
@@ -54,11 +55,15 @@ class Room:
         self.shown = [0] * 24
         self.cpus: set[int] = set()
         self.screens: list[dict[str, Any]] = []
+        self.results: list[dict[str, Any]] = []
         self._random = random.Random(5)
 
     def race(self, quit_race: tuple[int, ...] = (), order: list[int] | None = None) -> None:
         """Everyone's shown points go up, except for those who leave before the end."""
         order = order or self._random.sample(range(24), 24)
+        self.results = [
+            {"name": self.names[seat], "before": self.shown[seat], "gain": points} for points, seat in zip(POINTS_BY_GAMEMODE[24], order)
+        ]
         for points, seat in zip(POINTS_BY_GAMEMODE[24], order):
             self.points[seat] += points
             if seat not in quit_race:
@@ -69,11 +74,12 @@ class Room:
         self.shown[seat] = shown
         self.cpus = self.cpus | {seat} if cpu else self.cpus - {seat}
 
-    def show(self, final: bool = False, spots: list[int] | None = None) -> None:
+    def show(self, final: bool = False, spots: list[int] | None = None, results: bool = False) -> None:
+        """The map, or the final screen. `results` is whether the race's own results were read before it."""
         rows = [{"name": self.names[i], "total": self.shown[i], "own": i == 0, "cpu": i in self.cpus} for i in spots or range(24)]
         if final:
             rows.sort(key=lambda row: -row["total"])
-        self.screens.append({"rows": rows, "final": final})
+        self.screens.append({"rows": rows, "final": final, "results": self.results if results else None})
 
     def teams(self, size: int = 2) -> dict[int, int]:
         return {start // size: sum(self.points[start:start + size]) for start in range(0, 24, size)}
@@ -194,6 +200,38 @@ def test_asks_who_got_what_when_two_teams_lose_someone_in_one_race() -> None:
     room.show()
     out = room.play()
     assert points_of(out[-1]["teams"]) == room.teams() and not out[1]["doubts"]
+
+
+@pytest.mark.parametrize("reload", [False, True])
+def test_the_results_show_who_got_what(reload: bool) -> None:
+    room = Room()
+    room.show()
+    room.race()
+    room.show(results=True)
+    order = [seat for seat in range(24) if seat not in (4, 7)]
+    room.race(quit_race=(4,), order=[*order, 4, 7])  # 4 leaves after the race, and a CPU takes over
+    room.join(4, "Fish", cpu=True)
+    room.show(results=True)
+    order = [seat for seat in range(24) if seat not in (4, 17)]
+    room.race(quit_race=(4, 17), order=[*order, 17, 4])  # 17 leaves during this one, and 4 is back after it
+    room.join(4, PAIRS[4])
+    room.join(17, PAIRS[17])
+    room.show(results=True)
+    out = room.play(reload=reload)
+    assert [step["result"] for step in out[1:-1]] == ["added"] * 3 and not out[-2]["doubts"]
+    assert {player["index"]: player["points"] for player in out[-2]["players"]} == dict(enumerate(room.points))
+    # Without them, the page has to ask.
+    room.screens[-1]["results"] = None
+    assert len(room.play()[-2]["doubts"]) == 1
+
+
+def test_results_that_could_be_either_player_still_ask() -> None:
+    room = Room([*PAIRS[:4], "L", *PAIRS[5:7], "L", *PAIRS[8:]])  # two with one name, on different teams
+    room.show()
+    room.race(quit_race=(4, 7), order=[*(seat for seat in range(24) if seat not in (4, 7)), 4, 7])
+    room.show(results=True)
+    [doubt] = room.play(size=1)[-2]["doubts"]
+    assert sorted(doubt["values"]) == [1, 2]
 
 
 def test_substitutes_take_the_seat_with_their_tag() -> None:
@@ -355,12 +393,13 @@ def test_a_new_room_starts_again() -> None:
 
 READ_SCRIPT = """
 import { readFileSync } from "node:fs";
-const { readMapStandings, readFinalStandings } = await import(process.argv[1]);
+const { readMapStandings, readFinalStandings, readRaceList } = await import(process.argv[1]);
 const data = new Uint8ClampedArray(readFileSync(0)), show = (rows) => rows && rows.map(({ total, own, cpu }) => [total, own, cpu]);
-console.log(JSON.stringify([show(readMapStandings(data)), show(readFinalStandings(data))]));
+console.log(JSON.stringify([show(readMapStandings(data)), show(readFinalStandings(data)), readRaceList(data).map(({ before, gain }) => [before, gain])]));
 """
 # These were recorded with overlays covering a few players, so those have to come back as unreadable.
 MAP_TOTALS = [51, 44, 49, 63, 63, 40, 35, 46, 64, 50, 32, None, 38, 54, 41, 50, 53, 61, 38, 60, 48, 48, 38, None]
+SCROLLING = [[23, 4], [23, 3], [31, 3], [5, 3], [26, 2], [18, 2], [0, 1]]  # from before the race, and what they got
 FINAL_TOTALS = [90, 88, 84, 83, 83, 82, None, 78, 78, 77, 72, 72, 71, 71, 69, 68, 67, 66, 64, 64, 61, 55, 55, 51]
 
 
@@ -374,8 +413,11 @@ def test_reads_totals_from_the_game() -> None:
         assert done.returncode == 0, done.stderr
         return json.loads(done.stdout)
 
-    on_map, not_final = read("24p_map.png")
-    assert [total for total, _, _ in on_map] == MAP_TOTALS and not any(cpu for _, _, cpu in on_map) and not_final is None
-    not_map, final = read("24p_final.png")
+    on_map, not_final, no_list = read("24p_map.png")
+    assert [total for total, _, _ in on_map] == MAP_TOTALS and not any(cpu for _, _, cpu in on_map) and not_final is None and not no_list
+    not_map, final, _ = read("24p_final.png")
     assert [total for total, _, _ in final] == FINAL_TOTALS and [own for _, own, _ in final].index(True) == 4
-    assert read("24p_results.png") == [None, None]
+    assert read("24p_results.png")[:2] == [None, None]
+    # The results as they scroll past. A total can be missed in one picture, like 18th's here, as there are several.
+    if (SAMPLES / "24p_scrolling.png").is_file():
+        assert read("24p_scrolling.png")[2] == SCROLLING

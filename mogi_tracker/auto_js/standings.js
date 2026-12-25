@@ -1,5 +1,6 @@
 // Reads all 24 players' names and totals in a 24p mogi: from the map before each race, and from the screen after the last
-// one. The race's own results only show 13 of them. A picture is 1280x720 RGBA, as canvas gives it.
+// one. Also what each player got in a race, while the game scrolls through its results. A picture is 1280x720 RGBA, as canvas
+// gives it.
 import { NAME } from "./recognise.js";
 
 const WIDTH = 1280, ROWS = 12;
@@ -11,6 +12,8 @@ const FINAL = { top: 160, height: 42.67, names: [123.7, 471], scale: 0.757, tota
 const PLAIN = [135, 165];
 // A digit is at least this tall, and its shape has to be this close to one of DIGITS and this much closer than to the next.
 const SHORTEST_DIGIT = 11, CLOSE_DIGIT = 0.2, CLEAR_DIGIT = 0.03;
+// The race's results, which scroll from 24th up to 1st. Each row has a name, "+8" in yellow, and the total from before the race.
+const RACE = { height: 51.4, names: 850, gains: [1120, 1156], totals: [1160, 1216], digits: [15, 23], within: 2 };
 // How much the colours next to a character's icon vary. It's plain without a sticker, which only CPUs don't have.
 const PLAIN_STICKER = 6;
 
@@ -19,6 +22,8 @@ const darkest = (data, x, y) => {
   const i = (y * WIDTH + x) * 4;
   return Math.min(data[i], data[i + 1], data[i + 2]);
 };
+
+const green = (data, x, y) => data[(y * WIDTH + x) * 4 + 1];
 
 // Each digit's average shape: 10 across and 14 down, each from 0 to f. Then how wide it is for its height.
 export const DIGIT = { width: 10, height: 14 };
@@ -39,9 +44,9 @@ const SHAPES = Object.entries(DIGITS).map(([digit, [ratio, ...rows]]) => (
 ));
 
 // The digits in an area, from left to right: each one's shape at the size of DIGIT, and how wide it is for its height.
-export function findDigits(data, left, right, top, bottom) {
+export function findDigits(data, left, right, top, bottom, brightness = darkest) {
   const width = right - left, height = bottom - top, ink = new Float32Array(width * height);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) ink[y * width + x] = darkest(data, left + x, top + y);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) ink[y * width + x] = brightness(data, left + x, top + y);
   const order = sorted(ink), plain = order[order.length >> 1], white = order[Math.floor(order.length * 0.98)];
   if (white - plain < 20) return [];
   for (let i = 0; i < ink.length; i++) ink[i] = Math.min(1, Math.max(0, (ink[i] - plain) / (white - plain)));
@@ -75,8 +80,8 @@ function resize(from, width, height, left, top, across, down, size) {
   return to;
 }
 
-function readTotal(data, left, right, top, bottom) {
-  const digits = findDigits(data, left, right, top, bottom);
+function readTotal(data, left, right, top, bottom, brightness) {
+  const digits = findDigits(data, left, right, top, bottom, brightness);
   if (!digits.length || digits.length > 3) return null;
   let text = "";
   for (const { shape, ratio } of digits) {
@@ -145,4 +150,32 @@ export function readFinalStandings(data) {
   if (yellow.length !== 1) return null;
   const rows = readRows(data, FINAL, (_, index) => index === yellow[0]);
   return rows.filter((row) => row.total !== null).length >= 16 ? rows : null;
+}
+
+// The rows of a race's results that are in this picture, wherever they've scrolled to: each one's { name, before, gain }. Empty
+// if there aren't any. Rows that can't be read are left out.
+export function readRaceList(data) {
+  const middles = [];
+  let start = -1;
+  for (let y = 0; y <= 720; y++) {
+    let white = 0;
+    for (let x = RACE.totals[0]; y < 720 && x < RACE.totals[1]; x++) if (darkest(data, x, y) > 200) white++;
+    if (white > 1) {
+      if (start < 0) start = y;
+      continue;
+    }
+    if (start >= 0 && y - start >= RACE.digits[0] && y - start <= RACE.digits[1]) middles.push((start + y - 1) / 2);
+    start = -1;
+  }
+  // Rows are evenly spaced, unlike other white things.
+  const inLine = (one) => middles.filter((other) => {
+    const rows = (other - one) / RACE.height;
+    return Math.abs(rows - Math.round(rows)) * RACE.height <= RACE.within;
+  });
+  const rows = middles.map(inLine).reduce((most, line) => (line.length > most.length ? line : most), []);
+  if (rows.length < 2) return [];
+  return rows.map(Math.round).filter((middle) => middle >= 16 && middle < 704).flatMap((middle) => {
+    const gain = readTotal(data, ...RACE.gains, middle - 13, middle + 14, green), before = readTotal(data, ...RACE.totals, middle - 13, middle + 14);
+    return gain === null || before === null ? [] : [{ name: readName(data, RACE.names, middle, 1).name, before, gain }];
+  });
 }
