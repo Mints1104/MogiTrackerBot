@@ -224,6 +224,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       scoresMogi = mogi.id;
       const result = await scores.addStandings(rows, final);
       covered = result === "covered";
+      if (final && result === "unclear") worker?.postMessage({ finalAgain: true });
       if (result === "added") saveTeams();
       await shareTeams();
     }).catch((error) => console.error(error));

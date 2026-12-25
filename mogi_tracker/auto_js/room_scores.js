@@ -16,6 +16,8 @@ const MOST_NEW_PLAYERS = 12, LONGEST_TAG = 4;
 // How much less alike a name counts as when its total can't be that player's, unless they left and came back from 0. The list
 // can change order when someone leaves, and one letter can look like another: C and E are 0.8 alike.
 const WRONG_TOTAL = 0.2;
+// Two names this close could each be the other: two teammates can both be called "T".
+const MOST_ALIKE = 0.1;
 
 export class RoomScores extends TeamScores {
   reset() {
@@ -46,6 +48,7 @@ export class RoomScores extends TeamScores {
     for (const races of this.players.length ? [1, RACES - this.counted] : []) {
       seats = this.findSeats(rows, final, races);
       gains = this.workOutGains(rows, seats);
+      if (!gains || gains.races > races) gains = this.swapAlike(rows, seats, races) ?? gains;
       if (gains && gains.races <= races) break;
     }
     if (seats && seats.filter((seat) => seat.isNew).length > MOST_NEW_PLAYERS) {
@@ -141,6 +144,22 @@ export class RoomScores extends TeamScores {
       take({ row, index, isNew: true });
     }
     return seats;
+  }
+
+  // When the points don't add up, tries players with nearly the same name the other way round. Changes `seats` if that works.
+  swapAlike(rows, seats, races) {
+    const like = (row, { index, isNew }) => (isNew ? 0 : alike(this.players[index].picture, rows[row].name));
+    for (let one = 0; one < rows.length; one++) {
+      for (let other = one + 1; other < rows.length; other++) {
+        const now = like(one, seats[one]) + like(other, seats[other]), swapped = like(one, seats[other]) + like(other, seats[one]);
+        if (swapped < 2 * SAME_SPOT || now - swapped > MOST_ALIKE) continue;
+        [seats[one], seats[other]] = [seats[other], seats[one]];
+        const gains = this.workOutGains(rows, seats);
+        if (gains && gains.races <= races) return gains;
+        [seats[one], seats[other]] = [seats[other], seats[one]];
+      }
+    }
+    return null;
   }
 
   // What each row has gained since the last standings, over how many races. Null if it can't be right, so a total was misread.

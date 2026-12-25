@@ -250,6 +250,19 @@ def test_a_new_order_does_not_mix_up_names_that_look_alike() -> None:
     assert {player["index"]: player["points"] for player in out[-2]["players"]} == dict(enumerate(room.points))
 
 
+def test_two_teammates_with_the_same_name() -> None:
+    # The final screen is in a new order, so only their points can tell the two called "L" apart.
+    room = Room([*PAIRS[:22], "L", "L"])
+    room.show()
+    for race in range(1, 13):
+        room.race(order=[23, *range(22), 22] if race == 12 else [22, 23, *range(22)] if race % 2 else [23, 22, *range(22)])
+        room.show(final=race == 12)
+    assert room.points[23] > room.points[22]
+    out = room.play()
+    assert out[-2]["result"] == "added" and out[-2]["races"] == 12
+    assert points_of(out[-1]["teams"]) == room.teams()
+
+
 def test_catches_up_after_missing_a_map() -> None:
     room = Room()
     room.race()

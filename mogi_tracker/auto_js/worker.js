@@ -133,7 +133,7 @@ function take(frame, now) {
   }
 }
 
-onmessage = async ({ data: { readable, frame, askForPictures, newMap, ago = 0, lookForColours } }) => {
+onmessage = async ({ data: { readable, frame, askForPictures, newMap, ago = 0, finalAgain, lookForColours } }) => {
   if (askForPictures) {
     // Firefox: the page takes the pictures, but the timer is here because the page's own is slowed down in a background tab.
     setInterval(() => postMessage({ type: "next" }), MS_BETWEEN_PICTURES);
@@ -145,6 +145,12 @@ onmessage = async ({ data: { readable, frame, askForPictures, newMap, ago = 0, l
   }
   if (lookForColours !== undefined) {
     teamColours = lookForColours;
+    return;
+  }
+  if (finalAgain) {
+    // The final standings didn't add up, so something was misread. They stay up for a while.
+    finalLists = [];
+    finalSent = false;
     return;
   }
   if (newMap) {
