@@ -84,8 +84,8 @@ same messages, each with its own database.
   3.9 (e.g. matplotlib 3.9.4 and aiohttp 3.13.5 are the last releases for 3.9).
   The local `.venv` is Python 3.13, so passing tests don't prove a change works on 3.9. `deploy.py` only checks
   syntax there before restarting, so check that any newer standard-library feature exists in 3.9.
-- When adding or changing a command or entry format, update `HELP_COMMANDS` in `bot.py`, the README and
-  `site/docs/index.html`. The docs also list every track and the points tables.
+- When adding or changing a command or entry format, update `HELP_COMMANDS` in `bot.py` and `site/docs/index.html`.
+  The docs also list every track and the points tables. Keep the README short: only main features and setup go there.
 - Chart rendering uses `matplotlib.figure.Figure` directly (not pyplot) because it runs in
   `asyncio.to_thread` and pyplot's global state is not thread-safe.
 
