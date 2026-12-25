@@ -1,7 +1,8 @@
 // The reading rules from auto_mode/recognise.py, for the browser. A picture is 1280x720 RGBA, as canvas gives it.
 // Keep the numbers the same as there: they're explained in that file. Places below 12th, routes and 24p totals (standings.js) are only here so far.
 const WIDTH = 1280;
-const FIRST_ROW_Y = 52, ROW_HEIGHT = 51.4, ROW_TOLERANCE = 0.12;
+export const FIRST_ROW_Y = 52;
+const ROW_HEIGHT = 51.4, ROW_TOLERANCE = 0.12;
 const NAMES = [850, 1006], PLAIN = [1050, 1084], TOTALS = [1172, 1214];
 const TEAM_HUES = { Red: [350, 374], Yellow: [30, 52], Green: [150, 175], Blue: [208, 232] };
 const TEAM_ROWS_NEEDED = 8, SCORES_NEEDED = 5;

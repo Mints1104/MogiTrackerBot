@@ -204,6 +204,8 @@ same messages, each with its own database.
   auto mode users.
 - In 12p, once all 12 players are known, a new name takes over the spot (and points) of whoever is missing: a CPU, a substitute
   or a rename (`seatNewcomers`). If two could have been replaced, the page asks (`openSwaps`); the PC program just guesses.
+- Players with the same name in 12p are told apart by their totals on the results (`splitSameNames`, page only). Someone who
+  comes back starts from 0 on the screen, so they're whoever is left over. If that isn't clear, it goes by the names.
 - 24p team scores (`room_scores.js`, page only) come from all 24 totals on the map before each race and on the final screen, read by
   `standings.js`. Until those show, the latest race's points come from its results (`addRaceList`), which the game scrolls through
   for about 1.5 seconds, just before the player's own result shows. If it isn't clear what everyone got, the scores wait for the map,

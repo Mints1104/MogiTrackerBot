@@ -28,7 +28,7 @@ scores.teamSize = size;
 const out = [];
 for (const race of races) {
   texts = race.texts;
-  const rows = race.rows.map(({ name, colour }) => ({ name: new Float32Array(new Uint8Array(Buffer.from(name, "base64")).buffer), colour }));
+  const rows = race.rows.map(({ name, colour, before }) => ({ name: new Float32Array(new Uint8Array(Buffer.from(name, "base64")).buffer), colour, before }));
   if (reload) {
     const saved = JSON.stringify(scores.save());
     scores = start();
@@ -217,3 +217,42 @@ def test_a_deleted_race_is_taken_out(bad: int, reload: bool) -> None:
     for when in range(bad, 4):
         played = [{**one, "remove": bad} if number == when else one for number, one in enumerate(races)]
         assert run_page(2, played, reload)[-1] == expected
+
+
+TWINS = ["Ann", "Bob", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "Jo", "Kay"]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+@pytest.mark.parametrize(
+    ("before", "expected"),
+    [
+        # The first Bob got 12 and the second 10. Then a Bob is 1st (15), and the other is 3rd (10).
+        ((10, 12), [22, 25]),
+        ((12, 10), [20, 27]),
+        ((9, 11), [22, 25]),  # everyone lost a point, because someone left
+        ((25, 22), [22, 25]),  # the race's points are already on
+        ((None, 12), [22, 25]),  # the unread one has to be the other Bob
+        ((None, 10), [20, 27]),
+        ((10, None), [22, 25]),
+        ((0, 12), [22, 25]),  # one came back, which starts them from 0
+        ((0, 10), [20, 27]),
+        ((None, None), [20, 27]),  # goes by the names
+        ((40, 60), [20, 27]),
+    ],
+    ids=[
+        "swapped", "same order", "a point less", "already added", "one unread", "one unread, other one", "one unread, swapped", "back from 0", "back from 0, same order", "unread", "far off",
+    ],
+)
+def test_the_page_tells_the_same_names_apart_by_their_totals(before: tuple[int | None, int], expected: list[int]) -> None:
+    names = Names()
+    first = [{**picture(names.row(name)), "before": 0} for name in TWINS]
+    order = ["Bob", "Ann", "Bob", *TWINS[3:]]
+    points = [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+    added = before == (25, 22)
+    totals = [before[0], 15 + (12 if added else 0), before[1], *(p * (2 if added else 1) for p in points[3:])]
+    second = [{**picture(names.row(name)), "before": total} for name, total in zip(order, totals)]
+    races = [{"place": 1, "texts": TWINS, "rows": first}, {"place": 2, "texts": order, "rows": second}]
+    for reload in (False, True):
+        scores = {player["index"]: player["points"] for player in run_page(FREE_FOR_ALL, races, reload, players=True)[-1]}
+        assert sorted([scores[1], scores[2]]) == expected
+        assert scores[0] == 27

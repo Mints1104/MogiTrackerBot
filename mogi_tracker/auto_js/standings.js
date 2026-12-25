@@ -1,7 +1,7 @@
 // Reads all 24 players' names and totals in a 24p mogi: from the map before each race, and from the screen after the last
 // one. Also what each player got in a race, while the game scrolls through its results. A picture is 1280x720 RGBA, as canvas
 // gives it.
-import { NAME } from "./recognise.js";
+import { FIRST_ROW_Y, NAME } from "./recognise.js";
 import { POINTS } from "./room_scores.js";
 
 const WIDTH = 1280, ROWS = 12;
@@ -25,6 +25,10 @@ const darkest = (data, x, y) => {
 };
 
 const green = (data, x, y) => data[(y * WIDTH + x) * 4 + 1];
+const darkness = (data, x, y) => {
+  const i = (y * WIDTH + x) * 4;
+  return 255 - (data[i] + data[i + 1] + data[i + 2]) / 3;
+};
 
 // Each digit's average shape: 10 across and 14 down, each from 0 to f. Then how wide it is for its height.
 export const DIGIT = { width: 10, height: 14 };
@@ -151,6 +155,15 @@ export function readFinalStandings(data) {
   if (yellow.length !== 1) return null;
   const rows = readRows(data, FINAL, (_, index) => index === yellow[0]);
   return rows.filter((row) => row.total !== null).length >= 16 ? rows : null;
+}
+
+// The totals from before the race on a 12p results screen, from 1st to 12th. Null where one can't be read. `colours` is each
+// row's team colour or null: those have dark numbers, besides the player's own.
+export function readTotalsBefore(data, colours) {
+  return colours.map((colour, row) => {
+    const middle = Math.round(FIRST_ROW_Y + RACE.height * row), area = [...RACE.totals, middle - 13, middle + 14];
+    return readTotal(data, ...area) ?? (colour ? readTotal(data, ...area, darkness) : null);
+  });
 }
 
 // The rows of a race's results that are in this picture, wherever they've scrolled to: each one's { name, before, gain }. Empty

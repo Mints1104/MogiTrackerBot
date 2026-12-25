@@ -10,6 +10,8 @@ const COMPARED_HEIGHT = 25, MOST_NEW_PLAYERS = 5, RACES_TO_READ = 4, TAGGED_NEED
 const CLEAR_LEAD = 0.02;
 // When a player is back while whoever took over from them is still in the room, their spot is theirs again.
 const BACK_BONUS = 0.1;
+// The most a total on the screen can be off by and still be the same player's.
+const MOST_TOTAL_CHANGE = 3;
 const { width: WIDTH, height: HEIGHT } = NAME;
 
 export const sum = (values) => values.reduce((total, value) => total + value, 0);
@@ -34,6 +36,8 @@ export class Player {
   colours = new Map();
   racesRead = 0;
   lastRace = 0;
+  // Their total on the screen after their latest race, which isn't always what they have: the game takes points off some who leave.
+  shown = 0;
   // Set once the teams are known, or by the user.
   tag = null;
   // The name of the CPU or substitute playing in their place.
@@ -78,8 +82,8 @@ export class TeamScores {
       places: [...this.places],
       races: this.races.map((points) => [...points]),
       swaps: this.swaps.map(({ name, ...swap }) => ({ ...swap, name: packed(name) })),
-      players: this.players.map(({ picture, standIn, readings, colours, racesRead, lastRace, tag }) => (
-        { picture: packed(picture), standIn: standIn && packed(standIn), readings: [...readings], colours: [...colours], racesRead, lastRace, tag }
+      players: this.players.map(({ picture, standIn, readings, colours, racesRead, lastRace, shown, tag }) => (
+        { picture: packed(picture), standIn: standIn && packed(standIn), readings: [...readings], colours: [...colours], racesRead, lastRace, shown, tag }
       )),
     };
   }
@@ -115,6 +119,8 @@ export class TeamScores {
       this.reset();
       found = new Map();
     }
+    const before = this.totalsBefore(pictures, found);
+    this.splitSameNames(found, before);
     for (const [row, index] of found) {
       const player = this.players[index];
       if (!player.standIn || alike(player.picture, names[row]) + BACK_BONUS < alike(player.standIn, names[row])) continue;
@@ -127,6 +133,7 @@ export class TeamScores {
       const player = this.players[found.get(row)], { colour } = pictures.at(-1)[row];
       points.set(found.get(row), POINTS[row]);
       player.lastRace = this.races.length + 1;
+      player.shown = (before[row] ?? player.shown) + POINTS[row];
       if (colour) add(player.colours, colour);
       if (!player.standIn) await this.readName(player, names[row]);
     }
@@ -278,6 +285,45 @@ export class TeamScores {
       used.add(index);
     }
     return found;
+  }
+
+  // Players with the same name are told apart by their totals on the screen, which have to be close to what they were last time.
+  // `before` has each row's total from before the race, or null. The PC program doesn't do this.
+  splitSameNames(found, before) {
+    const left = new Set(this.players.keys());
+    const name = (index) => this.players[index].standIn ?? this.players[index].picture;
+    for (const first of left) {
+      const same = [...left].filter((index) => index === first || alike(name(first), name(index)) >= SAME_NAME);
+      for (const index of same) left.delete(index);
+      const rows = [...found.keys()].filter((row) => same.includes(found.get(row)));
+      if (same.length < 2 || !rows.length) continue;
+      const change = (row, index) => Math.abs(before[row] - this.players[index].shown);
+      if (rows.every((row) => before[row] !== null && change(row, found.get(row)) === 0)) continue;
+      // Someone who left and came back starts from 0 again, so they're whoever is left once the others are found. The same
+      // goes for a total that can't be read.
+      const isLost = (row) => before[row] === null || (before[row] === 0 && same.every((index) => change(row, index) > MOST_TOTAL_CHANGE));
+      const lost = rows.filter(isLost), known = rows.filter((row) => !isLost(row));
+      if (lost.length > 1 || (lost.length && rows.length < same.length)) continue;
+      // Everyone's total can be a point or two lower after someone disconnects, so what counts is who has more.
+      known.sort((a, b) => before[a] - before[b]);
+      const seats = same.length === known.length
+        ? same.sort((a, b) => this.players[a].shown - this.players[b].shown)
+        : known.map((row) => same.reduce((best, index) => (change(row, index) < change(row, best) ? index : best), found.get(row)));
+      if (new Set(seats).size < known.length || known.some((row, i) => change(row, seats[i]) > MOST_TOTAL_CHANGE)) continue;
+      known.forEach((row, i) => found.set(row, seats[i]));
+      for (const row of lost) found.set(row, same.find((index) => !seats.includes(index)));
+    }
+  }
+  // Each row's total from before the race. The game adds the race's points soon after, so it takes the lowest one seen, and
+  // takes the points off again if they were already on.
+  totalsBefore(pictures, found) {
+    const lowest = pictures[0].map((_, row) => {
+      const seen = pictures.map((picture) => picture[row].before ?? null).filter((total) => total !== null);
+      return seen.length ? Math.min(...seen) : null;
+    });
+    const added = lowest.map((total, row) => (total === null ? null : total - POINTS[row]));
+    const fits = (totals) => [...found].filter(([row, index]) => totals[row] !== null && Math.abs(totals[row] - this.players[index].shown) <= MOST_TOTAL_CHANGE).length;
+    return fits(added) > fits(lowest) ? added : lowest;
   }
 
   async readName(player, picture) {
