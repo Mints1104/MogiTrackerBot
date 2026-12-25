@@ -7,6 +7,9 @@ import { findStart } from "./routes.js";
 const READS_NEEDED = 3;
 // The map stays up for about 10 seconds. A sighting this long after the last one is a new map.
 const SAME_MAP_MS = 30000;
+// Before race 1 the player can open the map themselves, and it names whatever they point at. So then every sighting after a
+// gap this long is a new map, and so is another name on the same one.
+const REOPENED_MAP_MS = 3000;
 
 function mostRead(names) {
   const [first, second] = [...names].sort((a, b) => b[1] - a[1]);
@@ -18,10 +21,10 @@ const count = (names, name) => names.set(name, (names.get(name) || 0) + 1);
 let readers;
 
 // `on` has map(), track(name, spot), results(rows, place), standings(rows, final) and place(number, or null if it couldn't be
-// read). `newMap` tells the worker to expect a result. A route whose start isn't clear is named "? → Acorn Heights",
-// and `spot` is where its name was.
-export async function createRaceReader(on, newMap) {
-  readers ??= Promise.all([createNumberReader(), createTrackReader()]);
+// read), and beforeRace1(), whether race 1 is still to be saved. `newMap` tells the worker to
+// expect a result. A route whose start isn't clear is named "? → Acorn Heights", and `spot` is where its name was. `load` is only for tests.
+export async function createRaceReader(on, newMap, load = () => Promise.all([createNumberReader(), createTrackReader()])) {
+  readers ??= load();
   let readNumber, readTrack;
   try {
     [readNumber, readTrack] = await readers;
@@ -29,10 +32,19 @@ export async function createRaceReader(on, newMap) {
     readers = undefined;  // so the next try loads them again
     throw error;
   }
-  let map = null, busy = false, extraRows = [];
+  let map = null, busy = false, extraRows = [], sighted = -Infinity, reopened = false;
 
+  function startMap(now) {
+    map = { names: new Map(), name: null, others: [], last: now };
+    reopened = false;
+    newMap();
+    on.map();
+  }
   async function seeMap(labels, now) {
-    if (busy || (map && map.done && now - map.last <= SAME_MAP_MS)) return;
+    // Counted even while a name is being read, which can take a while on a slow PC.
+    if (now - sighted > REOPENED_MAP_MS) reopened = true;
+    sighted = now;
+    if (busy || (map && map.name && !on.beforeRace1() && now - map.last <= SAME_MAP_MS)) return;
     busy = true;
     let track, spot;
     try {
@@ -46,17 +58,20 @@ export async function createRaceReader(on, newMap) {
       busy = false;
     }
     if (!track) return;
-    if (!map || now - map.last > SAME_MAP_MS) {
-      map = { names: new Map(), done: false };
-      newMap();
-      on.map();
-    }
+    const read = spot ? `${findStart(track, ...spot) || "?"} → ${track}` : track;
+    if (!map || now - map.last > SAME_MAP_MS || (reopened && on.beforeRace1())) startMap(now);
     map.last = now;
-    count(map.names, spot ? `${findStart(track, ...spot) || "?"} → ${track}` : track);
-    const name = mostRead(map.names);
-    if (!name) return;
-    map.done = true;
-    on.track(name, spot);
+    if (map.name) {
+      // Still before race 1. The same few reads in a row as for a new map mean the name has changed.
+      map.others = read === map.name ? [] : [...map.others.filter((other) => other === read), read];
+      if (map.others.length < READS_NEEDED) return;
+      startMap(now);
+      map.names.set(read, READS_NEEDED);
+    } else {
+      count(map.names, read);
+    }
+    map.name = mostRead(map.names);
+    if (map.name) on.track(map.name, spot);
   }
 
   async function finishExtraRows(reads) {

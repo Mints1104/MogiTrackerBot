@@ -190,6 +190,8 @@ same messages, each with its own database.
 - Routes (`routes.js`): the map only names the finish, so the start comes from where that name is. The name is below its track when
   the road comes from above, and the map is zoomed to fit the route. If two starts fit, the page asks, and `/dashboard/api/auto/unclear_route` keeps
   where the name was in `error_log`. `tests/test_auto_page_routes.py` has the real maps.
+- Before race 1 is saved, players can open the map themselves, and it names whatever they point at. So until then
+  (`beforeRace1`), a new name replaces the last one and nothing counts as a missed race. The PC program doesn't do this.
 - Names on the results are read by PaddleOCR in `name_worker.js` (28 MB from jsDelivr and Hugging Face, also pinned, kept in
   the browser's Cache Storage), because it knows Japanese. `track_reader.js` falls back to Tesseract if it can't be used.
 - The page keeps the mogi's team scores in `localStorage` (they hold pictures of names, so they stay on the PC) and carries

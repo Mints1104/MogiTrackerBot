@@ -91,13 +91,16 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     api("auto/unclear_route", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ finish, x: Math.round(x), y: Math.round(y) }) })
       .catch((error) => console.warn("Couldn't report the route:", error));
   }
+  // Until race 1 is added, a map could just be the player looking at it while they wait, so it isn't a missed race.
+  const beforeRace1 = () => !mogi?.active || !(mogi.races.length || help.some((race) => race.canAdd));
   function onTrack(name, spot) {
-    if (current?.track) {
+    const waiting = beforeRace1();
+    if (current?.track && !waiting) {
       if (current.track === name && mapSeen - current.started < SAME_RACE_MS) return;
       missed();
     }
     setCurrent({ track: name, started: mapSeen });
-    if (routeEnd(name)) reportRoute(routeEnd(name), spot);
+    if (routeEnd(name) && !waiting) reportRoute(routeEnd(name), spot);
     draw("main");
   }
   function onPlace(place) {
@@ -312,7 +315,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       cameraId = track.getSettings().deviceId;
       worker?.terminate();
       const made = new Worker("/dashboard/auto/worker.js", { type: "module" });
-      const onMessage = await createRaceReader({ map: onMap, track: onTrack, place: onPlace, results: onResults, standings: onStandings }, () => made.postMessage({ newMap: true }));
+      const onMessage = await createRaceReader({ map: onMap, track: onTrack, place: onPlace, results: onResults, standings: onStandings, beforeRace1 }, () => made.postMessage({ newMap: true }));
       worker = made;
       loadNameReader().catch((error) => console.error(error));  // early, as the first time is a big download
       made.onmessage = ({ data }) => {
