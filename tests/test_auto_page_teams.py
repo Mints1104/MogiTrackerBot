@@ -118,6 +118,14 @@ def test_the_page_can_name_a_team_after_a_japanese_tag() -> None:
     assert run_page(None, races)[-1][0]["tag"] == "\u3046"
 
 
+def test_a_japanese_tag_counts_when_its_marks_are_missed() -> None:
+    names = Names()
+    rows = [picture(names.row(name)) for name in PAIRS]
+    texts = ["\u3053\u307e", "\u3054\u307e", *PAIRS[2:]]
+    races = [{"place": 1, "texts": texts, "rows": rows}] * 2
+    assert run_page(None, races)[-1][0]["tag"] == "\u3054"
+
+
 @pytest.mark.skipif(NODE is None, reason="needs Node.js")
 @pytest.mark.parametrize("reload", [False, True])
 def test_a_free_for_all_shows_every_player(reload: bool) -> None:

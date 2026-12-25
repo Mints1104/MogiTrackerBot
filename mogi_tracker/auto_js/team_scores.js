@@ -17,6 +17,17 @@ export const mean = (values) => sum(values) / values.length;
 const add = (counts, key, times = 1) => counts.set(key, (counts.get(key) || 0) + times);
 // [key, times], or undefined. The first one added wins a tie.
 export const mostCommon = (counts) => [...counts].sort((a, b) => b[1] - a[1])[0];
+// The same for first letters, where the reader can miss the small marks on a Japanese one, like こ for ご. So those count as one
+// letter, with its marks if they were ever seen. The PC program doesn't do this.
+const withoutMarks = (letter) => (/[\u3040-\u30ff]/.test(letter) ? letter.normalize("NFD")[0] : letter);
+function mostCommonLetter(counts) {
+  const together = new Map();
+  for (const [letter, times] of counts) add(together, withoutMarks(letter), times);
+  const [plain, times] = mostCommon(together) || [];
+  if (!plain) return undefined;
+  const marked = new Map([...counts].filter(([letter]) => letter !== plain && withoutMarks(letter) === plain));
+  return [mostCommon(marked)?.[0] ?? plain, times];
+}
 
 export class Player {
   readings = new Map();
@@ -36,7 +47,7 @@ export class Player {
     if (this.tag !== null) return this.tag;
     const letters = new Map();
     for (const [reading, times] of this.readings) add(letters, [...reading][0].toUpperCase(), times);
-    return mostCommon(letters)?.[0] ?? "?";
+    return mostCommonLetter(letters)?.[0] ?? "?";
   }
 }
 
@@ -285,6 +296,7 @@ export class TeamScores {
     for (const [tag, members] of teams) for (const player of members) player.tag = tag;
     this.settled = true;
     this.placeNewcomers();  // anyone who left before the teams were clear
+    this.nameUnread();
   }
 
   // Teams called "#3" get their tag once enough of their players' names read the same. The PC program doesn't do this.
@@ -295,7 +307,7 @@ export class TeamScores {
       for (const player of this.players) {
         if (player.tag === tag) for (const [reading, times] of player.readings) add(letters, [...reading][0].toUpperCase(), times);
       }
-      const [letter, times] = mostCommon(letters) || ["", 0];
+      const [letter, times] = mostCommonLetter(letters) || ["", 0];
       const taken = this.players.some((player) => player.tag === letter);
       if (/^[\p{L}\p{N}]$/u.test(letter) && !taken && times * 2 > sum([...letters.values()])) this.renameTeam(tag, letter);
     }
@@ -370,7 +382,7 @@ export function likenesses(players, useReadings) {
     else if (one.tag !== null || other.tag !== null) score = one.likelyTag === other.likelyTag ? 0.9 : 0;
     else {
       score = alike(one.firstLetter, other.firstLetter, LETTER_WIDTH);
-      if (useReadings && one.likelyTag === other.likelyTag && one.likelyTag !== "?") score = Math.max(score, 0.9);
+      if (useReadings && withoutMarks(one.likelyTag) === withoutMarks(other.likelyTag) && one.likelyTag !== "?") score = Math.max(score, 0.9);
     }
     likeness[first][second] = likeness[second][first] = score;
   }));

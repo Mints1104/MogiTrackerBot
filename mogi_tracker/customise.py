@@ -125,7 +125,7 @@ CUSTOMISE_PAGE = r"""<!doctype html>
       <div class="link-row" id="teams-link" hidden>
         <div>
           <h3>Team table</h3>
-          <p><b>420 × 450</b> (1440p: 560 × 600)<br>For 24p 2v2s: <b>420 × 790</b> (1440p: 560 × 1054)<br>Add this as a new browser source</p>
+          <p><b>420 × 450</b> (1440p: 560 × 600)<br>It scrolls if there are too many teams to fit<br>Add this as a new browser source</p>
         </div>
         <button type="button" id="copy-teams" aria-label="Copy team table link">Copy link</button>
       </div>

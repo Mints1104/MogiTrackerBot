@@ -13,6 +13,9 @@ const POINTS = [15, 12, 10, 9, 9, 8, 8, 7, 7, 6, 6, 6, 5, 5, 5, 4, 4, 4, 3, 3, 3
 // The same name in the same spot as last time. Anyone else is looked for in the whole list.
 const SAME_SPOT = 0.8;
 const MOST_NEW_PLAYERS = 12, LONGEST_TAG = 4;
+// How much less alike a name counts as when its total can't be that player's, unless they left and came back from 0. The list
+// can change order when someone leaves, and one letter can look like another: C and E are 0.8 alike.
+const WRONG_TOTAL = 0.2;
 
 export class RoomScores extends TeamScores {
   reset() {
@@ -38,7 +41,13 @@ export class RoomScores extends TeamScores {
   // one, "covered" if there are totals it couldn't read, or "unclear" if they don't add up. Only "added" changes anything.
   async addStandings(rows, final = false) {
     if (rows.some((row) => row.total === null)) return "covered";
-    let seats = this.players.length ? this.findSeats(rows, final) : null;
+    let seats = null, gains = null;
+    // There's usually been one race. If that can't be right, some were missed.
+    for (const races of this.players.length ? [1, RACES - this.counted] : []) {
+      seats = this.findSeats(rows, final, races);
+      gains = this.workOutGains(rows, seats);
+      if (gains && gains.races <= races) break;
+    }
     if (seats && seats.filter((seat) => seat.isNew).length > MOST_NEW_PLAYERS) {
       if (final) return "unclear";
       seats = null;
@@ -48,13 +57,13 @@ export class RoomScores extends TeamScores {
       this.reset();
       this.players = rows.map((row, spot) => Object.assign(new Player(row.name), { total: 0, shown: 0, spot, standIn: null, wasCpu: row.cpu }));
       seats = rows.map((_, index) => ({ index, isSame: true }));
+      gains = this.workOutGains(rows, seats);
     }
     const changed = rows.some((row, i) => !seats[i].isSame || row.total !== this.players[seats[i].index].shown);
     if (!changed) {
       await this.readNames(rows, seats);
       return "same";
     }
-    const gains = this.workOutGains(rows, seats);
     if (!gains) return "unclear";
     rows.forEach((row, i) => {
       const player = this.players[seats[i].index];
@@ -89,9 +98,13 @@ export class RoomScores extends TeamScores {
   }
 
   // Whose seat each row is. `isSame` if it's who was there last time, `isBack` if it's the seat's first player again, and
-  // `isNew` if it's someone else: a CPU or a substitute.
-  findSeats(rows, final) {
+  // `isNew` if it's someone else: a CPU or a substitute. `races` is the most there can have been since then.
+  findSeats(rows, final, races) {
     const seats = rows.map(() => null), free = new Set(this.players.keys());
+    const fits = (row, index) => {
+      const gain = rows[row].total - this.players[index].shown;
+      return gain >= 0 && gain <= MOST_POINTS * races;
+    };
     const likeness = (row, index) => {
       const { picture, standIn } = this.players[index], first = alike(picture, rows[row].name), now = standIn ? alike(standIn, rows[row].name) : 0;
       return { row, index, score: Math.max(first, now), isSame: !standIn || now > first, isBack: Boolean(standIn) && now <= first };
@@ -103,14 +116,13 @@ export class RoomScores extends TeamScores {
     if (!final) {
       for (const index of [...free]) {
         const found = likeness(this.players[index].spot, index);
-        if (found.score >= SAME_SPOT && !seats[found.row]) take(found);
+        if (found.score >= SAME_SPOT && !seats[found.row] && fits(found.row, index)) take(found);
       }
     }
     const missing = () => rows.flatMap((_, row) => (seats[row] ? [] : [row]));
     const pairs = missing().flatMap((row) => [...free].map((index) => likeness(row, index))).filter((pair) => pair.score >= SAME_NAME);
-    // Points only go up while someone stays, which helps when two names look alike.
-    const fits = ({ row, index }) => Number(rows[row].total >= this.players[index].shown);
-    pairs.sort((a, b) => (final ? fits(b) - fits(a) : 0) || b.score - a.score);
+    const rank = ({ row, index, score }) => score - (fits(row, index) ? 0 : WRONG_TOTAL);
+    pairs.sort((a, b) => rank(b) - rank(a));
     for (const pair of pairs) if (!seats[pair.row] && free.has(pair.index)) take(pair);
     // Substitutes have the same tag as the player they're in for.
     if (this.settled) {
@@ -164,9 +176,11 @@ export class RoomScores extends TeamScores {
       if (at < 0) return null;
       left.splice(at, 1);
     }
-    // A CPU that has just taken over starts from 0, so it can show what it got.
+    // A CPU that has just taken over starts from 0, or from the player's total if they left after the race. So it can show
+    // what it got, unless both could be right.
     const unsure = unknown.filter((i) => {
-      const at = seats[i].isNew && rows[i].cpu ? left.indexOf(rows[i].total) : -1;
+      const { total } = rows[i], could = new Set([total, total - this.players[seats[i].index].shown].filter((gain) => left.includes(gain)));
+      const at = seats[i].isNew && rows[i].cpu && could.size === 1 ? left.indexOf([...could][0]) : -1;
       if (at >= 0) [points[i]] = left.splice(at, 1);
       return at < 0;
     });
@@ -220,6 +234,7 @@ export class RoomScores extends TeamScores {
     for (const [tag, members] of teams) for (const player of members) player.tag = tag;
     this.settled = true;
     this.nameAlikeTeams(typed);
+    this.nameUnread();
   }
 
   // With this many teams, some start with the same letter. Those get as much of their tag as it takes to tell them apart.

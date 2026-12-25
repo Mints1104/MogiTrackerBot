@@ -69,8 +69,8 @@ class Room:
         self.shown[seat] = shown
         self.cpus = self.cpus | {seat} if cpu else self.cpus - {seat}
 
-    def show(self, final: bool = False) -> None:
-        rows = [{"name": self.names[i], "total": self.shown[i], "own": i == 0, "cpu": i in self.cpus} for i in range(24)]
+    def show(self, final: bool = False, spots: list[int] | None = None) -> None:
+        rows = [{"name": self.names[i], "total": self.shown[i], "own": i == 0, "cpu": i in self.cpus} for i in spots or range(24)]
         if final:
             rows.sort(key=lambda row: -row["total"])
         self.screens.append({"rows": rows, "final": final})
@@ -78,10 +78,14 @@ class Room:
     def teams(self, size: int = 2) -> dict[int, int]:
         return {start // size: sum(self.points[start:start + size]) for start in range(0, 24, size)}
 
-    def play(self, size: int | None = None, reload: bool = False, answers: list | None = None) -> list[dict[str, Any]]:
+    def play(self, size: int | None = None, reload: bool = False, answers: list | None = None, lookalike: tuple[str, str] | None = None) -> list[dict[str, Any]]:
         names = Names()
         used = dict.fromkeys(row["name"] for screen in self.screens for row in screen["rows"])
-        pictures = {name: base64.b64encode(names.row(name).name.astype("<f4").tobytes()).decode() for name in used}
+        drawn = {name: names.row(name).name for name in used}
+        if lookalike:
+            one, other = lookalike
+            drawn[one] = drawn[other] * 0.75 + drawn[one] * 0.25
+        pictures = {name: base64.b64encode(name_picture.astype("<f4").tobytes()).decode() for name, name_picture in drawn.items()}
         body = {"size": size, "screens": self.screens, "pictures": pictures, "reload": reload, "answers": answers or []}
         done = subprocess.run(
             [NODE, "--input-type=module", "-e", SCRIPT, (AUTO_JS / "room_scores.js").as_uri()],
@@ -156,6 +160,20 @@ def test_a_cpu_that_took_over_shows_its_points() -> None:
     assert points_of(out[-1]["teams"]) == room.teams() and not out[1]["doubts"]
 
 
+def test_a_cpu_can_carry_on_from_the_players_total() -> None:
+    room = Room()
+    for _ in range(4):
+        room.race()
+        room.show()
+    room.race(quit_race=(5,))  # leaves in the race, and is back on 0
+    room.shown[5] = 0
+    room.join(12, "Spike", cpu=True, shown=room.points[12])  # leaves after it
+    room.show()
+    out = room.play()
+    assert not out[-2]["doubts"]
+    assert points_of(out[-1]["teams"]) == room.teams()
+
+
 def test_asks_who_got_what_when_two_teams_lose_someone_in_one_race() -> None:
     room = Room()
     room.race()
@@ -213,6 +231,23 @@ def test_someone_who_comes_back_with_their_tag_on(size: int | None, cpu: bool) -
     out = room.play(size, reload=True)
     assert all(step["teams"] is None for step in out[:2 if cpu else 1])
     assert [points_of(step["teams"]) for step in out[-5:-1]] == expected
+
+
+def test_a_new_order_does_not_mix_up_names_that_look_alike() -> None:
+    # Someone left, which moved everyone, and "C" was where "E" had been. Their totals tell them apart.
+    room = Room([*PAIRS[:4], "C", "Cob", *PAIRS[6:8], "E", "Eob", *PAIRS[10:]])
+    room.show()
+    for _ in range(3):
+        room.race()
+        room.show()
+    room.race(quit_race=(15,), order=[8, *(seat for seat in range(24) if seat not in (4, 8)), 4])
+    room.join(15, "Spike", cpu=True, shown=room.points[15])
+    spots = list(range(24))
+    spots[4], spots[8] = 8, 4
+    room.show(spots=spots)
+    out = room.play(lookalike=("E", "C"))
+    assert out[-2]["result"] == "added" and out[-2]["races"] == 4 and not out[-2]["guessed"]
+    assert {player["index"]: player["points"] for player in out[-2]["players"]} == dict(enumerate(room.points))
 
 
 def test_catches_up_after_missing_a_map() -> None:

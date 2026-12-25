@@ -305,6 +305,7 @@ OVERLAY_PAGE = """<!doctype html>
     display: grid; grid-template-columns: calc(46 * var(--u)) 1fr auto calc(74 * var(--u)); gap: calc(14 * var(--u));
     align-items: center; padding: calc(8 * var(--u)) calc(12 * var(--u)); border-radius: calc(14 * var(--u));
   }
+  #full .team[hidden] { display: none; }
   #full .gap { font-size: 0.75em; text-align: right; }
   #full .own { background: rgba(240, 178, 50, 0.9); color: #241700; text-shadow: none; }
   body.teams-only { --u: calc(100vw / 420); justify-content: flex-start; }
@@ -339,8 +340,8 @@ const hideIdle = params.get("idle") === "hide" && !preview;
 const teamsOnly = params.has("teams");
 document.body.classList.toggle("teams-only", teamsOnly);
 const DEFAULT_LOOK = { style: "classic", opacity: null, show_points: true, teams: "off" };
-const NEXT_TEAM_MS = 4000;
-let teamStyle = "off", teamScores = null, lastTeams = null;
+const NEXT_TEAM_MS = 4000, NEXT_PAGE_MS = 6000;
+let teamStyle = "off", teamScores = null, lastTeams = null, teamPage = 0;
 
 // Applies the saved settings. Anything set in the URL wins over them: ?newui, ?points, ?opacity.
 function applyLook(settings) {
@@ -372,6 +373,7 @@ function span(className, text) {
 function teamRow(team, small) {
   const row = document.createElement("div");
   row.className = "team" + (team.own ? " own" : "");
+  row.dataset.order = team.order;
   const badge = span("place" + (team.place <= 3 ? " p" + team.place : ""), team.place);
   if (small) {
     const ending = document.createElement("small");
@@ -393,8 +395,9 @@ function renderTeams() {
   full.hidden = style !== "full";
   if (style === "off") return;
   const own = teamScores.teams.find((team) => team.own);
-  const teams = teamScores.teams.map((team) => ({
+  const teams = teamScores.teams.map((team, order) => ({
     ...team,
+    order,
     place: 1 + teamScores.teams.filter((other) => other.points > team.points).length,
     gap: team.points - own.points,
   }));
@@ -409,8 +412,33 @@ function renderTeams() {
     head.className = "head";
     head.append("Teams", span("", "Race " + teamScores.races + " / 12"));
     full.replaceChildren(head, ...teams.map((team) => teamRow(team, false)));
+    showTeamPage(false);
   }
 }
+
+// If the full list is taller than its source, it takes turns showing part of it. The player's own team always stays: in its
+// place next to the others shown, or else at the top.
+function showTeamPage(moving) {
+  const full = document.getElementById("full"), rows = [...full.querySelectorAll(".team")];
+  if (full.hidden || !rows.length) return;
+  rows.sort((a, b) => a.dataset.order - b.dataset.order);
+  for (const row of rows) row.hidden = false;
+  full.append(...rows);
+  const tall = rows[0].offsetHeight, room = Math.floor((innerHeight - full.offsetHeight) / tall + rows.length + 0.01);
+  if (room >= rows.length || room < 2) return;
+  const own = rows.findIndex((row) => row.classList.contains("own")), others = rows.filter((_, i) => i !== own), size = room - 1;
+  teamPage %= Math.ceil(others.length / size);
+  // The last part is always full too.
+  const from = Math.min(teamPage * size, others.length - size), shown = others.slice(from, from + size);
+  for (const row of others) row.hidden = !shown.includes(row);
+  if (own > rows.indexOf(shown.at(-1)) + 1) full.querySelector(".head").after(rows[own]);
+  if (moving) for (const row of shown) row.animate([{ opacity: 0, transform: "translateY(60%)" }, { opacity: 1, transform: "none" }], { duration: 400, easing: "ease-out" });
+}
+setInterval(() => {
+  teamPage++;
+  showTeamPage(true);
+}, NEXT_PAGE_MS);
+addEventListener("resize", () => showTeamPage(false));
 
 // The closest to the top comes first, then the rest in order.
 setInterval(() => {
