@@ -56,6 +56,7 @@ RECENT_MOGIS_SHOWN = 5
 # Names in command_usage, next to the bot's commands.
 WEB_EDIT = "web:edit mogi"
 WEB_DELETE = "web:delete mogi"
+WEB_DELETE_RACE = "web:delete race"
 AUTO_JS = Path(__file__).with_name("auto_js")
 MONTH_PATTERN = re.compile(r"20[0-9]{2}-(0[1-9]|1[0-2])")
 # Every track and route a race can be changed to, by abbreviation.
@@ -319,6 +320,7 @@ def build_auto_mogi(db: Database, user_id: int) -> dict[str, Any] | None:
         "active": record.status == STATUS_ACTIVE,
         "races": [
             {
+                "id": entry.entry_id,
                 "number": entry.race_number,
                 "abbr": entry.track_abbr,
                 "name": entry.track_name,
@@ -650,6 +652,14 @@ def add_dashboard_routes(
             raise web.HTTPNotFound()
         return web.Response(body=picture, content_type="image/jpeg", headers={**NO_STORE, "X-Content-Type-Options": "nosniff"})
 
+    async def delete_auto_race(request: web.Request) -> web.Response:
+        session = require_auto_user(request)
+        require_own_page(request)
+        if not db.delete_active_race(session.user_id, int(request.match_info["race_id"])):
+            raise web.HTTPNotFound()
+        count_use(WEB_DELETE_RACE, session.user_id)
+        return web.json_response({}, headers=NO_STORE)
+
     async def auto_teams(request: web.Request) -> web.Response:
         session = require_auto_user(request)
         require_own_page(request)
@@ -682,6 +692,7 @@ def add_dashboard_routes(
         app.router.add_get(COOKIE_PATH + "/auto/{name:[a-z_]+}.js", auto_file)
         app.router.add_get(f"{COOKIE_PATH}/api/auto/mogi", auto_mogi)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/teams", auto_teams)
+        app.router.add_delete(COOKIE_PATH + "/api/auto/race/{race_id:[0-9]{1,18}}", delete_auto_race)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/unclear_route", auto_unclear_route)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/report", auto_report)
         if on_auto_race is not None:

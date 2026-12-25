@@ -4,6 +4,8 @@ import asyncio
 import base64
 import io
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -17,14 +19,22 @@ from auto_mode.obs import ObsError, ObsSource, auth_answer
 from auto_mode.races import Race, RaceTracker
 from auto_mode.recognise import find_map_label, find_place, match_track
 from auto_mode.watch import TRACK_NAMES, Watcher
+from mogi_tracker.dashboard import AUTO_JS
 
 SAMPLES = Path(watch.__file__).parent / "samples"
 
 
-def results_frame(place: float) -> np.ndarray:
+def add_totals(frame: np.ndarray, players: int = 12) -> None:
+    for row in range(players):
+        middle = round(52 + 51.4 * row)
+        frame[middle - 7 : middle + 8, 1180:1200] = 255
+
+
+def results_frame(place: float, players: int = 12) -> np.ndarray:
     frame = np.full((720, 1280, 3), 60, np.uint8)
     middle = 52 + 51.4 * (place - 1)
     frame[round(middle - 23) : round(middle + 23), 700:1230] = (250, 180, 20)
+    add_totals(frame, players)
     return frame
 
 
@@ -51,7 +61,30 @@ def play(tracker: RaceTracker, places: list[int | None], at: float = 100.0) -> l
 def test_finds_every_place_but_not_between_rows() -> None:
     assert [find_place(results_frame(place)) for place in range(1, 13)] == list(range(1, 13))
     assert find_place(results_frame(4.6)) is None
+    assert find_place(results_frame(3, players=6)) == 3  # half the room left
     assert find_place(np.zeros((720, 1280, 3), np.uint8)) is None
+
+
+def test_a_yellow_handrail_is_not_a_results_screen() -> None:
+    assert find_place(results_frame(6, players=3)) is None
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_the_page_finds_the_same_places() -> None:
+    frames = [results_frame(place) for place in range(1, 13)]
+    frames += [results_frame(4.6), results_frame(3, players=6), results_frame(6, players=3), results_frame(13, players=7)]
+    script = """
+const { findPlace } = await import(process.argv[1]);
+const { readFileSync } = await import("node:fs");
+const all = readFileSync(0), size = 1280 * 720 * 4, places = [];
+for (let at = 0; at < all.length; at += size) places.push(findPlace(all.subarray(at, at + size)));
+console.log(JSON.stringify(places));"""
+    pictures = b"".join(np.dstack([frame, np.full((720, 1280), 255, np.uint8)]).tobytes() for frame in frames)
+    done = subprocess.run(
+        ["node", "--input-type=module", "-e", script, (AUTO_JS / "recognise.js").as_uri()], input=pictures, capture_output=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [*range(1, 13), None, 3, None, None]
 
 
 @pytest.mark.parametrize("team", TEAM_COLOURS)
@@ -238,7 +271,10 @@ def test_reads_every_race_in_the_recorded_mogis(
                 assert find_map_label(picture) is not None
                 watcher.look(picture, number * 200 + step / 4)
             for step, path in enumerate(sorted(SAMPLES.glob(f"{prefix}{number:02d}_result_*"))):
-                watcher.look(sample_frame(path, *result_at), number * 200 + 150 + step / 4)
+                picture = sample_frame(path, *result_at).copy()
+                if not prefix:  # these were cut too narrow to have the totals
+                    add_totals(picture)
+                watcher.look(picture, number * 200 + 150 + step / 4)
     assert watcher.races == expected
     if prefix == "pairs":  # the Lounge table, with one player gone for the last race
         assert list(watcher.teams.totals().values()) == [182, 171, 170, 165, 155, 141]

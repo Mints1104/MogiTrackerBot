@@ -291,3 +291,39 @@ def test_everything_the_page_downloads_has_a_pinned_version_and_hash() -> None:
     worker = (AUTO_JS / "name_worker.js").read_text(encoding="utf-8")
     assert len(re.findall(r'^const [A-Z]+ = \[(?:RUNTIME|MODEL) \+ "[^"]+", "sha384-[A-Za-z0-9+/]{64}"\];$', worker, re.M)) == 5
     assert re.search(r"onnxruntime-web@\d+\.\d+\.\d+/", worker) and re.search(r"/resolve/[0-9a-f]{40}/", worker)
+
+
+def test_the_page_can_delete_races_from_its_own_users_active_mogi(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    mogi_id, _ = db.create_mogi_or_get_active(0, USER, 24)
+    others, _ = db.create_mogi_or_get_active(0, OTHER, 24)
+    for mogi in (mogi_id, others):
+        for placement in (23, 5, 9):
+            db.add_race_entry(mogi, "FO", placement)
+    db.set_team_scores(USER, mogi_id, 3, [{"tag": "A", "points": 432, "own": True}])
+    db.set_team_scores(OTHER, others, 3, [{"tag": "A", "points": 432, "own": True}])
+    path = "/dashboard/api/auto/race/"
+    [first, second, _], [theirs, *_] = db.list_entries(mogi_id), db.list_entries(others)
+
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        assert (await client.delete(f"{path}{first.entry_id}", headers=page)).status == 401
+        await log_in(client)
+        assert (await client.delete(f"{path}{first.entry_id}")).status == 403
+        assert (await client.delete(f"{path}{theirs.entry_id}", headers=page)).status == 404
+        races = (await (await client.get("/dashboard/api/auto/mogi")).json())["mogi"]["races"]
+        assert (await client.delete(f"{path}{races[0]['id']}", headers=page)).status == 200
+        assert (await client.delete(f"{path}{races[0]['id']}", headers=page)).status == 404
+        left = (await (await client.get("/dashboard/api/auto/mogi")).json())["mogi"]["races"]
+        assert [(race["id"], race["number"], race["placement"]) for race in left] == [(races[1]["id"], 1, 5), (races[2]["id"], 2, 9)]
+        db.stop_mogi(mogi_id)
+        assert (await client.delete(f"{path}{second.entry_id}", headers=page)).status == 404
+
+    async def someone_else(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        assert (await client.delete(f"{path}{second.entry_id}", headers=page)).status == 404
+
+    run(db, scenario)
+    run(db, someone_else, admin=OTHER)
+    assert [entry.placement for entry in db.list_entries(mogi_id)] == [5, 9] and len(db.list_entries(others)) == 3
+    # They still had the race's points, so the overlay shouldn't show them.
+    assert db.get_team_scores(mogi_id) is None and db.get_team_scores(others) is not None

@@ -34,6 +34,9 @@ export class RoomScores extends TeamScores {
     // Points nobody can be sure about, when two players are missing some from the same race: `values[i]` went to the player `seats[i]`.
     this.doubts = [];
     this.guessed = false;  // whether some points had to be shared out without knowing the values
+    // What each player got, for taking a race out again: { races, points }. Races this page missed are together in one.
+    this.history = [];
+    this.skipNext = false;  // whether the next standings only have a new race that was deleted
   }
   get raceCount() {
     return this.counted + (this.early ? 1 : 0);
@@ -45,18 +48,78 @@ export class RoomScores extends TeamScores {
     return false;
   }
   save() {
-    const { counted, early, doubts, guessed } = this, saved = super.save();
+    const { counted, early, doubts, guessed, history, skipNext } = this, saved = super.save();
     this.players.forEach(({ total, shown, spot, wasCpu, gained }, i) => Object.assign(saved.players[i], { total, shown, spot, wasCpu, gained }));
-    return { ...saved, counted, early, doubts, guessed };
+    return { ...saved, counted, early, doubts, guessed, history, skipNext };
+  }
+  restore(saved) {
+    super.restore(saved);
+    // Scores kept before there was a history.
+    if (!saved.history && this.counted) this.history = [{ races: this.counted, points: this.players.map(({ total }) => total) }];
+  }
+
+  // Counts the race whose results were read, without waiting for the standings.
+  countEarly() {
+    this.players.forEach((player, i) => { player.total += this.early[i]; player.shown += this.early[i]; });
+    this.history.push({ races: 1, points: this.early });
+    this.counted++;
+    this.early = null;
+  }
+
+  // Takes race `number` out again, because it was deleted. The game may still have it in everyone's totals.
+  removeRace(number) {
+    if (number > this.raceCount) {
+      this.skipNext = true;
+      return;
+    }
+    if (number > this.counted) {
+      this.players.forEach((player, i) => { player.shown += this.early[i]; });
+      this.early = null;
+      this.skipNext = true;  // in case someone left, so their total isn't what's expected
+      for (const player of this.players) player.gained = null;
+    } else {
+      let last = 0;
+      const at = this.history.findIndex(({ races }) => (last += races) >= number), { races, points } = this.history[at];
+      const taken = races === 1 ? points : shareOf(points, races);
+      this.players.forEach((player, i) => { player.total -= taken[i]; });
+      if (races === 1) this.history.splice(at, 1);
+      else {
+        this.history[at] = { races: races - 1, points: points.map((gain, i) => gain - taken[i]) };
+        this.guessed = true;
+      }
+      this.counted--;
+      this.doubts = this.doubts.filter(({ race }) => race !== number);
+      for (const doubt of this.doubts) if (doubt.race > number) doubt.race--;
+    }
+    this.findPlaces();
   }
 
   // Adds what `readMapStandings` or `readFinalStandings` gave. Returns "added", "same" if there's been no race since the last
   // one, "covered" if there are totals it couldn't read, or "unclear" if they don't add up. Only "added" changes anything.
   async addStandings(rows, final = false) {
     if (rows.some((row) => row.total === null)) return "covered";
+    const allZero = !final && rows.every((row) => row.total === 0), hasGained = () => this.players.some((player) => player.gained != null);
+    // When a race doesn't count, everyone makes a new room, where the game starts again from 0. The mogi carries on.
+    const restarted = allZero && (this.early !== null || hasGained() || this.players.some((player) => player.shown > 0));
+    if (restarted) {
+      if (this.early) {
+        this.countEarly();
+        for (const player of this.players) player.gained = null;
+      }
+      for (const player of this.players) player.shown = 0;
+    }
+    // Without results from the last room, there's no race to add.
+    const noRace = (allZero && !hasGained()) || this.skipNext;
+    const nothing = { points: rows.map(() => 0), races: 0, doubt: null, guessed: false };
     let seats = null, gains = null;
+    if (noRace && this.players.length) {
+      seats = this.findSeats(rows, final, 1);
+      gains = nothing;
+      // Nobody has any points yet, so anyone new is just another player.
+      if (allZero && !this.counted && seats.some((seat) => seat.isNew)) seats = null;
+    }
     // There's usually been one race. If that can't be right, some were missed.
-    for (const races of this.players.length ? [1, RACES - this.counted] : []) {
+    for (const races of this.players.length && !noRace ? [1, RACES - this.counted] : []) {
       seats = this.findSeats(rows, final, races);
       gains = this.workOutGains(rows, seats);
       if (!gains || gains.races > races) gains = this.swapAlike(rows, seats, races) ?? gains;
@@ -71,13 +134,14 @@ export class RoomScores extends TeamScores {
       this.reset();
       this.players = rows.map((row, spot) => Object.assign(new Player(row.name), { total: 0, shown: 0, spot, standIn: null, wasCpu: row.cpu }));
       seats = rows.map((_, index) => ({ index, isSame: true }));
-      gains = this.workOutGains(rows, seats);
+      gains = allZero ? nothing : this.workOutGains(rows, seats);
     }
     const isOwn = rows.flatMap((row, i) => (row.own ? [seats[i].index] : []));
     if (isOwn.length === 1 && (gains || this.own === null)) [this.own] = isOwn;
-    const changed = rows.some((row, i) => !seats[i].isSame || row.total !== this.players[seats[i].index].shown);
+    const changed = restarted || rows.some((row, i) => !seats[i].isSame || row.total !== this.players[seats[i].index].shown);
     if (!changed) {
       this.early = null;
+      this.skipNext = false;
       await this.readNames(rows, seats);
       return "same";
     }
@@ -98,7 +162,13 @@ export class RoomScores extends TeamScores {
     });
     for (const player of this.players) player.gained = null;
     this.early = null;
+    this.skipNext = false;
     this.counted += gains.races;
+    if (gains.races) {
+      const points = this.players.map(() => 0);
+      seats.forEach(({ index }, i) => { points[index] = gains.points[i]; });
+      this.history.push({ races: gains.races, points });
+    }
     if (gains.doubt) this.doubts.push(gains.doubt);
     if (gains.guessed) this.guessed = true;
     this.findPlaces();
@@ -118,12 +188,12 @@ export class RoomScores extends TeamScores {
     }));
     const known = (found) => found.filter((could) => could.length).length;
     let found = likely(null);
+    if (known(found)) this.skipNext = false;  // everyone's totals are already as expected, so the next ones have this race
     if (this.early) {
       // Either these are the same results again, or the standings in between couldn't be read.
       const after = likely(this.early);
       if (known(after) > known(found)) {
-        this.players.forEach((player, i) => { player.total += this.early[i]; player.shown += this.early[i]; });
-        this.counted++;
+        this.countEarly();
         found = after;
         this.correctShown(rows, found);
       }
@@ -331,6 +401,10 @@ export class RoomScores extends TeamScores {
     if (other < 0 || values[at] === value) return;
     this.players[seats[at]].total += value - values[at];
     this.players[seats[other]].total += values[at] - value;
+    let last = 0;
+    const { points } = this.history.find(({ races }) => (last += races) >= doubt.race);
+    points[seats[at]] += value - values[at];
+    points[seats[other]] += values[at] - value;
     [values[at], values[other]] = [value, values[at]];
   }
 
@@ -384,6 +458,13 @@ export class RoomScores extends TeamScores {
       }
     }
   }
+}
+
+// One race's worth of what everyone got over a few, as whole points that add up to a race.
+function shareOf(points, races) {
+  const shares = points.map((gain) => Math.floor(gain / races)), left = RACE_POINTS - sum(shares);
+  points.map((gain, i) => [gain % races, i]).sort((a, b) => b[0] - a[0]).slice(0, left).forEach(([, i]) => { shares[i]++; });
+  return shares;
 }
 
 const mainReading = (player) => (mostCommon(player.readings)?.[0] ?? "").toUpperCase();

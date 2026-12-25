@@ -126,7 +126,7 @@ same messages, each with its own database.
   name, user and time, never its options; rows older than a year are deleted on startup. Recording failures are
   logged and never break the command. The /mogi_stop Undo button counts as `button:undo stop`, and its
   Delete button as `button:delete stopped`. Leaderboard buttons (`button:join leaderboard`, `button:leave leaderboard`)
-  and dashboard changes (`web:edit mogi`, `web:delete mogi`) count too.
+  and dashboard changes (`web:edit mogi`, `web:delete mogi`, `web:delete race`) count too.
 - The custom status (`refresh_status`, run by `status_loop` every minute) is only resent when its text
   changes. It also sets `self.activity`, because `change_presence` alone is lost on a new gateway session.
 
@@ -212,6 +212,9 @@ same messages, each with its own database.
   Totals that don't add up are ignored. The list changes order when someone leaves, and one-letter names look alike, so totals
   help match players too. If players on different teams are missing points from the same race, the page asks who got what
   (`openDoubts`), unless they were in the race's results. `tests/test_auto_page_room.py` plays all of these.
+- Deleting a race (Delete in the page's Edit row, or in Discord) takes its points out of the scores too: `findRemoved` in `auto.js` notices
+  race IDs that are gone, and `removeRace` takes them out. It also clears the bot's `team_scores`, and the page sends new ones. When a
+  race doesn't count, everyone makes a new room, so in 24p a map where everyone has 0 means the game restarted and the mogi carries on.
 - "Report a problem" on the Auto mode page (`report.js`) keeps the problem, a note, what was read and pictures of the race's map
   and results in `auto_reports`, for the admin page only. The pictures show players' names, which is fine there and nowhere
   else. The newest 100 are kept, for 30 days, and each user can send 20 a day.

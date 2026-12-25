@@ -36,6 +36,7 @@ for (const race of races) {
   }
   await scores.addRace([rows, rows, rows], race.place);
   if (race.replaced !== undefined) scores.answerSwap(scores.openSwaps()[0], race.replaced);
+  if (race.remove !== undefined) scores.removeRace(race.remove);
   out.push(race.asks ? scores.openSwaps().map(({ seat, choices }) => ({ seat, choices })) : players ? scores.playerScores() : scores.teams());
 }
 console.log(JSON.stringify(out));
@@ -194,3 +195,25 @@ def test_whoever_left_first_is_replaced_first() -> None:
     out = play_free_for_all([PEOPLE, no_cat, [*both, "Toadette"]], False)
     assert points_of(out[-1])["Cat"] == 10 + 1 + 2  # 11th, as Dan left during this race
     assert play_free_for_all([PEOPLE, no_cat, [*both, "Toadette"]], False, asks=True)[-1] == []
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+@pytest.mark.parametrize("reload", [False, True])
+@pytest.mark.parametrize("bad", [0, 1, 2])
+def test_a_deleted_race_is_taken_out(bad: int, reload: bool) -> None:
+    """However late it's deleted, even if someone disconnected in it or was replaced after it."""
+    names = Names()
+
+    def race(order: list[str]) -> dict:
+        rows = [names.row(name) for name in order] + [ResultsRow(np.zeros((33, 156)), None)] * (12 - len(order))
+        return {"place": order.index("Ann") + 1, "texts": list(order), "rows": [picture(row) for row in rows]}
+
+    orders = [PAIRS, SWAPPED, PAIRS[::-1]]
+    kept = [race(order) for order in orders]
+    races = [race(order) for order in orders]
+    races.insert(bad, race(SWAPPED[:-1]))
+    expected = run_page(2, kept, reload)[-1]
+    assert expected is not None and sum(team["points"] for team in expected) == 3 * 82
+    for when in range(bad, 4):
+        played = [{**one, "remove": bad} if number == when else one for number, one in enumerate(races)]
+        assert run_page(2, played, reload)[-1] == expected

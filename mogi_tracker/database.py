@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 import re
@@ -100,7 +100,7 @@ OBSOLETE_INDEXES = ("idx_race_entries_mogi", "idx_mogis_user_status")
 SAME_RACE_TIME = timedelta(minutes=10)
 
 _RACE_ENTRY_SELECT = """
-    SELECT race_entries.race_number, race_entries.track_abbr, race_entries.placement,
+    SELECT race_entries.id, race_entries.race_number, race_entries.track_abbr, race_entries.placement,
            tracks.full_name AS track_name
     FROM race_entries
     JOIN tracks ON tracks.abbr = race_entries.track_abbr
@@ -126,6 +126,7 @@ class RaceEntry:
     track_abbr: str
     track_name: str
     placement: int
+    entry_id: int = field(default=0, compare=False)  # unlike the number, stays the same when another race is deleted
 
 
 @dataclass(frozen=True)
@@ -1254,27 +1255,22 @@ class Database:
     def delete_race_entry(self, mogi_id: int, race_number: int) -> bool:
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            deleted = conn.execute(
-                """
-                DELETE FROM race_entries
-                WHERE mogi_id = ?
-                  AND race_number = ?
-                """,
-                (mogi_id, race_number),
-            ).rowcount
-            if deleted == 0:
-                return False
+            return _delete_race(conn, mogi_id, race_number)
 
-            conn.execute(
+    def delete_active_race(self, user_id: int, entry_id: int) -> bool:
+        """Delete a race by its ID. False if it isn't in the user's active mogi."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
                 """
-                UPDATE race_entries
-                SET race_number = race_number - 1
-                WHERE mogi_id = ?
-                  AND race_number > ?
+                SELECT race_entries.mogi_id, race_entries.race_number
+                FROM race_entries
+                JOIN mogis ON mogis.id = race_entries.mogi_id
+                WHERE race_entries.id = ? AND mogis.user_id = ? AND mogis.status = 'ACTIVE'
                 """,
-                (mogi_id, race_number),
-            )
-            return True
+                (entry_id, str(user_id)),
+            ).fetchone()
+            return row is not None and _delete_race(conn, row["mogi_id"], row["race_number"])
 
     def update_race_entry(
         self,
@@ -1658,12 +1654,28 @@ class Database:
         return {"rows": [[*key, *entry] for key, entry in sorted(totals.items())], "courses": courses}
 
 
+def _delete_race(conn: sqlite3.Connection, mogi_id: int, race_number: int) -> bool:
+    """Delete a race and move the ones after it up. The team scores still have its points, so they go too: the Auto mode
+    page sends new ones."""
+    deleted = conn.execute(
+        "DELETE FROM race_entries WHERE mogi_id = ? AND race_number = ?", (mogi_id, race_number)
+    ).rowcount
+    if deleted == 0:
+        return False
+    conn.execute(
+        "UPDATE race_entries SET race_number = race_number - 1 WHERE mogi_id = ? AND race_number > ?", (mogi_id, race_number)
+    )
+    conn.execute("DELETE FROM team_scores WHERE mogi_id = ?", (mogi_id,))
+    return True
+
+
 def _race_entry(row: sqlite3.Row) -> RaceEntry:
     return RaceEntry(
         race_number=row["race_number"],
         track_abbr=row["track_abbr"],
         track_name=row["track_name"],
         placement=row["placement"],
+        entry_id=row["id"],
     )
 
 

@@ -31,6 +31,9 @@ TOTAL_COLUMNS = slice(1172, 1214)
 TEAM_HUES = {"Red": (350, 374), "Yellow": (30, 52), "Green": (150, 175), "Blue": (208, 232)}
 # The fewest rows that count as a team event's results. Players who left have no row.
 TEAM_ROWS_NEEDED = 8
+# The fewest rows with a white total around the player's yellow one. A handrail can be just as yellow in the same spot, but
+# at most 3 rows have looked like that during a race. Results had 10 or more.
+SCORES_NEEDED = 5
 
 # Where the top of the map's label can be. It's higher for Rainbow Road, whose icon is very tall.
 LABEL_TOPS = (236, 212)
@@ -134,7 +137,15 @@ def _find_yellow_place(frame: np.ndarray) -> int | None:
     centre = (int(rows[0]) + int(rows[-1])) / 2 + 20
     place = (centre - FIRST_ROW_Y) / ROW_HEIGHT + 1
     nearest = round(place)
-    return nearest if 1 <= nearest <= 12 and abs(place - nearest) < ROW_TOLERANCE else None
+    if not 1 <= nearest <= 12 or abs(place - nearest) >= ROW_TOLERANCE:
+        return None
+    return nearest if _scores_shown(frame) >= SCORES_NEEDED else None
+
+
+def _scores_shown(frame: np.ndarray) -> int:
+    """How many rows have a white total."""
+    middles = [round(FIRST_ROW_Y + ROW_HEIGHT * row) for row in range(12)]
+    return sum(0.03 < _white_share(frame[middle - 10 : middle + 11, TOTAL_COLUMNS]) < 0.5 for middle in middles)
 
 
 def find_map_label(frame: np.ndarray) -> np.ndarray | None:

@@ -45,6 +45,9 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   let nameReader, scoresMogi = null, lastRace = null, sentTeams = "";
   // Whether the scores from before a reload have been looked for, and when the latest race was added to them.
   let lookedForSaved = false, addedAt = 0;
+  // For taking deleted races out of the scores. `known` is the races the mogi last had, and `removed` the ones that have gone
+  // since. In 12p, each race in the scores has a key here, and `saved` has the race it was saved as.
+  let known = { mogi: null, ids: [] }, removed = [], raceKeys = [], saved = {};
   const loadNameReader = () => (nameReader ??= createNameReader().catch((error) => { nameReader = undefined; throw error; }));
   const readName = async (...name) => (await loadNameReader())(...name);
   // Both come from each race's results. In 24p, everyone's totals on the next map or the final screen then check them.
@@ -150,6 +153,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         unreachable = false;
         if (["saved", "repeat", "typed"].includes(answer.status)) {
           await refresh(true);
+          saved[race.id] = mogi?.races.at(-1)?.id;
+          if (mogi && mogi.id === scoresMogi) saveTeams();
           if (mogi) report.onSaved(race, mogi);
           onSaved();
         } else {
@@ -178,10 +183,45 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     pickScores();
     forgetFormat();
     if (!lookedForSaved) restoreTeams();
+    findRemoved();
     if (!changed) return;
     draw("main");
     draw("status");
     if (mogi && !(added || document.activeElement?.closest("#auto-teams"))) draw("teams");
+  }
+
+  // Races deleted here or in Discord.
+  function findRemoved() {
+    const ids = mogi ? mogi.races.map((race) => race.id) : [], left = known.mogi === mogi?.id ? [...known.ids] : [];
+    const gone = left.filter((id) => !ids.includes(id));
+    for (const id of gone) {
+      removed.push({ mogi: mogi.id, id, number: left.indexOf(id) + 1 });
+      left.splice(left.indexOf(id), 1);
+    }
+    known = { mogi: mogi?.id ?? null, ids };
+    if (!gone.length) return;
+    editing = null;  // the races after it have other numbers now
+    // Not while a race is being added to the scores.
+    sending = sending.then(() => {
+      takeOut();
+      return shareTeams();
+    }).catch((error) => console.error(error));
+  }
+  function takeOut() {
+    const races = removed.filter((race) => race.mogi === scoresMogi && race.mogi === mogi?.id);
+    removed = [];
+    if (!races.length) return;
+    for (const { id, number } of races) {
+      if (scores === roomScores) scores.removeRace(number);
+      else {
+        const at = raceKeys.findIndex((key) => key !== null && saved[key] === id);
+        if (at < 0) continue;  // this page didn't see it
+        scores.removeRace(at);
+        raceKeys.splice(at, 1);
+      }
+    }
+    sentTeams = "";  // the bot forgot them too
+    saveTeams();
   }
 
   // Teams
@@ -203,11 +243,13 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     sending = sending.then(async () => {
       if (race.refused) return;
       await refresh().catch(() => {});
+      takeOut();
       if (mogi?.gamemode !== 12) return;
       if (scoresMogi === mogi.id && Date.now() - addedAt < SHORTEST_RACE_MS) return;
       if (scoresMogi !== mogi.id) scores.reset();
       scoresMogi = mogi.id;
       await scores.addRace(pictures, place);
+      raceKeys = [...raceKeys, race.id].slice(-scores.raceCount);
       addedAt = Date.now();
       saveTeams();
       await shareTeams();
@@ -218,6 +260,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   function onRaceList(rows) {
     sending = sending.then(async () => {
       await refresh().catch(() => {});
+      takeOut();
       if (mogi?.gamemode !== ROOM || scoresMogi !== mogi.id) return;
       scores.addRaceList(rows);
       saveTeams();
@@ -228,6 +271,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   function onStandings(rows, final) {
     sending = sending.then(async () => {
       await refresh().catch(() => {});
+      takeOut();
       if (mogi?.gamemode !== ROOM) return;
       // Once a mogi is over, only its last race can still be missing. A map would be from the next one.
       if (!mogi.active && !(final && scoresMogi === mogi.id)) return;
@@ -245,7 +289,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   // lose them.
   function saveTeams() {
     try {
-      localStorage.setItem(TEAMS_KEY, JSON.stringify({ mogi: scoresMogi, addedAt, scores: scores.save() }));
+      localStorage.setItem(TEAMS_KEY, JSON.stringify({ mogi: scoresMogi, addedAt, known, raceKeys, saved, scores: scores.save() }));
     } catch (error) {
       console.warn("Couldn't keep the team scores:", error);
     }
@@ -253,12 +297,15 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   function restoreTeams() {
     lookedForSaved = true;
     try {
-      const saved = JSON.parse(localStorage.getItem(TEAMS_KEY));
-      if (!saved) return;
-      if (!mogi?.active || saved.mogi !== mogi.id) return localStorage.removeItem(TEAMS_KEY);
-      scores.restore(saved.scores);
-      scoresMogi = saved.mogi;
-      addedAt = saved.addedAt;
+      const kept = JSON.parse(localStorage.getItem(TEAMS_KEY));
+      if (!kept) return;
+      if (!mogi?.active || kept.mogi !== mogi.id) return localStorage.removeItem(TEAMS_KEY);
+      scores.restore(kept.scores);
+      scoresMogi = kept.mogi;
+      addedAt = kept.addedAt;
+      known = kept.known ?? known;
+      saved = { ...kept.saved, ...saved };
+      raceKeys = kept.raceKeys ?? Array(scores.raceCount).fill(null);
     } catch (error) {
       console.warn("Couldn't bring back the team scores:", error);
       scores.reset();
@@ -413,7 +460,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
 
   let fixing = false;  // whether "Fix the teams" is open
-  // The race being changed: { mogi, number, was, track, place, problem, saving }. `track` and `place` are what's typed.
+  // The race being changed: { mogi, number, was, track, place, problem, saving, deleting }. `track` and `place` are what's
+  // typed, and `deleting` is whether it's asking to delete the race.
   let editing = null;
 
   // The page. Its parts are drawn separately, so a race coming in doesn't clear what's being typed.
@@ -507,12 +555,16 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
 
   function editHtml(race, found) {
-    const off = editing.saving ? " disabled" : "";
+    const off = editing.saving ? " disabled" : "", trouble = editing.problem ? `<span class="bad" role="alert">${esc(editing.problem)}</span>` : "";
+    if (editing.deleting) {
+      return `<tr><td class="num gap">${race.number}</td><td colspan="4"><div class="fix">${courseIcon(race.abbr)}<b>Delete race ${race.number}?</b>
+        <button class="danger" data-auto-do="delete-race"${off}>Delete</button><button data-auto-do="keep-race"${off}>Keep</button>${trouble}</div></td></tr>`;
+    }
     return `<tr><td class="num gap">${race.number}</td><td colspan="4"><form class="fix" data-edit>${courseIcon(race.abbr)}
       <input name="track" list="courses" value="${esc(editing.track)}" aria-label="Track" autocomplete="off" required${off}>
       <input name="place" type="number" min="1" max="${found.gamemode}" value="${esc(String(editing.place))}" aria-label="Place" required${off}>
       <button class="save"${off}>Save</button><button type="button" data-auto-do="cancel-edit"${off}>Cancel</button>
-      ${editing.problem ? `<span class="bad" role="alert">${esc(editing.problem)}</span>` : ""}</form></td></tr>`;
+      ${found.active ? `<button type="button" class="delete" data-auto-do="ask-delete"${off}>Delete</button>` : ""}${trouble}</form></td></tr>`;
   }
   function startEdit(number) {
     const race = shown()?.races.find((other) => other.number === number);
@@ -534,6 +586,31 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       change.saving = false;
       change.problem = error.message === "HTTP 404" ? "This race isn't there any more." : "Couldn't save. Please try again.";
       return draw("main");
+    }
+    if (editing === change) editing = null;
+    draw("main");
+    onSaved();
+    await refresh().catch((error) => console.error(error));
+  }
+
+  function askDelete(deleting) {
+    editing.deleting = deleting;
+    editing.problem = "";
+    draw("main");
+    document.querySelector(deleting ? '[data-auto-do="keep-race"]' : "form[data-edit] [name=place]")?.focus();
+  }
+  async function deleteRace() {
+    const change = editing;
+    change.saving = true;
+    draw("main");
+    try {
+      await api("auto/race/" + change.was.id, { method: "DELETE" });
+    } catch (error) {
+      if (error.message !== "HTTP 404") {
+        change.saving = false;
+        change.problem = "Couldn't delete it. Please try again.";
+        return draw("main");
+      }
     }
     if (editing === change) editing = null;
     draw("main");
@@ -654,6 +731,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     else if (action === "edit") startEdit(Number(button.dataset.race));
     else if (action === "swap") { scores.answerSwap(scores.openSwaps()[button.dataset.swap], Number(button.dataset.seat)); changeTeams(); }
     else if (action === "cancel-edit") { editing = null; draw("main"); }
+    else if (action === "ask-delete" || action === "keep-race") askDelete(action === "ask-delete");
+    else if (action === "delete-race") deleteRace();
     else if (action === "skip") { help = help.filter((race) => race.id !== button.closest("[data-help]").dataset.help); draw("help"); }
   });
   document.addEventListener("pointerdown", () => { if (audio?.state === "suspended") audio.resume(); });

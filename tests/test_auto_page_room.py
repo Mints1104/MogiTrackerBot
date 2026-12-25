@@ -30,8 +30,9 @@ const start = () => new RoomScores(async (picture) => decoded.find(([, other]) =
 let scores = start();
 scores.teamSize = size;
 const out = [];
-for (const { rows, final, results } of screens) {
+for (const { rows, final, results, remove } of screens) {
   for (let i = 0; i < (results ? again : 1); i++) if (results) scores.addRaceList(results.map((row) => ({ ...row, name: known[row.name] })));
+  if (remove?.when === "before map") scores.removeRace(remove.race);
   const early = { races: scores.raceCount, teams: scores.teams(), players: scores.playerScores() };
   if (reload) {
     const saved = JSON.stringify(scores.save());
@@ -39,6 +40,7 @@ for (const { rows, final, results } of screens) {
     scores.restore(JSON.parse(saved));
   }
   const result = await scores.addStandings(rows.map((row) => ({ ...row, name: known[row.name] })), final);
+  if (remove?.when === "after map") scores.removeRace(remove.race);
   out.push({ early, result, races: scores.raceCount, teams: scores.teams(), guessed: scores.guessed, players: scores.playerScores(), doubts: structuredClone(scores.openDoubts()) });
 }
 for (const [doubt, at, value] of answers) scores.answerDoubt(scores.openDoubts()[doubt], at, value);
@@ -75,12 +77,22 @@ class Room:
         self.shown[seat] = shown
         self.cpus = self.cpus | {seat} if cpu else self.cpus - {seat}
 
-    def show(self, final: bool = False, spots: list[int] | None = None, results: bool = False) -> None:
+    def new_room(self) -> None:
+        """Someone makes a new room, so the game starts again from 0."""
+        self.shown = [0] * 24
+
+    def delete_last(self) -> None:
+        """The latest race didn't count."""
+        for row in self.results:
+            self.points[self.names.index(row["name"])] -= row["gain"]
+
+    def show(self, final: bool = False, spots: list[int] | None = None, results: bool = False, remove: tuple[int, str] | None = None) -> None:
         """The map, or the final screen. `results` is whether the race's own results were read before it."""
         rows = [{"name": self.names[i], "total": self.shown[i], "own": i == 0, "cpu": i in self.cpus} for i in spots or range(24)]
         if final:
             rows.sort(key=lambda row: -row["total"])
-        self.screens.append({"rows": rows, "final": final, "results": self.results if results else None})
+        self.screens.append({"rows": rows, "final": final, "results": self.results if results else None,
+                             "remove": remove and {"race": remove[0], "when": remove[1]}})
 
     def teams(self, size: int = 2) -> dict[int, int]:
         return {start // size: sum(self.points[start:start + size]) for start in range(0, 24, size)}
@@ -238,6 +250,97 @@ def test_scores_right_after_each_race(reload: bool) -> None:
     assert [step["early"]["races"] for step in out] == [step["races"] for step in out] == list(range(1, 13))
     assert [points_of(step["early"]["teams"]) for step in out] == expected
     assert [points_of(step["teams"]) for step in out] == expected and not out[-1]["doubts"]
+
+
+@pytest.mark.parametrize("reload", [False, True])
+@pytest.mark.parametrize("when", ["before map", "after map"])
+@pytest.mark.parametrize("bad", [1, 5])
+@pytest.mark.parametrize("new_room", [True, False])
+@pytest.mark.parametrize("results", [True, False])
+def test_a_deleted_race_is_taken_out(reload: bool, when: str, bad: int, new_room: bool, results: bool) -> None:
+    if when == "after map" and new_room and not results:
+        pytest.skip("nothing showed what they got in it, so it was never in the scores")
+    room = Room()
+    room.show()
+    for race in range(1, 14):  # one of them doesn't count
+        room.race()
+        if race == bad:
+            room.delete_last()
+            if new_room:
+                room.new_room()
+        room.show(final=race == 13, results=results, remove=(bad, when) if race == bad else None)
+    out = room.play(reload=reload)
+    assert out[bad + 1]["races"] == bad
+    assert out[-2]["races"] == 12 and points_of(out[-1]["teams"]) == room.teams() and not out[-2]["guessed"]
+
+
+@pytest.mark.parametrize("remove", [(1, 1, "before map"), (1, 1, "after map"), (2, 1, "after map"), (4, 1, "after map")])
+@pytest.mark.parametrize("newcomers", [0, 1, 3])
+def test_a_new_room_after_the_next_map(remove: tuple[int, int, str], newcomers: int) -> None:
+    """Race 1 counts in the game and shows on the next map, but someone leaves then. So there's a new room, where someone
+    else can have joined, and the race is deleted sooner or later."""
+    at, race, when = remove
+    room = Room()
+
+    def show(**more: Any) -> None:
+        room.show(**more, remove=(race, when) if len(room.screens) == at else None)
+
+    show()
+    room.race(quit_race=(17,))
+    show(results=True)
+    room.delete_last()
+    room.new_room()
+    for seat, name in list(zip((9, 14, 20), ("Emma", "Hugo", "Kit")))[:newcomers]:
+        room.names[seat] = name
+    show()
+    for _ in range(3):
+        room.race()
+        show(results=True)
+    out = room.play(size=1)
+    assert out[-2]["races"] == 3 and not out[-2]["doubts"]
+    assert sorted((player["points"] for player in out[-2]["players"]), reverse=True) == sorted(room.points, reverse=True)
+
+
+def test_an_earlier_race_can_be_deleted() -> None:
+    room = Room()
+    for race in range(1, 5):
+        room.race()
+        if race == 2:
+            room.delete_last()
+        room.show(remove=(2, "after map") if race == 4 else None)
+    room.race()
+    room.show()
+    out = room.play()
+    assert out[-2]["races"] == 4 and points_of(out[-1]["teams"]) == room.teams()
+
+
+@pytest.mark.parametrize("results", [True, False])
+def test_a_new_room_carries_on_from_the_points_so_far(results: bool) -> None:
+    room = Room()
+    for _ in range(3):
+        room.race()
+        room.show(results=results)
+    room.new_room()  # someone left before the race's results
+    room.names[9] = "Emma"
+    order = random.Random(2).sample(range(24), 24)
+    room.show(spots=order)
+    for _ in range(2):
+        room.race()
+        room.show(results=results)
+    out = room.play()
+    assert [step["races"] for step in out[:-1]] == [1, 2, 3, 3, 4, 5]
+    assert points_of(out[-1]["teams"]) == room.teams() and not out[-2]["doubts"]
+
+
+def test_someone_can_be_swapped_before_race_1() -> None:
+    room = Room()
+    room.show()
+    room.names[9] = "Emma"
+    room.show()
+    room.race()
+    room.show()
+    out = room.play()
+    assert [step["races"] for step in out[:-1]] == [0, 0, 1] and points_of(out[-1]["teams"]) == room.teams()
 
 
 def test_results_seen_twice_count_once() -> None:

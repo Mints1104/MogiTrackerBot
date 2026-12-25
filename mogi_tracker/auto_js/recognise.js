@@ -4,7 +4,7 @@ const WIDTH = 1280;
 const FIRST_ROW_Y = 52, ROW_HEIGHT = 51.4, ROW_TOLERANCE = 0.12;
 const NAMES = [850, 1006], PLAIN = [1050, 1084], TOTALS = [1172, 1214];
 const TEAM_HUES = { Red: [350, 374], Yellow: [30, 52], Green: [150, 175], Blue: [208, 232] };
-const TEAM_ROWS_NEEDED = 8;
+const TEAM_ROWS_NEEDED = 8, SCORES_NEEDED = 5;
 // In 24p, a player who's 13th or lower gets an extra row under the first 12, with their real place on it.
 export const EXTRA_ROW = 13;
 export const EXTRA_ROW_NUMBER = { left: 735, top: 650, width: 65, height: 38 };
@@ -87,16 +87,17 @@ function findYellowPlace(data) {
   if (rows.length < 28 || rows.length > 60 || rows[rows.length - 1] - rows[0] >= 60) return null;
   const place = ((rows[0] + rows[rows.length - 1]) / 2 - FIRST_ROW_Y) / ROW_HEIGHT + 1, nearest = round(place);
   if (nearest < 1 || nearest > EXTRA_ROW || Math.abs(place - nearest) >= ROW_TOLERANCE) return null;
-  return nearest < EXTRA_ROW || hasScoresAbove(data) ? nearest : null;
+  return scoresShown(data) >= (nearest < EXTRA_ROW ? SCORES_NEEDED : 8) ? nearest : null;
 }
-// Whether most of the first 12 rows have a white total. Sand can be as yellow as the extra row, but has no list above it.
-function hasScoresAbove(data) {
+// How many of the first 12 rows have a white total. Sand or a handrail can be as yellow as the player's row, but has no list
+// around it. The extra row is only there when the list is full.
+function scoresShown(data) {
   let rows = 0;
   for (let place = 1; place <= 12; place++) {
     const middle = round(FIRST_ROW_Y + ROW_HEIGHT * (place - 1)), white = whiteShare(data, middle - 10, middle + 11, TOTALS);
     if (white > 0.03 && white < 0.5) rows++;
   }
-  return rows >= 8;
+  return rows;
 }
 
 // The top of the label with the next track's name, or null if this doesn't look like the map.

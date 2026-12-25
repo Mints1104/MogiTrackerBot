@@ -140,6 +140,17 @@ export class TeamScores {
     this.settle(this.coloured, [...points.keys()]);
   }
 
+  // Takes a race out again, because it was deleted. The PC program doesn't do this.
+  removeRace(at) {
+    const [points] = this.races.splice(at, 1);
+    if (!this.races.length) return this.reset();
+    this.expected -= sum([...points.values()]) + DISCONNECTED_POINTS * (PLAYERS - points.size);
+    for (const player of this.players) if (player.lastRace > at) player.lastRace--;
+    const moved = (race) => (race > at ? race - 1 : race);
+    this.swaps = this.swaps.map((swap) => Object.assign(swap, { from: moved(swap.from), to: swap.to === null ? null : moved(swap.to) }))
+      .filter(({ from, to }) => (to ?? this.races.length) > from);
+  }
+
   // Puts everyone new in the room. Once all 12 players are known, they take over from someone who's missing: a CPU or a
   // substitute, whose points go to the player they replaced, or the same player with another name.
   seatNewcomers(names, rows, found) {
