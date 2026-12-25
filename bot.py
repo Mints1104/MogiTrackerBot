@@ -173,9 +173,8 @@ SEEN_AUTO_MODE: Final[str] = "auto mode"
 # Auto mode. All of this only shows once it's public (`auto_mode_on`).
 AUTO_MODE_GUIDE_URL: Final[str] = "https://mogitracker.com/docs/#auto-mode"
 AUTO_MODE_MESSAGE: Final[str] = (
-    "**Auto mode adds your races for you.** It watches your game through OBS and reads the track and your place, so you "
-    "don't have to type anything.\n\n"
-    "You need OBS showing your game, and Chrome or Edge on the same PC. Your game has to be in English."
+    "**Auto mode adds your races for you.** It watches your game through OBS and reads the track and your place.\n\n"
+    "You need OBS showing your game in English, and Chrome or Edge on the same PC."
 )
 AUTO_MODE_OVERLAY_LINE: Final[str] = (
     "**Auto mode** can add your races for you through OBS. Set it up with `/auto_mode`."
@@ -204,7 +203,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="mogi_stop",
         usage="/mogi_stop",
-        use_case="Ends your mogi. Under 12 races, its races count toward your track stats but its score doesn't count. Buttons let you undo, or delete it so nothing counts.",
+        use_case="Ends your mogi. Under 12 races, it only counts toward your track stats. Buttons let you undo or delete it.",
     ),
     HelpCommandInfo(
         name="race",
@@ -219,12 +218,12 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="edit_race",
         usage="/edit_race race_number:<n> placement:<p> [track:<track|route>] [mogi_id:<id>]",
-        use_case="Fixes a race's placement, and its track if you give one. To fix an earlier mogi instead of your current one, pick it in mogi_id.",
+        use_case="Fixes a race's placement, and its track if you give one. To fix an earlier mogi, pick it in mogi_id.",
     ),
     HelpCommandInfo(
         name="delete_mogi",
         usage="/delete_mogi mogi:<pick from list>",
-        use_case="Deletes a finished mogi, picked from a list, so it no longer counts toward your stats.",
+        use_case="Deletes one of your finished mogis.",
     ),
     HelpCommandInfo(
         name="delete_all_mogis",
@@ -264,12 +263,12 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="practice",
         usage="/practice gamemode:<12|24>",
-        use_case="The tracks costing you the most points over the last 60 days, based on how often you race them and how far below your average you score there.",
+        use_case="The tracks costing you the most points over the last 60 days, based on how often you race them and how far below your average you score.",
     ),
     HelpCommandInfo(
         name="leaderboard",
         usage="/leaderboard gamemode:<12|24>",
-        use_case="The best average scores over the last 30 days, in this server or, in DMs, globally. Press Join to be on it; you need 5 completed mogis in that time to be ranked.",
+        use_case="The best average scores over the last 30 days, in this server, or globally in DMs. Press Join to be on it. You need 5 completed mogis in that time to be ranked.",
     ),
     HelpCommandInfo(
         name="compare",
@@ -304,7 +303,7 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
     HelpCommandInfo(
         name="edit race",
         usage="edit <race> <placement>  e.g.  edit 5 3  or  edit 5 FO 3",
-        use_case="Type this in chat to fix a race in your current mogi. Name a track to change it too: edit 5 FO 3.",
+        use_case="Type this in chat to fix a race in your current mogi. Name a track to change it too.",
     ),
 ]
 
@@ -1329,14 +1328,7 @@ class MogiTrackerBot(discord.Client):
                 )
                 return
 
-            await interaction.response.send_message(
-                "\n".join(
-                    [
-                        f"Deleted mogi #{mogi_id}.",
-                        "It no longer counts toward any of your stats.",
-                    ]
-                )
-            )
+            await interaction.response.send_message(f"Deleted mogi #{mogi_id}.")
 
         @self.tree.command(
             name="delete_all_mogis",
@@ -1452,7 +1444,7 @@ class MogiTrackerBot(discord.Client):
             )
             if not months:
                 await interaction.response.send_message(
-                    f"No completed {gamemode}p mogi races found yet. Finish one first, then try `/track_stats`.",
+                    f"No races from finished {gamemode}p mogis yet.",
                     ephemeral=True,
                 )
                 return
@@ -1484,7 +1476,7 @@ class MogiTrackerBot(discord.Client):
             )
             if not stats:
                 await interaction.response.send_message(
-                    no_completed_mogis_message(gamemode, "mogi_stats"),
+                    no_completed_mogis_message(gamemode),
                     ephemeral=True,
                 )
                 return
@@ -1563,7 +1555,7 @@ class MogiTrackerBot(discord.Client):
             )
             if not stats:
                 await interaction.response.send_message(
-                    no_completed_mogis_message(gamemode, "mogi_history"),
+                    no_completed_mogis_message(gamemode),
                     ephemeral=True,
                 )
                 return
@@ -1597,7 +1589,7 @@ class MogiTrackerBot(discord.Client):
             mogis = self.db.get_mogi_stats_for_user(guild_id, interaction.user.id, gamemode)
             if not mogis:
                 await interaction.response.send_message(
-                    no_completed_mogis_message(gamemode, "profile"),
+                    no_completed_mogis_message(gamemode),
                     ephemeral=True,
                 )
                 return
@@ -1623,7 +1615,7 @@ class MogiTrackerBot(discord.Client):
             if not found.tracks:
                 await interaction.response.send_message(
                     f"No {gamemode}p tracks to practise yet. A track needs at least {MIN_PRACTICE_RACES} races "
-                    f"in the last {PRACTICE_DAYS} days to be compared with your average.",
+                    f"in the last {PRACTICE_DAYS} days.",
                     ephemeral=True,
                 )
                 return
@@ -1735,7 +1727,7 @@ class MogiTrackerBot(discord.Client):
             )
 
         self.db.set_user_timezone(user_id, name)
-        return f"Your timezone is now {name}. `/track_stats` groups your mogis by month in this timezone."
+        return f"Your timezone is now {name}."
 
     async def undo_mogi_stop(self, interaction: discord.Interaction, user_id: int, mogi_id: int) -> None:
         message = interaction.message
@@ -1894,7 +1886,7 @@ class MogiTrackerBot(discord.Client):
             )
         mine = self.db.get_mogi_stats_for_user(board_id, author.id, gamemode)
         if not mine:
-            return no_completed_mogis_message(gamemode, "compare")
+            return no_completed_mogis_message(gamemode)
         theirs = self.db.get_mogi_stats_for_user(board_id, other_id, gamemode)
         if not theirs:
             return f"{discord.utils.escape_markdown(names[other_id])} hasn't completed any {gamemode}p mogis yet."
@@ -2413,9 +2405,9 @@ def plural(count: int, noun: str) -> str:
     return f"{count:,} {noun}" if count == 1 else f"{count:,} {noun}s"
 
 
-def no_completed_mogis_message(gamemode: int, command: str) -> str:
+def no_completed_mogis_message(gamemode: int) -> str:
     """The reply for a stats command when the user has no completed mogis in that gamemode."""
-    return f"No completed {gamemode}p mogis found yet. Finish one first, then try `/{command}`."
+    return f"No completed {gamemode}p mogis yet."
 
 
 def format_mogi_and_race_counts(mogis: int, races: int) -> str:
@@ -2425,14 +2417,13 @@ def format_mogi_and_race_counts(mogis: int, races: int) -> str:
 def format_mogi_stopped_message(mogi_id: int, race_count: int) -> str:
     if race_count == 0:
         return (
-            f"**Mogi #{mogi_id} cancelled.** It had no races, so there's nothing to save.\n"
+            f"**Mogi #{mogi_id} cancelled.** It had no races.\n"
             "Stopped it by mistake? Click **Undo** to carry on."
         )
     return "\n".join(
         [
             f"**Mogi #{mogi_id} stopped after {plural(race_count, 'race')}.** "
-            f"Its races count toward your track stats. Its score doesn't count, as it has fewer than "
-            f"{MAX_MOGI_RACES} races.",
+            f"With fewer than {MAX_MOGI_RACES}, it only counts toward your track stats.",
             "Stopped it by mistake? Click **Undo** to carry on.",
             "Don't want its races in your stats? Click **Delete**, or use `/delete_mogi` later.",
         ]

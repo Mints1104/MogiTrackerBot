@@ -193,7 +193,7 @@ def test_mogi_stop_keeps_the_races_and_can_be_undone(tmp_path: Path) -> None:
         await stop.callback(interaction)
         sent = interaction.response.send_message.await_args
         assert sent.args[0].startswith(f"**Mogi #{mogi_id} stopped after 2 races.**")
-        assert "count toward your track stats" in sent.args[0]
+        assert "only counts toward your track stats" in sent.args[0]
         assert db.get_active_mogi(0, USER) is None
 
         view = sent.kwargs["view"]
@@ -657,9 +657,7 @@ def test_stats_commands_explain_when_no_mogi_is_completed(tmp_path: Path) -> Non
             interaction = fake_interaction()
             await client.tree.get_command(name).callback(interaction, 12)
             sent = interaction.response.send_message.await_args
-            assert sent.args[0] == (
-                f"No completed 12p mogis found yet. Finish one first, then try `/{name}`."
-            )
+            assert sent.args[0] == "No completed 12p mogis yet."
             assert sent.kwargs["ephemeral"]
 
     asyncio.run(check())

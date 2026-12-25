@@ -11,12 +11,11 @@ Website: [mogitracker.com](https://mogitracker.com)
 - Per-user active mogi enforcement
 - Free-text race parser (example: `fo 3`)
 - Confirmation output with race points, the mogi's running points total, and accumulated race history
-- `/mogi_stop` — ends your mogi; under 12 races, its races count toward track stats only, with buttons to undo or
-  delete it
+- `/mogi_stop` — ends your mogi, with buttons to undo or delete it. Under 12 races, it only counts toward track stats
 - `/race`, `/edit_race` and `/delete_race` — slash-command race entry that works anywhere the app can be used
   (`/edit_race` can also fix an earlier mogi: pick it in `mogi_id`)
 - `/delete_mogi` — pick a finished mogi from a list (date, score, average) to delete it
-- `/delete_all_mogis` (irreversible: deletes all of your mogis and race history, after asking you to confirm)
+- `/delete_all_mogis` — permanently deletes all your mogis, after asking you to confirm
 - `/view_mogi` — pick a mogi from a menu (date, score, average; newest first, 25 per page; cancelled mogis
   are left out) to see its races, points per race, and best and worst finish; `mogi_id` (with autocomplete)
   jumps straight to one. Completed mogis have a **Recap card** button
@@ -85,12 +84,11 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
   `shy guy bazar 12` is answered with ``Did you mean rSGB (Shy Guy Bazaar)? Send `rSGB 12`.`` Typed messages
   only get this for a close match, so chat stays unanswered; `/race` and the edit commands list up to three
   looser matches.
-- Every race entry is saved immediately when you send it.
-- While active, you can remove a wrong entry by sending `delete race <number>`.
+- Entries are saved as you send them. While the mogi is active, you can remove a wrong entry by
+  sending `delete race <number>`.
 - To fix one instead, send `edit <race> <placement>` (e.g. `edit 5 3`), or name a course to change the track
   too: `edit 5 FO 3`. `edit race 5 3` also works. To fix an earlier mogi, use `/edit_race` with its `mogi_id`.
-- A mogi has a hard limit of 12 races.
-- After race 12 is recorded, the bot automatically closes and saves the mogi, and posts its recap card. If the bot can't attach
+- After race 12, the bot saves the mogi and posts its recap card. If the bot can't attach
   files in that channel, it lists the races as text instead.
 
 ## Seeded tracks and aliases
@@ -102,7 +100,6 @@ You should see a startup log indicating command sync mode (`guild-only` when `CO
 
 ## Mogi Stats Rules
 
-- Use `/mogi_stats gamemode:12` or `/mogi_stats gamemode:24` for completed mogi history.
 - If a mogi is stopped before reaching 12 races, its races still count in `/track_stats`, `/track_history` and the
   best and worst tracks in `/profile`. It has no comparable score, so it's left out of every per-mogi stat.
 - To leave its races out too, press **Delete** on the `/mogi_stop` reply or use `/delete_mogi`. Mogis stopped with no

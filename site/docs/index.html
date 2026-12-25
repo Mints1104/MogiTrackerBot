@@ -322,29 +322,24 @@
             </table>
           </div>
           <p>
-            Alternatively, you can use the slash commands
-            <code>/edit_race</code> and <code>/delete_race</code> to do the
-            same. To fix a mogi you’ve already finished, use
-            <code>/edit_race</code> and select the mogi from the list.
+            You can also use <code>/edit_race</code> and <code>/delete_race</code>.
+            <code>/edit_race</code> can fix a finished mogi too: pick it from the
+            list.
           </p>
         </section>
 
         <section id="finishing">
           <h2>Finishing a mogi</h2>
           <p>
-            A mogi ends by itself after race 12, and the bot posts a recap card:
-            an image with your score, every race and how you did against your
-            average. You can get the card again later with
-            <code>/view_mogi</code>. To end a mogi early, use
-            <code>/mogi_stop</code>. If you stopped it by accident, press
-            <strong>Undo</strong> within 5 minutes.
+            After race 12, the mogi ends and the bot posts a recap card with your
+            score, every race and how you did against your average. Use
+            <code>/view_mogi</code> to see it again.
           </p>
           <p>
-            If you stop before 12 races, for example because you disconnected,
-            the races you entered still count toward your track stats. The
-            mogi’s score doesn’t count, because it would be lower than a full
-            mogi’s. To leave its races out too, press <strong>Delete</strong>,
-            or use <code>/delete_mogi</code> later.
+            To end a mogi early, use <code>/mogi_stop</code>. Its races only count
+            toward your track stats. To leave them out too, press
+            <strong>Delete</strong>, or use <code>/delete_mogi</code> later. If you
+            stopped it by accident, press <strong>Undo</strong> within 5 minutes.
           </p>
           <p>You can only have one mogi running at a time.</p>
         </section>
@@ -352,9 +347,8 @@
         <section id="stats">
           <h2>Stats</h2>
           <p>
-            Only completed mogis count towards your scores. Track stats also
-            include races from mogis you stopped early. 12-player and 24-player
-            stats are kept separate.
+            12-player and 24-player stats are separate. Mogis you stopped early only
+            count toward track stats.
           </p>
           <ul>
             <li>
@@ -374,8 +368,8 @@
             </li>
             <li>
               <code>/practice</code> lists the tracks costing you the most
-              points over the last 60 days. It looks at how often you race a track and how far below
-              your average you score there.
+              points over the last 60 days, based on how often you race them and
+              how far below your average you score.
             </li>
             <li>
               <code>/view_mogi</code> shows the races in one mogi, and its recap
@@ -387,15 +381,14 @@
             <code>/leaderboard</code> ranks the players in your server by average
             score over the last 30 days. In DMs it shows the global leaderboard,
             which anyone who uses the bot can see. Press <strong>Join</strong> to
-            be on it. The first mogi you finish also has a button for it. You need at least 5 completed mogis in that time to be ranked, and
-            they count wherever you tracked them.
+            be on it. You need at least 5 completed mogis in that time to be
+            ranked, wherever you tracked them.
           </p>
           <p>
             Once you’ve joined, people there can see your averages, and
             others who joined can use <code>/compare</code> to put your all-time
-            stats next to theirs. Press <strong>Leave</strong> at any time to
-            come off it. Each server has its own leaderboard, separate from the
-            global one, so joining one doesn’t add you to the others.
+            stats next to theirs. Press <strong>Leave</strong> to come off it. You
+            join each server’s leaderboard and the global one separately.
           </p>
           <p>
             Months in <code>/track_stats</code> start at midnight UTC until you
@@ -403,14 +396,14 @@
           </p>
           <h3>Web dashboard</h3>
           <p>
-            The same stats are on the
-            <a href="https://overlay.mogitracker.com/dashboard">dashboard</a>: log in
-            with Discord to see your scores, placements and every track and route
-            on one page, by month or all time. Click a track to see its history, or
-            a mogi to see its races. You can also edit a completed mogi there if a
-            track or placement is wrong, or delete it. It also shows a mogi in progress. Logging in
-            only shares your Discord name and avatar, and you stay logged in for 30
-            days unless you log out.
+            You can see the same stats on the
+            <a href="https://overlay.mogitracker.com/dashboard">dashboard</a>, plus
+            any mogi in progress. Click a track to see its history, or a mogi to
+            see its races, fix them or delete it.
+          </p>
+          <p>
+            You log in with Discord, which only shares your name and avatar. You
+            stay logged in for 30 days.
           </p>
         </section>
 
@@ -514,10 +507,9 @@
           </p>
           <h3>Keep your link private</h3>
           <p>
-            Anyone with your link can change how your overlay looks. If your
-            link gets leaked, run
-            <code>/overlay new_link:true</code>. The old link will then stop
-            working and you can replace the URL in OBS with the new one.
+            Anyone with your link can change how your overlay looks. If it
+            leaks, run <code>/overlay new_link:true</code> and put the new link in
+            OBS. The old one stops working.
           </p>
         </section>
 
@@ -536,9 +528,8 @@
             </dd>
             <dt><code>/mogi_stop</code></dt>
             <dd>
-              Ends your mogi. Under 12 races, its races count toward your track
-              stats but its score doesn't count. Buttons let you undo, or delete
-              it so nothing counts.
+              Ends your mogi. Under 12 races, it only counts toward your track
+              stats. Buttons let you undo or delete it.
             </dd>
             <dt><code>/view_mogi [mogi_id:&lt;id&gt;]</code></dt>
             <dd>
@@ -547,8 +538,7 @@
             </dd>
             <dt><code>/delete_mogi mogi:&lt;pick from list&gt;</code></dt>
             <dd>
-              Deletes a finished mogi, picked from a list, so it no longer
-              counts toward your stats.
+              Deletes one of your finished mogis.
             </dd>
             <dt><code>/delete_all_mogis</code></dt>
             <dd>
@@ -610,12 +600,14 @@
             <dt><code>/practice gamemode:&lt;12|24&gt;</code></dt>
             <dd>
               The tracks costing you the most points over the last 60 days,
-              based on how often you race them and how far below your average you score there.
+              based on how often you race them and how far below your average you
+              score.
             </dd>
             <dt><code>/leaderboard gamemode:&lt;12|24&gt;</code></dt>
             <dd>
-              The best average scores over the last 30 days, in this server or, in
-              DMs, globally. Press Join to be on it; you need 5 completed mogis in that time to be ranked.
+              The best average scores over the last 30 days, in this server, or
+              globally in DMs. Press Join to be on it. You need 5 completed mogis
+              in that time to be ranked.
             </dd>
             <dt>
               <code
@@ -853,8 +845,8 @@
           <h3>My mogi isn’t in my stats</h3>
           <p>
             Mogis stopped before 12 races only count towards track stats.
-            Double-check that you picked the right number of players too, as 12
-            and 24 have separate stats.
+            Also check you picked the right number of players, as 12 and 24 have
+            separate stats.
           </p>
           <h3>My overlay is blank</h3>
           <p>
