@@ -358,7 +358,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   async function connect(id = "") {
     problem = "";
     if (!hasProcessor && !isFirefox) {
-      problem = "This needs Chrome or Edge on a computer.";
+      problem = "This needs Chrome, Edge or Firefox on a computer.";
       return draw("status");
     }
     phase = "starting";
@@ -479,7 +479,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         : "";
       return `${warning}<div class="panel"><h2>Add your races automatically</h2>
         <p>Play your mogi like normal. This page watches your game through OBS and adds each race for you.</p>
-        <ul class="needs" aria-label="What you need"><li>OBS showing your game</li><li>Chrome or Edge on this PC</li><li>Game in English</li></ul>
+        <ul class="needs" aria-label="What you need"><li>OBS showing your game</li><li>Chrome, Edge or Firefox on this PC</li><li>Game in English</li></ul>
         <div class="setup"><ol><li>In OBS, press the <b>gear</b> next to <b>Start Virtual Camera</b>.</li>
         <li>Set the output type to <b>Source</b> and pick your game capture, so your stream overlays won't get in the way.</li>
         <li>Press <b>Start Virtual Camera</b>.</li>

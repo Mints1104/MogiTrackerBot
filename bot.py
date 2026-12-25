@@ -174,7 +174,7 @@ SEEN_AUTO_MODE: Final[str] = "auto mode"
 AUTO_MODE_GUIDE_URL: Final[str] = "https://mogitracker.com/docs/#auto-mode"
 AUTO_MODE_MESSAGE: Final[str] = (
     "**Auto mode adds your races for you.** It watches your game through OBS and reads the track and your place.\n\n"
-    "You need OBS showing your game in English, and Chrome or Edge on the same PC."
+    "You need OBS showing your game in English, and Chrome, Edge or Firefox on the same PC."
 )
 AUTO_MODE_OVERLAY_LINE: Final[str] = (
     "**Auto mode** can add your races for you through OBS. Set it up with `/auto_mode`."
@@ -310,7 +310,8 @@ HELP_COMMANDS: list[HelpCommandInfo] = [
 AUTO_MODE_HELP: Final[HelpCommandInfo] = HelpCommandInfo(
     name="auto_mode",
     usage="/auto_mode",
-    use_case="Adds your races for you by watching your game through OBS. Needs Chrome or Edge, and the game in English.",
+    use_case="Adds your races for you by watching your game through OBS. "
+    "Needs Chrome, Edge or Firefox, and the game in English.",
 )
 
 
