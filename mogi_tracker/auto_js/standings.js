@@ -2,6 +2,7 @@
 // one. Also what each player got in a race, while the game scrolls through its results. A picture is 1280x720 RGBA, as canvas
 // gives it.
 import { NAME } from "./recognise.js";
+import { POINTS } from "./room_scores.js";
 
 const WIDTH = 1280, ROWS = 12;
 // Where the first row of each column is. `scale` is how big the letters are next to the race results', which is the size
@@ -154,6 +155,9 @@ export function readFinalStandings(data) {
 
 // The rows of a race's results that are in this picture, wherever they've scrolled to: each one's { name, before, gain }. Empty
 // if there aren't any. Rows that can't be read are left out.
+//
+// "+8" is small and can be hard to read, but the rows are in the order everyone finished. So the ones that can be read show which
+// places these are, and that gives the rest.
 export function readRaceList(data) {
   const middles = [];
   let start = -1;
@@ -174,8 +178,27 @@ export function readRaceList(data) {
   });
   const rows = middles.map(inLine).reduce((most, line) => (line.length > most.length ? line : most), []);
   if (rows.length < 2) return [];
-  return rows.map(Math.round).filter((middle) => middle >= 16 && middle < 704).flatMap((middle) => {
-    const gain = readTotal(data, ...RACE.gains, middle - 13, middle + 14, green), before = readTotal(data, ...RACE.totals, middle - 13, middle + 14);
-    return gain === null || before === null ? [] : [{ name: readName(data, RACE.names, middle, 1).name, before, gain }];
+  const read = rows.map((y) => ({ middle: Math.round(y), row: Math.round((y - rows[0]) / RACE.height) })).filter(({ middle }) => middle >= 16 && middle < 704)
+    .map(({ middle, row }) => ({ middle, row, gain: readTotal(data, ...RACE.gains, middle - 13, middle + 14, green) }));
+  const gains = gainsInOrder(read);
+  return read.flatMap(({ middle }, i) => {
+    const before = gains[i] === null ? null : readTotal(data, ...RACE.totals, middle - 13, middle + 14);
+    return before === null ? [] : [{ name: readName(data, RACE.names, middle, 1).name, before, gain: gains[i] }];
+  });
+}
+
+// What each row got, from the ones that could be read. `row` is how far down the list each is. All null if they don't fit
+// the points any places give, like once they're being added to the totals.
+export function gainsInOrder(read) {
+  const known = read.filter(({ gain }) => gain !== null).length, fits = [];
+  for (let top = 0; top + Math.max(...read.map(({ row }) => row)) < POINTS.length; top++) {
+    const right = read.filter(({ row, gain }) => gain === POINTS[top + row]).length;
+    if (right >= 2 && right >= (known - right) * 4) fits.push({ top, right });
+  }
+  const most = Math.max(...fits.map(({ right }) => right));
+  const tops = fits.filter(({ right }) => right === most).map(({ top }) => top);
+  return read.map(({ row }) => {
+    const could = new Set(tops.map((top) => POINTS[top + row]));
+    return could.size === 1 ? [...could][0] : null;
   });
 }

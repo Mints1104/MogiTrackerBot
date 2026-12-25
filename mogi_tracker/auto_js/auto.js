@@ -47,7 +47,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   let lookedForSaved = false, addedAt = 0;
   const loadNameReader = () => (nameReader ??= createNameReader().catch((error) => { nameReader = undefined; throw error; }));
   const readName = async (...name) => (await loadNameReader())(...name);
-  // 12p scores come from each race's results, and 24p ones from everyone's totals on the next map or the final screen.
+  // Both come from each race's results. In 24p, everyone's totals on the next map or the final screen then check them.
   const smallScores = new TeamScores(readName), roomScores = new RoomScores(readName);
   let scores = smallScores, covered = false, formatMogi = null;
   const pickScores = () => { if (mogi) scores = mogi.gamemode === ROOM ? roomScores : smallScores; };
@@ -214,13 +214,14 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     }).catch((error) => console.error(error));
     return sending;
   }
-  // What everyone got in a 24p race, for anyone who's gone when the next map shows.
+  // What everyone got in a 24p race.
   function onRaceList(rows) {
     sending = sending.then(async () => {
       await refresh().catch(() => {});
       if (mogi?.gamemode !== ROOM || scoresMogi !== mogi.id) return;
       scores.addRaceList(rows);
       saveTeams();
+      await shareTeams();
     }).catch((error) => console.error(error));
     return sending;
   }
@@ -266,7 +267,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
   const teamsShown = () => mogi && mogi.id === scoresMogi && (scores.raceCount > 0 || covered);
   // Races in the mogi whose results this page didn't see. The teams' points would be short, so the overlay hides them.
-  // In 24p, a race's points only show once the next map is up.
+  // In 24p, a race's points can have to wait for the next map.
   const missingRaces = () => Math.max(0, mogi.races.length - scores.raceCount - (scores === roomScores ? 1 : 0));
   // Sends the teams' tags and points to the overlay. The players' names stay here.
   async function shareTeams() {
@@ -540,7 +541,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     await refresh().catch((error) => console.error(error));
   }
 
-  // Everyone's totals only show on the map before the next race, so the latest race isn't in them yet.
+  // In 24p, if the latest race's results weren't clear, it's missing until everyone's totals show on the next map.
   function raceNote() {
     const counted = scores.raceCount, waiting = mogi.races.length === counted + 1 && (mogi.active || counted === 11);
     if (counted >= 12) return "After race 12.";
@@ -575,7 +576,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if ((!reading() && !teamsShown()) || (shown() && ![12, ROOM].includes(shown().gamemode))) return "";
     const picker = `<label class="format">Format <select id="auto-format">${FORMATS.map(([size, name]) => `<option value="${size}"${size === String(scores.teamSize ?? "") ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
     let body = "";
-    if (!teamsShown()) body = `<p class="status">Scores show here ${scores === roomScores ? "when race 2 loads" : "after the first race"}.</p>`;
+    if (!teamsShown()) body = `<p class="status">Scores show here after the first race.</p>`;
     else if (!scores.raceCount) body = "";
     else if (showsPlayers()) body = `${scores.teamSize === null ? `<p class="status">No teams found. If this is a team mogi, pick the format.</p>` : ""}${playersHtml()}`;
     else if (!scores.settled) body = `<p class="status">The teams aren't clear yet. The next race may settle it, or you can put players in teams below.</p>`;

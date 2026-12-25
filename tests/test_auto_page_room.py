@@ -23,7 +23,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="needs Node.js")
 SCRIPT = """
 import { readFileSync } from "node:fs";
 const { RoomScores } = await import(process.argv[1]);
-const { size, screens, pictures, reload, answers } = JSON.parse(readFileSync(0));
+const { size, screens, pictures, reload, answers, again } = JSON.parse(readFileSync(0));
 const decoded = Object.entries(pictures).map(([name, text]) => [name, new Float32Array(new Uint8Array(Buffer.from(text, "base64")).buffer)]);
 const known = Object.fromEntries(decoded);
 const start = () => new RoomScores(async (picture) => decoded.find(([, other]) => other.every((ink, i) => Math.abs(ink - picture[i]) < 0.01))[0]);
@@ -31,14 +31,15 @@ let scores = start();
 scores.teamSize = size;
 const out = [];
 for (const { rows, final, results } of screens) {
-  if (results) scores.addRaceList(results.map((row) => ({ ...row, name: known[row.name] })));
+  for (let i = 0; i < (results ? again : 1); i++) if (results) scores.addRaceList(results.map((row) => ({ ...row, name: known[row.name] })));
+  const early = { races: scores.raceCount, teams: scores.teams(), players: scores.playerScores() };
   if (reload) {
     const saved = JSON.stringify(scores.save());
     scores = start();
     scores.restore(JSON.parse(saved));
   }
   const result = await scores.addStandings(rows.map((row) => ({ ...row, name: known[row.name] })), final);
-  out.push({ result, races: scores.raceCount, teams: scores.teams(), guessed: scores.guessed, players: scores.playerScores(), doubts: structuredClone(scores.openDoubts()) });
+  out.push({ early, result, races: scores.raceCount, teams: scores.teams(), guessed: scores.guessed, players: scores.playerScores(), doubts: structuredClone(scores.openDoubts()) });
 }
 for (const [doubt, at, value] of answers) scores.answerDoubt(scores.openDoubts()[doubt], at, value);
 console.log(JSON.stringify([...out, { teams: scores.teams() }]));
@@ -84,7 +85,7 @@ class Room:
     def teams(self, size: int = 2) -> dict[int, int]:
         return {start // size: sum(self.points[start:start + size]) for start in range(0, 24, size)}
 
-    def play(self, size: int | None = None, reload: bool = False, answers: list | None = None, lookalike: tuple[str, str] | None = None) -> list[dict[str, Any]]:
+    def play(self, size: int | None = None, reload: bool = False, answers: list | None = None, lookalike: tuple[str, str] | None = None, again: int = 1) -> list[dict[str, Any]]:
         names = Names()
         used = dict.fromkeys(row["name"] for screen in self.screens for row in screen["rows"])
         drawn = {name: names.row(name).name for name in used}
@@ -92,7 +93,7 @@ class Room:
             one, other = lookalike
             drawn[one] = drawn[other] * 0.75 + drawn[one] * 0.25
         pictures = {name: base64.b64encode(name_picture.astype("<f4").tobytes()).decode() for name, name_picture in drawn.items()}
-        body = {"size": size, "screens": self.screens, "pictures": pictures, "reload": reload, "answers": answers or []}
+        body = {"size": size, "screens": self.screens, "pictures": pictures, "reload": reload, "answers": answers or [], "again": again}
         done = subprocess.run(
             [NODE, "--input-type=module", "-e", SCRIPT, (AUTO_JS / "room_scores.js").as_uri()],
             input=json.dumps(body), capture_output=True, encoding="utf-8", timeout=60,
@@ -223,6 +224,61 @@ def test_the_results_show_who_got_what(reload: bool) -> None:
     # Without them, the page has to ask.
     room.screens[-1]["results"] = None
     assert len(room.play()[-2]["doubts"]) == 1
+
+
+@pytest.mark.parametrize("reload", [False, True])
+def test_scores_right_after_each_race(reload: bool) -> None:
+    room, expected = Room([*PAIRS[:22], "L", "L"]), []  # two teammates can't be told apart, but their team can
+    room.show()
+    for race in range(1, 13):
+        room.race(quit_race=(5, 8) if race == 4 else ())  # they leave during it, and are back for the next
+        room.show(final=race == 12, results=True)
+        expected.append(room.teams())
+    out = room.play(reload=reload)[1:-1]
+    assert [step["early"]["races"] for step in out] == [step["races"] for step in out] == list(range(1, 13))
+    assert [points_of(step["early"]["teams"]) for step in out] == expected
+    assert [points_of(step["teams"]) for step in out] == expected and not out[-1]["doubts"]
+
+
+def test_results_seen_twice_count_once() -> None:
+    room = Room()
+    room.show()
+    for _ in range(3):
+        room.race()
+        room.show(results=True)
+    out = room.play(again=2)
+    assert [step["early"]["races"] for step in out[:-1]] == [0, 1, 2, 3] and points_of(out[-1]["teams"]) == room.teams()
+
+
+def test_carries_on_when_a_map_cannot_be_read() -> None:
+    room = Room()
+    room.show()
+    for race in range(1, 5):
+        room.race(quit_race=(9,) if race == 2 else ())
+        room.show(results=True)
+        if race in (2, 3):
+            room.screens[-1]["rows"][23]["total"] = None
+    out = room.play()
+    assert [step["result"] for step in out[:-1]] == ["same", "added", "covered", "covered", "added"]
+    # 9 lost their points from race 2, which only the maps show. So race 3 has to wait for one.
+    assert [step["early"]["races"] for step in out[:-1]] == [0, 1, 2, 3, 4]
+    assert points_of(out[-1]["teams"]) == room.teams()
+
+
+def test_results_missing_too_much_wait_for_the_map() -> None:
+    room = Room()
+    room.show()
+    room.race()
+    room.show(results=True)
+    room.race()
+    room.show(results=True)
+    results = room.screens[-1]["results"]
+    room.screens[-1]["results"] = [row for row in results if row["gain"] not in (15, 1)]  # on different teams
+    out = room.play()
+    assert out[2]["early"]["races"] == 1 and out[2]["early"]["teams"] == out[1]["teams"]
+    assert out[2]["races"] == 2 and points_of(out[2]["teams"]) == room.teams()
+    room.screens[-1]["results"] = [row for row in results if row["gain"] != 15]  # one missing player got what's left
+    assert points_of(room.play()[2]["early"]["teams"]) == room.teams()
 
 
 def test_results_that_could_be_either_player_still_ask() -> None:
@@ -399,8 +455,27 @@ console.log(JSON.stringify([show(readMapStandings(data)), show(readFinalStanding
 """
 # These were recorded with overlays covering a few players, so those have to come back as unreadable.
 MAP_TOTALS = [51, 44, 49, 63, 63, 40, 35, 46, 64, 50, 32, None, 38, 54, 41, 50, 53, 61, 38, 60, 48, 48, 38, None]
-SCROLLING = [[23, 4], [23, 3], [31, 3], [5, 3], [26, 2], [18, 2], [0, 1]]  # from before the race, and what they got
+SCROLLING = [[23, 4], [39, 4], [23, 3], [31, 3], [5, 3], [26, 2], [18, 2], [0, 1]]  # from before the race, and what they got
 FINAL_TOTALS = [90, 88, 84, 83, 83, 82, None, 78, 78, 77, 72, 72, 71, 71, 69, 68, 67, 66, 64, 64, 61, 55, 55, 51]
+
+
+def test_gains_come_from_the_order() -> None:
+    script = "const { gainsInOrder } = await import(process.argv[1]);" + """
+const lists = JSON.parse(process.argv[2]);
+console.log(JSON.stringify(lists.map((gains) => gainsInOrder(gains.map((gain, row) => ({ row, gain }))))));"""
+    lists = {
+        (15, 12, 10, 9, None, None, None, 7, 7): [15, 12, 10, 9, 9, 8, 8, 7, 7],
+        (9, 9, 5, 8, 7, 7, 6): [9, 9, 8, 8, 7, 7, 6],  # one misread
+        (2, 2, 1): [2, 2, 1],
+        (None, 1): [None, None],
+        (14, 11, 9, 8, 8, 7, 7, 6, 6, 5, 5, 5, 4): [None] * 13,  # already being added to the totals
+    }
+    done = subprocess.run(
+        [NODE, "--input-type=module", "-e", script, (AUTO_JS / "standings.js").as_uri(), json.dumps(list(lists))],
+        capture_output=True, encoding="utf-8", timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == list(lists.values())
 
 
 @pytest.mark.skipif(not (SAMPLES / "24p_map.png").is_file(), reason="needs the game pictures, which aren't in the repo")
@@ -418,6 +493,6 @@ def test_reads_totals_from_the_game() -> None:
     not_map, final, _ = read("24p_final.png")
     assert [total for total, _, _ in final] == FINAL_TOTALS and [own for _, own, _ in final].index(True) == 4
     assert read("24p_results.png")[:2] == [None, None]
-    # The results as they scroll past. A total can be missed in one picture, like 18th's here, as there are several.
+    # The results as they scroll past. The "+4" for 18th is too faint to read, but it's between 17th and 19th.
     if (SAMPLES / "24p_scrolling.png").is_file():
         assert read("24p_scrolling.png")[2] == SCROLLING
