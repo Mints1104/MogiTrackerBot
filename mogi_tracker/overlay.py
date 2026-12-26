@@ -312,7 +312,8 @@ OVERLAY_PAGE = """<!doctype html>
   #full .team[hidden] { display: none; }
   #full .gap { font-size: 0.75em; text-align: right; }
   #full .own { background: rgba(240, 178, 50, 0.9); color: #241700; text-shadow: none; }
-  body.teams-only { --u: calc(100vw / 420); justify-content: flex-start; }
+  body.teams-only { --u: calc(var(--fit, 1) * 100vw / 420); justify-content: flex-start; }
+  body.teams-only #full { box-sizing: border-box; width: calc(420 * var(--u)); align-self: flex-start; }
   body.teams-only .bar { display: none; }
   .newui .board {
     border: none; background: rgba(24, 24, 24, var(--bg-alpha, 0.68));
@@ -344,7 +345,7 @@ const hideIdle = params.get("idle") === "hide" && !preview;
 const teamsOnly = params.has("teams");
 document.body.classList.toggle("teams-only", teamsOnly);
 const DEFAULT_LOOK = { style: "classic", opacity: null, show_points: true, teams: "off" };
-const NEXT_TEAM_MS = 4000, NEXT_PAGE_MS = 6000;
+const NEXT_TEAM_MS = 4000, NEXT_PAGE_MS = 6000, TEAMS_AT_ONCE = 6;
 let teamStyle = "off", teamScores = null, lastTeams = null, teamPage = 0;
 
 // Applies the saved settings. Anything set in the URL wins over them: ?newui, ?points, ?opacity.
@@ -420,14 +421,18 @@ function renderTeams() {
   }
 }
 
-// If the full list is taller than its source, it takes turns showing part of it. The player's own team always stays: in its
-// place next to the others shown, or else at the top.
+// If the full list is taller than its source, it gets smaller until 6 teams fit. With more than that, it takes turns showing
+// part of it. The player's own team always stays: in its place next to the others shown, or else at the top.
 function showTeamPage(moving) {
   const full = document.getElementById("full"), rows = [...full.querySelectorAll(".team")];
   if (full.hidden || !rows.length) return;
   rows.sort((a, b) => a.dataset.order - b.dataset.order);
   for (const row of rows) row.hidden = false;
   full.append(...rows);
+  document.body.style.setProperty("--fit", 1);
+  const needed = full.offsetHeight - rows[0].offsetHeight * Math.max(0, rows.length - TEAMS_AT_ONCE);
+  // A little smaller than it has to be, as heights are rounded.
+  if (needed > innerHeight) document.body.style.setProperty("--fit", (0.99 * innerHeight) / needed);
   const tall = rows[0].offsetHeight, room = Math.floor((innerHeight - full.offsetHeight) / tall + rows.length + 0.01);
   if (room >= rows.length || room < 2) return;
   const own = rows.findIndex((row) => row.classList.contains("own")), others = rows.filter((_, i) => i !== own), size = room - 1;
