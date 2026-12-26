@@ -567,7 +567,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     const list = `<div class="panel">${rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="status">No races yet.</p>`}</div>`;
     if (!found.active) return `<div class="panel"><h2>Mogi finished: ${points(found)} pts</h2><p class="status">Start the next one in Discord with <b>/mogi_start</b>.</p></div>${list}`;
     if (!reading() && phase !== "lost") return list;
-    let now = `<small>Race ${found.races.length + 1}</small><h2>Waiting for the map</h2><p class="status">The track shows here once the game picks it.</p>`;
+    let now = `<small>Race ${found.races.length + 1}</small><h2>Waiting for the track</h2>`;
     if (current) {
       const abbr = Object.keys(courses).find((key) => courses[key] === current.track);
       now = `<small>Race ${found.races.length + 1}, racing now</small>${abbr ? courseIcon(abbr) : ""}<h2>${esc(routeEnd(current.track) ? `Route to ${routeEnd(current.track)}` : current.track || "Reading the track...")}</h2><p class="status">Your place gets added when the results show.</p>`;
@@ -648,7 +648,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     const counted = scores.raceCount, waiting = mogi.races.length === counted + 1 && (mogi.active || counted === 11);
     if (counted >= 12) return "After race 12.";
     if (scores !== roomScores || !waiting) return `After race ${scores === roomScores ? counted : Math.max(counted, mogi.races.length)}.`;
-    return `After race ${counted}. Race ${counted + 1} gets added when ${counted === 11 ? "the final results show" : "the next map loads"}.`;
+    return `After race ${counted}. Race ${counted + 1} gets added when ${counted === 11 ? "the final results show" : "the next track shows"}.`;
   }
 
   // The page shows each player's points if it's a free for all, or looks like one.
