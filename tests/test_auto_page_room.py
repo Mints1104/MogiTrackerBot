@@ -39,7 +39,7 @@ for (const { rows, final, results, remove } of screens) {
   }
   const result = await scores.addStandings(rows.map((row) => ({ ...row, name: known[row.name] })), final);
   if (remove?.when === "after map") scores.removeRace(remove.race);
-  out.push({ early, result, races: scores.raceCount, teams: scores.teams(), guessed: scores.guessed, players: scores.playerScores(), doubts: structuredClone(scores.openDoubts()) });
+  out.push({ early, result, races: scores.raceCount, teams: scores.teams(), guessed: scores.guessed, players: scores.playerScores(), names: scores.players.map(({ picture }) => decoded.find(([, other]) => other.every((ink, i) => Math.abs(ink - picture[i]) < 0.01))?.[0]), doubts: structuredClone(scores.openDoubts()) });
 }
 for (const [doubt, at, value] of answers) scores.answerDoubt(scores.openDoubts()[doubt], at, value);
 console.log(JSON.stringify([...out, { teams: scores.teams() }]));
@@ -535,6 +535,24 @@ def test_a_free_for_all_shows_every_player() -> None:
     assert sum(points.values()) == 288 and all(points[seat] == room.points[seat] for seat in range(24) if seat not in (3, 8))
     # Nobody can know which of the two got what, so the player is asked, even though there are no teams.
     assert [sorted(doubt["seats"]) for doubt in last["doubts"]] == [[3, 8]]
+
+
+@pytest.mark.parametrize("size", [None, 1])
+def test_a_cpu_never_replaces_a_name_in_a_free_for_all(size: int | None) -> None:
+    names = ["seri", "Sora", "nte", "Leaf", "yusi", "Meru", "Sunk", "Fire", "krom", "onar", "bind", "Rasu", "Knoc", "Nemo", "Gilg", "Erwa",
+             "Vani", "Drea", "poxe", "Unkn", "Sesa", "came", "Balu", "monz"]
+    room = Room(names)
+    room.show()
+    room.race()
+    room.show()
+    room.race(quit_race=(12,))
+    room.join(12, "Nabbit")  # a CPU that the page takes for a player
+    room.show()
+    room.race()
+    room.show(final=True)
+    last = room.play(size=size, reload=True)[-2]
+    assert last["names"] == names
+    assert {player["index"]: player["points"] for player in last["players"]} == dict(enumerate(room.points))
 
 
 def test_a_new_room_starts_again() -> None:

@@ -5,7 +5,7 @@
 // starts a player who comes back to the lobby from 0. A CPU takes over from anyone who leaves, and its points are theirs. A
 // substitute can take over too. So each of the 24 players here is a seat: it keeps its team and its points whoever is in it.
 import {
-  LETTER_WIDTH, Player, SAME_LETTER, SAME_NAME, FREE_FOR_ALL, TeamScores, alike, firstLetter, likenesses, mean, mostCommon, sum, teamsByTag,
+  LETTER_WIDTH, Player, SAME_LETTER, SAME_NAME, FREE_FOR_ALL, TeamScores, alike, firstLetter, likenesses, mean, mostCommon, packed, sum, teamsByTag, unpacked,
 } from "./team_scores.js";
 
 export const ROOM = 24;
@@ -50,10 +50,17 @@ export class RoomScores extends TeamScores {
   save() {
     const { counted, early, doubts, guessed, history, skipNext } = this, saved = super.save();
     this.players.forEach(({ total, shown, spot, wasCpu, gained }, i) => Object.assign(saved.players[i], { total, shown, spot, wasCpu, gained }));
+    this.players.forEach(({ newName }, i) => {
+      saved.players[i].newName = newName && { picture: packed(newName.picture), readings: [...newName.readings], racesRead: newName.racesRead };
+    });
     return { ...saved, counted, early, doubts, guessed, history, skipNext };
   }
   restore(saved) {
     super.restore(saved);
+    for (const player of this.players) {
+      const { picture, readings, racesRead } = player.newName ?? {};
+      player.newName = picture ? Object.assign(new Player(unpacked(picture)), { readings: new Map(readings), racesRead }) : null;
+    }
     // Scores kept before there was a history.
     if (!saved.history && this.counted) this.history = [{ races: this.counted, points: this.players.map(({ total }) => total) }];
   }
@@ -152,13 +159,16 @@ export class RoomScores extends TeamScores {
       player.shown = row.total;
       if (!final) player.spot = i;
       const isOther = seats[i].isNew || (player.standIn && !seats[i].isBack);
-      if (!row.cpu && ((seats[i].isNew && player.wasCpu) || (isOther && !this.settled))) {
-        // Someone who was away when this page first saw the room, or who isn't in a team yet and came back with another
-        // name, maybe to add their tag. A substitute has the tag too. So it's this name that shows the team.
+      if (!row.cpu && seats[i].isNew && player.wasCpu) {
+        // Someone who was away when this page first saw the room.
         Object.assign(player, { picture: row.name, firstLetter: firstLetter(row.name), readings: new Map(), racesRead: 0, standIn: null, wasCpu: false });
         seats[i].isNew = false;
-      } else if (seats[i].isNew) player.standIn = row.name;
+      } else if (seats[i].isNew) [player.standIn, player.newName] = [row.name, null];
       else if (seats[i].isBack) player.standIn = null;
+      // Someone who isn't in a team yet can come back with another name, maybe to add their tag. A substitute has the tag too.
+      // It could also be a CPU that wasn't recognised, so `settle` only uses this name if it shows the teams.
+      if (!player.standIn || row.cpu || this.settled) player.newName = null;
+      else player.newName ??= new Player(row.name);
     });
     for (const player of this.players) player.gained = null;
     this.early = null;
@@ -272,7 +282,8 @@ export class RoomScores extends TeamScores {
   async readNames(rows, seats) {
     for (const [i, { index, isNew }] of seats.entries()) {
       const player = this.players[index];
-      if (!isNew && !player.standIn) await this.readName(player, rows[i].name);
+      if (player.newName) await this.readName(player.newName, rows[i].name);
+      else if (!isNew && !player.standIn) await this.readName(player, rows[i].name);
     }
   }
 
@@ -432,8 +443,19 @@ export class RoomScores extends TeamScores {
   settle() {
     if (this.teamSize === FREE_FOR_ALL || this.players.length !== ROOM) return;
     if (this.settled) return this.nameUnread();
-    const teams = teamsByTag(this.players, this.teamSize === null ? TEAM_SIZES : [this.teamSize], ROOM, tagLikenesses);
+    const findTeams = () => teamsByTag(this.players, this.teamSize === null ? TEAM_SIZES : [this.teamSize], ROOM, tagLikenesses);
+    const before = this.players.flatMap((player) => (player.newName ? [[player, { ...player }]] : []));
+    for (const [player] of before) {
+      const { picture, firstLetter, readings, racesRead } = player.newName;
+      Object.assign(player, { picture, firstLetter, readings, racesRead, standIn: null });
+    }
+    let teams = findTeams();
+    if (!teams && before.length) {
+      for (const [player, old] of before) Object.assign(player, old);
+      teams = findTeams();
+    }
     if (!teams) return;
+    for (const player of this.players) player.newName = null;
     const typed = new Set(this.players.map((player) => player.tag));
     for (const [tag, members] of teams) for (const player of members) player.tag = tag;
     this.settled = true;

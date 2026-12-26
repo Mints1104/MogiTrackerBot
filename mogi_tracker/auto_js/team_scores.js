@@ -55,6 +55,8 @@ export class Player {
   tag = null;
   // The name of the CPU or substitute playing in their place.
   standIn = null;
+  // In 24p, what's known about the name they came back with, as a Player, until the teams are clear (see `RoomScores.settle`).
+  newName = null;
 
   constructor(picture) {
     this.picture = picture;
