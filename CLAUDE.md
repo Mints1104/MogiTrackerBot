@@ -192,6 +192,8 @@ same messages, each with its own database.
   where the name was in `error_log`. `tests/test_auto_page_routes.py` has the real maps.
 - Before race 1 is saved, players can open the map themselves, and it names whatever they point at. So until then
   (`beforeRace1`), a new name replaces the last one and nothing counts as a missed race. The PC program doesn't do this.
+- A race's results only count when at least 8 of the 12 totals can be read (`hasTotals`, page only), because scenery can look like the
+  player's yellow row.
 - Names on the results are read by PaddleOCR in `name_worker.js` (28 MB from jsDelivr and Hugging Face, also pinned, kept in
   the browser's Cache Storage), because it knows Japanese. `track_reader.js` falls back to Tesseract if it can't be used.
 - The page keeps the mogi's team scores in `localStorage` (they hold pictures of names, so they stay on the PC) and carries

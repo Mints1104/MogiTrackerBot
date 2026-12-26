@@ -1,6 +1,6 @@
 // Reads the camera's pictures away from the page, because browsers slow a hidden page's own timers down.
-import { EXTRA_ROW, EXTRA_ROW_NUMBER, LABEL, findMapLabel, findPlace, findRouteLabels, readRows } from "./recognise.js";
-import { readFinalStandings, readMapStandings, readRaceList, readTotalsBefore } from "./standings.js";
+import { EXTRA_ROW, EXTRA_ROW_NUMBER, LABEL, findMapLabel, findPlace, findRouteLabels } from "./recognise.js";
+import { hasTotals, readFinalStandings, readMapStandings, readRaceList, readResults } from "./standings.js";
 import { middle } from "./team_scores.js";
 
 const MS_BETWEEN_PICTURES = 250;
@@ -25,11 +25,6 @@ let results = null, teamColours = true;
 // screen's has confetti falling in front of it, so each total comes from the pictures that agree on it.
 const STANDINGS_PICTURES = 3, MOST_FINAL_PICTURES = 12;
 let mapLists = [], finalLists = [], finalSent = false;
-// The rows of a 12p result, with everyone's total from before the race.
-function readResults(data) {
-  const rows = readRows(data), before = readTotalsBefore(data, rows.map((row) => row.colour));
-  return rows.map((row, i) => ({ ...row, before: before[i] }));
-}
 const totals = (rows) => rows.map((row) => row.total).join();
 function postStandings(lists, rows, final) {
   const recent = lists.slice(-5);
@@ -119,6 +114,8 @@ function look(frame, now) {
   reads = seen !== null && seen === place ? reads + 1 : 1;
   place = seen;
   if (seen !== null && racing && reads >= 2 && now - mapAt >= EARLIEST_RESULT_MS) {
+    const rows = readResults(data);
+    if (!hasTotals(rows)) return;
     racing = false;
     listEnds = LIST_PICTURES_AFTER;
     postMessage({ type: "finished" });
@@ -128,7 +125,7 @@ function look(frame, now) {
       postExtraRow();
     } else {
       postMessage({ type: "place", place: seen });
-      results = { place: seen, pictures: [readResults(data)] };
+      results = { place: seen, pictures: [rows] };
     }
   }
 }

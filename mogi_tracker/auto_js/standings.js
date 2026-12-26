@@ -1,7 +1,7 @@
 // Reads all 24 players' names and totals in a 24p mogi: from the map before each race, and from the screen after the last
 // one. Also what each player got in a race, while the game scrolls through its results. A picture is 1280x720 RGBA, as canvas
 // gives it.
-import { FIRST_ROW_Y, NAME } from "./recognise.js";
+import { FIRST_ROW_Y, NAME, readRows as readResultRows } from "./recognise.js";
 import { POINTS } from "./room_scores.js";
 
 const WIDTH = 1280, ROWS = 12;
@@ -15,6 +15,7 @@ const PLAIN = [135, 165];
 const SHORTEST_DIGIT = 11, CLOSE_DIGIT = 0.2, CLEAR_DIGIT = 0.03;
 // The race's results, which scroll from 24th up to 1st. Each row has a name, "+8" in yellow, and the total from before the race.
 const RACE = { height: 51.4, names: 850, gains: [1120, 1156], totals: [1160, 1216], digits: [15, 23], within: 2 };
+const TOTALS_NEEDED = 8;
 // How much the colours next to a character's icon vary. It's plain without a sticker, which only CPUs don't have.
 const PLAIN_STICKER = 6;
 
@@ -157,14 +158,17 @@ export function readFinalStandings(data) {
   return rows.filter((row) => row.total !== null).length >= 16 ? rows : null;
 }
 
-// The totals from before the race on a 12p results screen, from 1st to 12th. Null where one can't be read. `colours` is each
-// row's team colour or null: those have dark numbers, besides the player's own.
-export function readTotalsBefore(data, colours) {
-  return colours.map((colour, row) => {
+// The first 12 rows of a race's results, each with that player's total from before the race, or null if it can't be read. With
+// team colours the numbers are dark, besides the player's own.
+export function readResults(data) {
+  return readResultRows(data).map((result, row) => {
     const middle = Math.round(FIRST_ROW_Y + RACE.height * row), area = [...RACE.totals, middle - 13, middle + 14];
-    return readTotal(data, ...area) ?? (colour ? readTotal(data, ...area, darkness) : null);
+    return { ...result, before: readTotal(data, ...area) ?? (result.colour ? readTotal(data, ...area, darkness) : null) };
   });
 }
+// Whether these are really results. Something yellow in a race can look like the player's row, but has no totals to read:
+// in 12 recorded mogis, real results had at least 9 that could be read and everything else had none.
+export const hasTotals = (rows) => rows.filter(({ before }) => before !== null).length >= TOTALS_NEEDED;
 
 // The rows of a race's results that are in this picture, wherever they've scrolled to: each one's { name, before, gain }. Empty
 // if there aren't any. Rows that can't be read are left out.

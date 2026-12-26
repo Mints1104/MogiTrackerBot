@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -85,6 +86,60 @@ console.log(JSON.stringify(places));"""
     )
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == [*range(1, 13), None, 3, None, None]
+
+
+def with_numbers(frame: np.ndarray, players: int) -> np.ndarray:
+    """The frame with a "25" as each player's total, in the shapes that standings.js looks for."""
+    source = (AUTO_JS / "standings.js").read_text(encoding="utf-8")
+    frame = frame.copy()
+    for row in range(12):
+        middle = round(52 + 51.4 * row)
+        frame[middle - 7 : middle + 8, 1180:1200] = frame[middle - 10, 1180:1200]
+        for digit, left in (("2", 1178), ("5", 1194)):
+            ratio, rows = re.search(rf"^  {digit}: \[([\d.]+), (.*)\],$", source, re.M).groups()
+            shape = np.array([[int(ink, 16) * 17 for ink in line] for line in re.findall(r'"(\w+)"', rows)], np.uint8)
+            ink = np.asarray(Image.fromarray(shape).resize((round(float(ratio) * 17), 17), Image.BILINEAR), float)[..., None] / 255
+            if row < players:
+                area = frame[middle - 8 : middle + 9, left : left + ink.shape[1]]
+                area[:] = area * (1 - ink) + 255 * ink
+    return frame
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_the_page_only_takes_results_with_totals_it_can_read() -> None:
+    real, fake = with_numbers(results_frame(6), 12), results_frame(6)  # the fake one has white blocks
+    script = """
+const posts = [], size = 1280 * 720 * 4;
+let shown;
+globalThis.postMessage = (message) => posts.push(message);
+globalThis.onmessage = null;
+globalThis.OffscreenCanvas = class {
+  getContext() {
+    return { drawImage: (frame) => { shown = frame.data; }, getImageData: () => ({ data: shown }) };
+  }
+  convertToBlob() { return Promise.resolve(null); }
+};
+await import(process.argv[1]);
+const { readFileSync } = await import("node:fs");
+const all = readFileSync(0), places = [];
+for (let at = 0; at < all.length; at += size) {
+  posts.length = 0;
+  onmessage({ data: { newMap: true, ago: 100000 } });
+  for (let i = 0; i < 4; i++) {
+    onmessage({ data: { frame: { data: all.subarray(at, at + size), close() {} } } });
+    await 0;
+  }
+  if (posts.some(({ type }) => type === "error")) throw new Error(JSON.stringify(posts));
+  places.push(posts.find(({ type }) => type === "place")?.place ?? null);
+}
+console.log(JSON.stringify(places));"""
+    frames = [real, fake, with_numbers(results_frame(6), 8), with_numbers(results_frame(6), 7)]
+    pictures = b"".join(np.dstack([frame, np.full((720, 1280), 255, np.uint8)]).tobytes() for frame in frames)
+    done = subprocess.run(
+        ["node", "--input-type=module", "-e", script, (AUTO_JS / "worker.js").as_uri()], input=pictures, capture_output=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [6, None, 6, None]
 
 
 @pytest.mark.parametrize("team", TEAM_COLOURS)
