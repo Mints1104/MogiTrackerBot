@@ -2,8 +2,6 @@
 /CLAUDE.local.md
 /.pytest_tmp/
 /overlay_icons/
-/auto_mode/settings.env
 /tests/samples/
-/auto_mode/unsure/
 /data/
 __pycache__/
