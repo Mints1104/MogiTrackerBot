@@ -3,7 +3,7 @@
 // A name looks the same every race, so players are recognised by a picture of their name. Teammates' names start with the same tag, so
 // teams are found by comparing pictures of the first letter. That works for symbols too, which can't be read. Reading is for
 // showing names, and for tags that mix capitals and small letters.
-import { NAME } from "./recognise.js";
+import { NAME, TEAM_COLOURS } from "./recognise.js";
 
 export const FREE_FOR_ALL = 1;
 // The game has its own teams, with colours, for all sizes but 2v2.
@@ -18,6 +18,7 @@ export const LETTER_WIDTH = 20, SAME_NAME = 0.65, SAME_LETTER = 0.77;
 // race means it's another room. Names are read in a few races, as some readings are wrong. A few names in a free for all share a
 // first letter by chance, so fewer than TAGGED_NEEDED isn't a team event.
 const COMPARED_HEIGHT = 25, MOST_NEW_PLAYERS = 5, RACES_TO_READ = 4, TAGGED_NEEDED = 9;
+const STROKES = ["I", "L", "1"];
 // How much more alike each player has to be to their own team than to any other.
 const CLEAR_LEAD = 0.02;
 // When a player is back while whoever took over from them is still in the room, their spot is theirs again.
@@ -372,17 +373,23 @@ export class TeamScores {
     this.nameUnread();
   }
 
-  // Teams called "#3" get their tag once enough of their players' names read the same.
+  // Teams called "#3", or "Red" after their colour, get their tag once enough of their players' names read the same.
   nameUnread() {
     for (const tag of new Set(this.players.map((player) => player.tag))) {
-      if (!/^#\d+$/.test(tag)) continue;
+      if (!/^#\d+$/.test(tag) && !TEAM_COLOURS.includes(tag)) continue;
       const letters = new Map();
       for (const player of this.players) {
         if (player.tag === tag) for (const [reading, times] of player.readings) add(letters, [...reading][0].toUpperCase(), times);
       }
-      const [letter, times] = mostCommonLetter(letters) || ["", 0];
+      let [letter, times] = mostCommonLetter(letters) || ["", 0];
+      const total = sum([...letters.values()]);
+      // I, l and 1 look the same in the game's font, so together they can be one tag. An I on its own is often read as 1,
+      // so 1 only counts as how many there are.
+      const strokes = new Map([...letters].filter(([read]) => STROKES.includes(read))), strokeTimes = sum([...strokes.values()]);
+      strokes.delete("1");
+      if (times * 2 <= total && strokes.size) [letter, times] = [mostCommon(strokes)[0], strokeTimes];
       const taken = this.players.some((player) => player.tag === letter);
-      if (/^[\p{L}\p{N}]$/u.test(letter) && !taken && times * 2 > sum([...letters.values()])) this.renameTeam(tag, letter);
+      if (/^[\p{L}\p{N}]$/u.test(letter) && !taken && times * 2 > total) this.renameTeam(tag, letter);
     }
   }
 

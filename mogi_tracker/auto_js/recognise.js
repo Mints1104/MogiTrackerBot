@@ -9,6 +9,7 @@ const NAMES = [850, 1006], PLAIN = [1050, 1084], TOTALS = [1172, 1214];
 // In team events every row has its team's colour, so yellow can be a whole team. The player's row is the only one with its name
 // and total in white. These are the hues in degrees. Red goes past 360 and starts again at 0.
 const TEAM_HUES = { Red: [350, 374], Yellow: [30, 52], Green: [150, 175], Blue: [208, 232] };
+export const TEAM_COLOURS = Object.keys(TEAM_HUES);
 // The fewest rows that count as a team event's results, as players who left have none, and the fewest with a white total around the
 // player's yellow one. At most 3 have looked like that during a race, and results had 10 or more.
 const TEAM_ROWS_NEEDED = 8, SCORES_NEEDED = 5;

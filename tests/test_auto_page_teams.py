@@ -40,7 +40,7 @@ console.log(JSON.stringify(out));
 """
 SWAPPED = [*PAIRS[6:], *PAIRS[:6]]
 FOURS = [f"{team}{number}" for number in "1234" for team in "ABC"]
-COLOURS = {"A": "Red", "B": "Blue", "C": "Green"}
+COLOURS = {"A": "Red", "B": "Blue", "C": "Green", "D": "Yellow"}
 
 
 def run_page(size: int | None, races: list[dict], reload: bool = False, players: bool = False) -> list:
@@ -104,6 +104,21 @@ def test_adds_up_each_team(orders: list[list[str]], size: int | None, coloured: 
     for teams in found:
         if teams is not None:
             assert [team["tag"] for team in teams if team["own"]] == ["A" if "A" in totals(teams) else "#6"]
+
+
+def test_a_team_named_after_its_colour_gets_its_tag_once_that_is_clear() -> None:
+    names = Names()
+    unclear = [{"A1": "Qa", "A2": "Wb", "A3": "Ec", "A4": "Rd"}.get(name, name) for name in FOURS]
+    races = [race_of(names, FOURS, "A1", True, texts=texts) for texts in (unclear, FOURS, FOURS)]
+    assert [set(totals(teams)) for teams in run_page(None, races, reload=True)] == [{"Red", "B", "C"}, {"Red", "B", "C"}, {"A", "B", "C"}]
+
+
+def test_letters_that_look_the_same_in_the_game_make_one_tag() -> None:
+    # How "I", "I д[Lex]" and "Int50Times" were read in a real 3v3.
+    order = [f"{team}{number}" for number in "123" for team in "ABCD"]
+    texts = [{"A1": "1", "A2": "aLex]", "A3": "Int5oTimes"}.get(name, name) for name in order]
+    [teams] = run_page(3, [race_of(Names(), order, "A1", True, texts=texts)])
+    assert set(totals(teams)) == {"I", "B", "C", "D"}
 
 
 @pytest.mark.parametrize("gone", [1, 2])
