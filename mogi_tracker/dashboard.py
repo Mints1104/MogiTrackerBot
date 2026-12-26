@@ -69,6 +69,8 @@ NO_STORE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Po
 
 @dataclass(frozen=True)
 class DiscordUser:
+    """Who logged in, as Discord describes them."""
+
     id: int
     name: str
     avatar: str | None
@@ -87,6 +89,8 @@ def redirect_uri(settings: OverlaySettings) -> str:
 
 
 def discord_fetcher(settings: OverlaySettings) -> FetchUser:
+    """The real `FetchUser`: swaps the login code for a token, then asks Discord who it belongs to."""
+
     async def fetch_user(code: str) -> DiscordUser:
         auth = aiohttp.BasicAuth(settings.discord_client_id, settings.discord_client_secret)
         timeout = aiohttp.ClientTimeout(total=15)
@@ -155,6 +159,7 @@ def parse_month(request: web.Request) -> str | None:
 
 
 def mogi_json(mogi: MogiSummary, tz: tzinfo) -> dict[str, Any]:
+    """One mogi for the page's lists."""
     return {
         "id": mogi.mogi_id,
         "date": local_date(mogi.created_at, tz),
@@ -181,6 +186,7 @@ def completed_mogis(
 
 
 def build_me(db: Database, session: WebSession) -> dict[str, Any]:
+    """What the page needs first: who's logged in, how many mogis they have, and their live mogi."""
     tz = user_tz(db, session.user_id)
     mogis = db.list_mogi_summaries_for_user(session.user_id)
     modes = {}
@@ -213,6 +219,7 @@ def build_me(db: Database, session: WebSession) -> dict[str, Any]:
 def build_overview(
     db: Database, user_id: int, gamemode: int, month: str | None
 ) -> dict[str, Any]:
+    """The Overview page's numbers, for all time or one month."""
     tz = user_tz(db, user_id)
     mogis = completed_mogis(db, user_id, gamemode, month, tz)
     placements = [place for mogi in mogis for place in mogi.placements]
@@ -264,6 +271,7 @@ def build_overview(
 def build_courses(
     db: Database, user_id: int, gamemode: int, kind: str, month: str | None
 ) -> list[dict[str, Any]]:
+    """The user's stats on each track or route."""
     tz = user_tz(db, user_id)
     return [
         {
@@ -281,6 +289,7 @@ def build_courses(
 def build_history(
     db: Database, user_id: int, gamemode: int, abbr: str, month: str | None = None
 ) -> list[dict[str, Any]]:
+    """The user's races on one track, for its chart."""
     tz = user_tz(db, user_id)
     return [
         {"placement": point.placement, "date": local_date(point.played_at, tz)}
@@ -289,6 +298,7 @@ def build_history(
 
 
 def build_mogi(db: Database, user_id: int, mogi_id: int) -> dict[str, Any] | None:
+    """One mogi with its races. None if it isn't the user's, or was deleted."""
     mogi = db.get_mogi_for_user(0, user_id, mogi_id)
     if mogi is None or mogi.status not in (STATUS_ACTIVE, STATUS_COMPLETED, STATUS_PARTIAL):
         return None
@@ -440,6 +450,8 @@ def add_dashboard_routes(
         return redirect(COOKIE_PATH)
 
     async def login(request: web.Request) -> web.Response:
+        """Send the user to Discord to log in. `state` is a random code that `callback` checks, so nobody can be logged in
+        with a link someone else made."""
         state = secrets.token_urlsafe(24)
         query = urlencode(
             {
@@ -456,6 +468,7 @@ def add_dashboard_routes(
         return response
 
     async def callback(request: web.Request) -> web.Response:
+        """Where Discord sends the user back to. Logs them in with a cookie."""
         expected = request.cookies.get(STATE_COOKIE, "")
         state = request.query.get("state", "")
         code = request.query.get("code", "")
@@ -528,6 +541,7 @@ def add_dashboard_routes(
         return web.json_response(data, headers=NO_STORE)
 
     async def edit_mogi(request: web.Request) -> web.Response:
+        """Save changed races."""
         session = require_session(request)
         require_own_page(request)
         found = own_mogi(request, session, (STATUS_ACTIVE, STATUS_COMPLETED, STATUS_PARTIAL))

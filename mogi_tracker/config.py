@@ -1,3 +1,4 @@
+"""The bot's settings, read from environment variables. bot.py loads `.env` into those first."""
 from __future__ import annotations
 
 import logging
@@ -7,6 +8,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class OverlaySettings:
+    """Settings for the web server: the overlay, dashboard, admin page and auto mode."""
+
     host: str
     port: int
     public_url: str
@@ -36,6 +39,8 @@ class OverlaySettings:
 
 @dataclass(frozen=True)
 class Settings:
+    """All the bot's settings. `overlay` is None when the web server is off."""
+
     token: str
     database_path: str
     command_guild_id: int | None
@@ -45,6 +50,7 @@ class Settings:
 
 
 def load_settings() -> Settings:
+    """Read every setting, with defaults for all but the token."""
     token = os.getenv("DISCORD_TOKEN", "").strip()
     database_path = os.getenv("DATABASE_PATH", "data/mogi.db").strip()
     guild_value = os.getenv("COMMAND_GUILD_ID", "").strip()
@@ -62,6 +68,7 @@ def load_settings() -> Settings:
 
 
 def load_overlay_settings() -> OverlaySettings | None:
+    """The web server's settings, or None if it's turned off."""
     # OVERLAY_PORT=0 turns the stream overlay web server off.
     port = int(os.getenv("OVERLAY_PORT", "8080").strip() or "0")
     if port == 0:

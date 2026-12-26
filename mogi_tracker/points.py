@@ -1,3 +1,4 @@
+"""How many points each placement gives. Points are worked out from these tables every time, never saved."""
 from __future__ import annotations
 
 # Mario Kart World race points by finishing position, indexed by placement - 1.
@@ -10,6 +11,7 @@ POINTS_BY_GAMEMODE: dict[int, tuple[int, ...]] = {
 
 
 def placement_points(gamemode: int, placement: int) -> int:
+    """The points for one race."""
     table = POINTS_BY_GAMEMODE[gamemode]
     if placement < 1 or placement > len(table):
         raise ValueError(f"Placement {placement} is out of range for {gamemode}p.")
@@ -17,4 +19,5 @@ def placement_points(gamemode: int, placement: int) -> int:
 
 
 def total_points(gamemode: int, placements: list[int]) -> int:
+    """The points for several races together."""
     return sum(placement_points(gamemode, placement) for placement in placements)

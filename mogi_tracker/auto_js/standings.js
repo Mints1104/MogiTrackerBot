@@ -86,6 +86,7 @@ function resize(from, width, height, left, top, across, down, size) {
   return to;
 }
 
+// Reads a number by comparing each digit with known ones. Null if any of them isn't clear.
 function readTotal(data, left, right, top, bottom, brightness) {
   const digits = findDigits(data, left, right, top, bottom, brightness);
   if (!digits.length || digits.length > 3) return null;
@@ -119,6 +120,7 @@ export function stickerVariation(data, left, right, middle) {
   return Math.sqrt(greens.reduce((sum, value) => sum + (value - mean) ** 2, 0) / greens.length);
 }
 
+// All 24 rows of a list with this `layout`. `isOwn` says whether a row is the player's.
 function readRows(data, layout, isOwn) {
   return layout.names.flatMap((left, column) => Array.from({ length: ROWS }, (_, row) => {
     const middle = Math.round(layout.top + layout.height * row), start = Math.round(left);

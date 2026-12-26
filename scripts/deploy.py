@@ -138,6 +138,7 @@ def run_tests() -> bool:
 
 
 def main() -> int:
+    """Test, compare, copy, restart and check, stopping at the first problem."""
     parser = argparse.ArgumentParser(description="Deploy the bot to the server.")
     parser.add_argument("--remote", required=True, help="e.g. opc@203.0.113.5")
     parser.add_argument("--key", required=True, help="SSH private key")

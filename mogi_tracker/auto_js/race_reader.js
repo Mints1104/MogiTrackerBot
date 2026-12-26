@@ -11,6 +11,7 @@ const SAME_MAP_MS = 30000;
 // gap this long is a new map, and so is another name on the same one.
 const REOPENED_MAP_MS = 3000;
 
+// The name that was read most, or null if it isn't clear yet.
 function mostRead(names) {
   const [first, second] = [...names].sort((a, b) => b[1] - a[1]);
   return first && first[1] >= READS_NEEDED && first[1] >= 2 * (second ? second[1] : 0) ? first[0] : null;
@@ -40,6 +41,7 @@ export async function createRaceReader(on, newMap, load = () => Promise.all([cre
     newMap();
     on.map();
   }
+  // Reads the names on a picture of the map. Once enough reads agree, that's the track.
   async function seeMap(labels, now) {
     // Counted even while a name is being read, which can take a while on a slow PC.
     if (now - sighted > REOPENED_MAP_MS) reopened = true;

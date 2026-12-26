@@ -40,6 +40,7 @@ function lettersFrom(text) {
   return ["", ...letters, " "];
 }
 
+// Downloads PaddleOCR and its model, which takes a while the first time.
 async function load() {
   const [library, mjs, wasm, model, letters] = await Promise.all([
     asUrl(LIBRARY, "text/javascript"), asUrl(LOADER, "text/javascript"), asUrl(PROGRAM, "application/wasm"),
@@ -57,6 +58,7 @@ const TALL = 48, WIDE = 320;
 // Like this it gets the first letter of all 74 names in the recordings, and of 57 of 60 in screenshots with Japanese ones.
 // Tesseract gets 67 of the 74.
 const SLANT = 0.2, STRETCH = 1.2, SIDE = 6, CUT = 3;  // CUT is the empty rows above and below the letters
+// Turns a name from `readRows` into the picture the reader wants.
 function prepare(name, repeat) {
   const small = new OffscreenCanvas(NAME.width, NAME.height), image = new ImageData(NAME.width, NAME.height);
   name.forEach((ink, i) => { image.data.fill(255 - ink * 255, i * 4, i * 4 + 3); image.data[i * 4 + 3] = 255; });
@@ -82,6 +84,8 @@ function prepare(name, repeat) {
   return { values, wide };
 }
 
+// Reads a name. At each step along it the reader scores every letter, and the best one is kept. The same letter twice in a
+// row is one letter, unless there's a gap (0) in between.
 async function read(name, repeat) {
   const { ort, session, letters } = await loaded, { values, wide } = prepare(name, repeat);
   const input = new ort.Tensor("float32", values, [1, 3, TALL, wide]);

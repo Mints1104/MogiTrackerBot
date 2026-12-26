@@ -1,3 +1,7 @@
+"""Everything the bot saves, in one SQLite file. No other module writes SQL.
+
+The small classes at the top are what the queries give back. `Database` has the queries, and its `initialize` creates and
+updates the tables every time the bot starts."""
 from __future__ import annotations
 
 import hashlib
@@ -116,12 +120,16 @@ def route_full_name(origin: str, destination: str) -> str:
 
 @dataclass(frozen=True)
 class ActiveMogi:
+    """The mogi a user is playing now."""
+
     mogi_id: int
     gamemode: int
 
 
 @dataclass(frozen=True)
 class RaceEntry:
+    """One race in a mogi."""
+
     race_number: int
     track_abbr: str
     track_name: str
@@ -140,6 +148,8 @@ class RaceChange:
 
 @dataclass(frozen=True)
 class MogiRecord:
+    """One mogi, without its races."""
+
     mogi_id: int
     gamemode: int
     status: str
@@ -149,12 +159,16 @@ class MogiRecord:
 
 @dataclass(frozen=True)
 class StopMogiResult:
+    """How a mogi ended. `status` is COMPLETED, PARTIAL or CANCELLED."""
+
     race_count: int
     status: str
 
 
 @dataclass(frozen=True)
 class AddRaceResult:
+    """`entry` is the new race, or None if it wasn't added. `reason` is "ok", "missing", "closed" or "limit"."""
+
     entry: RaceEntry | None
     reason: str
 
@@ -172,6 +186,8 @@ class AutoRaceResult:
 
 @dataclass(frozen=True)
 class TrackStatsRow:
+    """One user's stats on a track or route."""
+
     track_abbr: str
     track_name: str
     races: int
@@ -191,6 +207,8 @@ class TrackPlacement:
 
 @dataclass(frozen=True)
 class TrackHistoryPoint:
+    """One race on a track, for its history chart."""
+
     mogi_id: int
     race_number: int
     placement: int
@@ -205,6 +223,8 @@ class ResetUserDataResult:
 
 @dataclass(frozen=True)
 class MogiStatsRow:
+    """One completed mogi's stats."""
+
     mogi_id: int
     races: int
     average_placement: float
@@ -262,17 +282,27 @@ class MogiSummary:
 
 
 class Database:
+    """Every query. Each method opens its own connection, so they can be called from any thread.
+
+    `with self.connect() as conn` saves the changes at the end, or undoes them all if something fails. `BEGIN IMMEDIATE`
+    is for methods that check something and then change it: nothing else can write in between."""
+
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
     def connect(self) -> sqlite3.Connection:
+        """Open the database. Rows can be read by column name, like row["placement"]."""
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
 
+    # --- Setup ---
+
     def initialize(self) -> None:
+        """Create missing tables, update old ones, and delete old errors and logins. Runs on every start, so it all has
+        to be safe to repeat."""
         with self.connect() as conn:
             conn.executescript(
                 """
@@ -414,6 +444,8 @@ class Database:
             self._prune_auto_reports(conn)
             self._prune_web_sessions(conn)
 
+    # --- Errors, problem reports, dashboard logins and command counts ---
+
     def _prune_command_usage(self, conn: sqlite3.Connection) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(days=COMMAND_USAGE_KEEP_DAYS)
         conn.execute("DELETE FROM command_usage WHERE used_at < ?", (cutoff.isoformat(),))
@@ -542,6 +574,8 @@ class Database:
                 (command, str(user_id), _utc_now(), int(ok)),
             )
 
+    # --- Updating databases made by older versions ---
+
     def _drop_obsolete_indexes(self, conn: sqlite3.Connection) -> None:
         for name in OBSOLETE_INDEXES:
             conn.execute(f"DROP INDEX IF EXISTS {name}")
@@ -571,6 +605,7 @@ class Database:
             conn.execute("ALTER TABLE overlay_settings ADD COLUMN teams TEXT NOT NULL DEFAULT 'off'")
 
     def _migrate_global_user_scope(self, conn: sqlite3.Connection) -> None:
+        """Mogis used to be per server. Now each user has one active mogi everywhere."""
         # Keep only the newest ACTIVE mogi per user when moving from guild-scoped to global scope.
         conn.execute(
             """
@@ -605,6 +640,7 @@ class Database:
         )
 
     def _migrate_legacy_statuses(self, conn: sqlite3.Connection) -> None:
+        """Older versions had one STOPPED status. Split it into COMPLETED and CANCELLED."""
         conn.execute(
             """
             UPDATE mogis
@@ -622,6 +658,7 @@ class Database:
         )
 
     def _seed_tracks(self, conn: sqlite3.Connection) -> None:
+        """Fill the tracks table from TRACK_SEED and ROUTES, and make the spellings each track can be typed as."""
         route_rows = [
             (route_abbr(origin, destination), route_full_name(origin, destination), ROUTE_KIND)
             for origin, destination in ROUTES
@@ -640,6 +677,8 @@ class Database:
             "INSERT INTO track_aliases (alias, abbr) VALUES (?, ?)",
             list(generated_aliases().items()),
         )
+
+    # --- The current mogi, the overlay and settings ---
 
     def get_active_mogi(self, guild_id: int, user_id: int) -> ActiveMogi | None:
         with self.connect() as conn:
@@ -720,6 +759,7 @@ class Database:
         return OverlayLook(row["style"], row["opacity"], bool(row["show_points"]), row["teams"])
 
     def set_overlay_look(self, user_id: int, look: OverlayLook) -> None:
+        """Save the user's choices from the customise page."""
         with self.connect() as conn:
             conn.execute(
                 """
@@ -752,6 +792,8 @@ class Database:
                 (str(user_id), timezone_name),
             )
 
+    # --- Mogis and races ---
+
     def create_mogi_or_get_active(
         self,
         guild_id: int,
@@ -759,6 +801,7 @@ class Database:
         gamemode: int,
         channel_id: int | None = None,
     ) -> tuple[int, bool]:
+        """Start a mogi. Returns its ID and True, or the ID of the one already running and False."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             active = _active_mogi_row(conn, user_id)
@@ -790,6 +833,7 @@ class Database:
         return int(row["n"])
 
     def stop_mogi(self, mogi_id: int) -> StopMogiResult | None:
+        """End a mogi. Its new status depends on how many races it has. None if it wasn't active."""
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT 1 FROM mogis WHERE id = ? AND status = 'ACTIVE' LIMIT 1",
@@ -838,6 +882,7 @@ class Database:
         return updated == 1
 
     def resolve_track(self, raw_abbr: str) -> tuple[str, str] | None:
+        """A typed track's (abbreviation, full name), or None. Accepts either, ignoring capitals and punctuation."""
         token = raw_abbr.strip()
         alias_key = normalize_key(raw_abbr)
 
@@ -865,6 +910,7 @@ class Database:
         track_abbr: str,
         placement: int,
     ) -> AddRaceResult:
+        """Add the next race to a mogi that's still running."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             mogi_row = conn.execute(
@@ -1018,6 +1064,7 @@ class Database:
         return {row["race_number"] for row in rows}
 
     def list_entries(self, mogi_id: int) -> list[RaceEntry]:
+        """A mogi's races, in order."""
         with self.connect() as conn:
             rows = conn.execute(
                 _RACE_ENTRY_SELECT + "ORDER BY race_entries.race_number ASC",
@@ -1032,6 +1079,7 @@ class Database:
         user_id: int,
         mogi_id: int,
     ) -> MogiRecord | None:
+        """A mogi by its ID, or None if it isn't this user's."""
         with self.connect() as conn:
             row = conn.execute(
                 f"""
@@ -1045,6 +1093,7 @@ class Database:
         return _mogi_record(row)
 
     def soft_delete_mogi_for_user(self, guild_id: int, user_id: int, mogi_id: int) -> bool:
+        """Hide a mogi everywhere, but keep its rows in the database. False if there's nothing to delete."""
         with self.connect() as conn:
             result = conn.execute(
                 """
@@ -1083,6 +1132,8 @@ class Database:
                     conn.rollback()
                     return False
         return True
+
+    # --- One-time messages and the leaderboard ---
 
     def has_used_auto_mode(self, user_id: int) -> bool:
         with self.connect() as conn:
@@ -1182,6 +1233,8 @@ class Database:
             scores.setdefault(int(row["user_id"]), []).append(total_points(gamemode, placements))
         return scores
 
+    # --- Deleting and changing ---
+
     def count_user_data(self, user_id: int) -> tuple[int, int]:
         """How many mogis and races reset_user_data would delete."""
         with self.connect() as conn:
@@ -1197,6 +1250,7 @@ class Database:
         return int(row[0]), int(row[1])
 
     def reset_user_data(self, user_id: int) -> ResetUserDataResult:
+        """Permanently delete all of a user's mogis and races, for /delete_all_mogis."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             races_deleted = conn.execute(
@@ -1217,6 +1271,7 @@ class Database:
         )
 
     def delete_race_entry(self, mogi_id: int, race_number: int) -> bool:
+        """Delete a race by its number. The races after it move up."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             return _delete_race(conn, mogi_id, race_number)
@@ -1243,6 +1298,7 @@ class Database:
         placement: int,
         track_abbr: str | None = None,
     ) -> RaceEntry | None:
+        """Change a race's placement, and its track if `track_abbr` is given. None if there's no such race."""
         with self.connect() as conn:
             current = conn.execute(
                 """
@@ -1274,6 +1330,8 @@ class Database:
             ).fetchone()
 
         return None if row is None else _race_entry(row)
+
+    # --- One user's stats ---
 
     def get_track_stats_for_user(
         self,
@@ -1445,6 +1503,7 @@ class Database:
         user_id: int,
         gamemode: int,
     ) -> list[MogiStatsRow]:
+        """Stats for each completed mogi, oldest first."""
         with self.connect() as conn:
             rows = conn.execute(
                 """
@@ -1520,6 +1579,8 @@ class Database:
             )
             for row in mogis
         ]
+
+    # --- Everyone together. Only the admin page may use the get_all_... ones ---
 
     def get_status_counts(self) -> tuple[int, int]:
         """Completed mogis across all users, and how many users have tracked a mogi."""
@@ -1617,6 +1678,8 @@ class Database:
             entry[3] += count if placement == 1 else 0
         return {"rows": [[*key, *entry] for key, entry in sorted(totals.items())], "courses": courses}
 
+
+# --- Helpers ---
 
 def _delete_race(conn: sqlite3.Connection, mogi_id: int, race_number: int) -> bool:
     """Delete a race and move the ones after it up. The team scores still have its points, so they go too: the Auto mode

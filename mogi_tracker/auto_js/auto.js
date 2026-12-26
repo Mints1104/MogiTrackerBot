@@ -79,6 +79,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     const saved = JSON.parse(sessionStorage.getItem(RACE_KEY)), ago = saved ? Date.now() - saved.startedAt : Infinity;
     return ago < LONGEST_RACE_MS ? { track: saved.track, started: performance.now() - ago } : null;
   }
+  // The map is up, so a race is about to start.
   function onMap() {
     mapSeen = performance.now();
     // One sighting isn't enough to give up on a race whose track is known. onTrack does that.
@@ -96,6 +97,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
   // Until race 1 is added, a map could just be the player looking at it while they wait, so it isn't a missed race.
   const beforeRace1 = () => !mogi?.active || !(mogi.races.length || help.some((race) => race.canAdd));
+  // The map's track has been read. `spot` is where its name was, for routes.
   function onTrack(name, spot) {
     const waiting = beforeRace1();
     if (current?.track && !waiting) {
@@ -106,6 +108,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (routeEnd(name) && !waiting) reportRoute(routeEnd(name), spot);
     draw("main");
   }
+  // The player's result is on the screen: adds the race, or asks about whatever wasn't clear. `place` is null if it couldn't
+  // be read.
   function onPlace(place) {
     const now = performance.now(), race = { id: newId(), track: current?.track ?? null, place, started: current?.started ?? now - RACE_MS, finished: now, photos: report.photos() };
     setCurrent(null);
@@ -117,10 +121,12 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     else ask(race, "Your place was clear, but the track wasn't. Check it, then add it.");
     draw("main");
   }
+  // A new map came up before the last race's result was seen.
   function missed() {
     const race = { id: newId(), place: null, finished: performance.now(), ...current };
     ask(race, `A new race started before it saw the result of this one. If you finished it, add your place.${routeEnd(race.track) ? " " + whereFrom(routeEnd(race.track)) : ""}`);
   }
+  // Shows "A race needs your help". Without `canAdd`, there's only an OK button.
   function ask(race, text, canAdd = true) {
     help.push({ ...race, text, canAdd });
     beep();
@@ -132,6 +138,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     sending = sending.then(() => sendUntilAnswered(race));
     return sending;
   }
+  // Keeps trying until the bot answers. If it says no, the player is told why.
   async function sendUntilAnswered(race) {
     for (let wait = FIRST_RETRY_MS; ; wait = Math.min(wait * 2, LONGEST_RETRY_MS)) {
       try {
@@ -175,6 +182,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       }
     }
   }
+  // Gets the mogi from the bot again, and redraws the page if it changed. `added` is whether this page just added a race.
   async function refresh(added = false) {
     const found = (await api("auto/mogi")).mogi;
     if (added && found) playedMogi = found.id;
@@ -207,6 +215,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       return shareTeams();
     }).catch((error) => console.error(error));
   }
+  // Takes the races in `removed` out of the scores.
   function takeOut() {
     const races = removed.filter((race) => race.mogi === scoresMogi && race.mogi === mogi?.id);
     removed = [];
@@ -237,6 +246,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     draw("teams");
   }
 
+  // Adds a 12p race's results to the scores. `pictures` are a few reads of the same results.
   function onResults(pictures, place) {
     const race = lastRace;
     // After the race is saved, so it's known which mogi it's in.
@@ -268,6 +278,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     }).catch((error) => console.error(error));
     return sending;
   }
+  // Everyone's totals in 24p, from the map or the final screen (`final`).
   function onStandings(rows, final) {
     sending = sending.then(async () => {
       await refresh().catch(() => {});
@@ -294,6 +305,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       console.warn("Couldn't keep the team scores:", error);
     }
   }
+  // Brings those scores back, if they're for the mogi that's still running.
   function restoreTeams() {
     lookedForSaved = true;
     try {
@@ -341,6 +353,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   const hiddenVideo = document.createElement("video");
   hiddenVideo.muted = true;
 
+  // Gives the worker one picture from the hidden video.
   function sendPicture(reader) {
     // A camera that has stopped leaves its last picture in the video, which would look like it's still going.
     const [track] = stream?.getVideoTracks() ?? [];
@@ -349,12 +362,14 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     reader.postMessage({ frame }, [frame]);
   }
 
+  // Starts a camera, or the browser's default one without an `id`.
   async function openCamera(id) {
     stream?.getTracks().forEach((track) => track.stop());
     const size = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
     stream = await navigator.mediaDevices.getUserMedia({ video: id ? { ...size, deviceId: { exact: id } } : size });
     return stream.getVideoTracks()[0];
   }
+  // Everything behind the Connect OBS button: opens the camera, starts the worker and sends it the pictures.
   async function connect(id = "") {
     problem = "";
     if (!hasProcessor && !isFirefox) {
@@ -427,6 +442,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     reconnecting = false;
     draw("status");
   }
+  // Stops the worker and the camera.
   function disconnect() {
     worker?.terminate();
     worker = null;
@@ -435,6 +451,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     current = null;
     phase = "off";
   }
+  // The worker looked at a picture. `still` is how long they've all been the same.
   function onPicture(still) {
     lastPicture = performance.now();
     setPhase(still > STILL_MS ? "still" : "on");
@@ -446,6 +463,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     draw("status");
   }
 
+  // Two short notes, if the player turned the sound on.
   function beep() {
     if (!audio || localStorage.getItem(SOUND_KEY) !== "on") return;
     for (const [at, pitch] of [[0, 660], [0.18, 880]]) {
@@ -469,6 +487,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   const shown = () => (mogi && (mogi.active || mogi.id === playedMogi) ? mogi : null);
   const points = (found) => found.races.reduce((sum, race) => sum + race.points, 0);
 
+  // The top of the page: how to set up, or whether it's reading OBS.
   function statusHtml() {
     if (phase === "starting" && reconnecting) {
       return `<div class="panel strip"><b>Connecting to OBS again...</b><span class="status">If your browser asks to use your camera, press Allow.</span></div>`;
@@ -508,6 +527,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     const starts = [...STARTS[finish]].sort().map((start) => `<option value="${esc(`${start} → ${finish}`)}">${esc(start)}</option>`).join("");
     return `<select name="track" aria-label="Where the route started" required><option value="">Pick the start</option>${starts}<option value="${esc(finish)}">It wasn't a route</option></select>`;
   }
+  // Races that need the player's help.
   function helpHtml() {
     return help.map((race) => {
       const finish = routeEnd(race.track), track = finish ? "" : race.track || "";
@@ -530,6 +550,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     <div class="actions"><button class="save" data-auto-do="connect">Try again</button><button data-auto-do="report">Report a problem</button></div></div>`;
   const cameraPicker = () => `<select id="auto-camera" aria-label="Camera">${cameras.map((camera) => `<option value="${esc(camera.deviceId)}"${camera.deviceId === cameraId ? " selected" : ""}>${esc(camera.label)}</option>`).join("")}</select>`;
 
+  // The race being played, and the mogi's races so far.
   function mainHtml() {
     if (checkingPicture()) return "";
     const found = shown();
@@ -554,6 +575,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     return `<div class="racing"><div class="panel now">${now}</div>${list}</div>`;
   }
 
+  // The row of a race that's being changed or deleted.
   function editHtml(race, found) {
     const off = editing.saving ? " disabled" : "", trouble = editing.problem ? `<span class="bad" role="alert">${esc(editing.problem)}</span>` : "";
     if (editing.deleting) {
@@ -566,6 +588,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       <button class="save"${off}>Save</button><button type="button" data-auto-do="cancel-edit"${off}>Cancel</button>
       ${found.active ? `<button type="button" class="delete" data-auto-do="ask-delete"${off}>Delete</button>` : ""}${trouble}</form></td></tr>`;
   }
+  // The Edit button.
   function startEdit(number) {
     const race = shown()?.races.find((other) => other.number === number);
     if (!race) return;
@@ -573,6 +596,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     draw("main");
     document.querySelector("form[data-edit] [name=place]")?.select();
   }
+  // The Save button.
   async function saveEdit() {
     const change = editing, name = fullName(change.track), abbr = Object.keys(courses).find((key) => courses[key] === name);
     change.problem = abbr ? "" : "Pick a track or route from the list.";
@@ -599,6 +623,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     draw("main");
     document.querySelector(deleting ? '[data-auto-do="keep-race"]' : "form[data-edit] [name=place]")?.focus();
   }
+  // The Delete button, once they've confirmed it.
   async function deleteRace() {
     const change = editing;
     change.saving = true;
@@ -629,6 +654,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   // The page shows each player's points if it's a free for all, or looks like one.
   const showsPlayers = () => scores.teamSize === FREE_FOR_ALL || (scores.teamSize === null && !scores.settled && !looksLikeTeams(scores));
   const gapText = (gap) => (gap > 0 ? "+" + gap : gap < 0 ? "−" + -gap : "Tied");
+  // Everyone's points, for a free for all.
   function playersHtml() {
     const players = scores.playerScores(), own = players.find((player) => player.own), missing = missingRaces();
     const rows = players.map(({ index, points, own: isOwn }) => `<tr class="${isOwn ? "you" : ""}"><td class="num gap">${ordinal(1 + players.filter((other) => other.points > points).length)}</td>
@@ -648,6 +674,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     )).join(" ")}</p>`).join("");
   }
 
+  // The scores: teams or players, whatever needs checking, and "Fix the teams".
   function teamsHtml() {
     if (checkingPicture()) return "";
     if ((!reading() && !teamsShown()) || (shown() && ![12, ROOM].includes(shown().gamemode))) return "";
@@ -685,6 +712,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     return `<div class="panel teamscores"><h2>${teamsShown() && scores.raceCount && !showsPlayers() ? "Team scores" : teamsShown() && scores.raceCount ? "Player scores" : "Scores"} ${picker}</h2>${body}</div>`;
   }
 
+  // The bottom of the page: the sound, and the camera's picture.
   function footHtml() {
     if ((!reading() && phase !== "lost") || checkingPicture()) return "";
     const picker = cameras.length < 2 ? "" : cameraPicker();
@@ -694,6 +722,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
 
   const parts = { status: statusHtml, report: report.html, help: helpHtml, main: mainHtml, teams: teamsHtml, table: table.html, foot: footHtml };
+  // Draws the whole page again, or `only` one of its parts.
   function draw(only) {
     if (!isOpen()) return;
     for (const [name, html] of Object.entries(parts)) {

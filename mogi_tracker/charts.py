@@ -1,3 +1,4 @@
+"""Draws the /track_history and /mogi_history charts, as PNG images."""
 from __future__ import annotations
 
 import io
@@ -21,6 +22,7 @@ OVERALL_LINE = "#949ba4"
 
 
 def rolling_average(values: Sequence[float], window: int) -> list[float]:
+    """The average of each value and the ones just before it, up to `window` of them."""
     averages: list[float] = []
     for index in range(len(values)):
         chunk = values[max(0, index - window + 1) : index + 1]
@@ -39,6 +41,7 @@ def max_mogi_points(gamemode: int) -> int:
 
 
 def render_track_history_chart(placements: list[int], title: str, gamemode: int) -> bytes:
+    """Every placement on one track, oldest first. 1st is at the top."""
     fig = _new_figure(figsize=(8, 4.5))
     ax = fig.subplots()
 
@@ -52,6 +55,7 @@ def render_track_history_chart(placements: list[int], title: str, gamemode: int)
 
 
 def render_mogi_history_chart(points: list[int], title: str, gamemode: int) -> bytes:
+    """The score of every mogi, oldest first."""
     fig = _new_figure(figsize=(8, 4.5))
     ax = fig.subplots()
 
@@ -76,6 +80,7 @@ def _plot_history(
     unit: str,
     value_format: str,
 ) -> None:
+    """Draw what both charts share: a dot per value, the recent average and the overall average."""
     xs = list(range(1, len(values) + 1))
     overall = sum(values) / len(values)
 

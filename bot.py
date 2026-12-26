@@ -1,3 +1,9 @@
+"""The Discord bot: slash commands, typed race entries like "FO 3", and everything it replies with.
+
+From top to bottom: settings and texts, buttons and menus, reading track names, the bot itself (`MogiTrackerBot`), then
+functions that turn stats into messages. The data is in `mogi_tracker/database.py`.
+
+New to the code? Start with CODE_GUIDE.md."""
 from __future__ import annotations
 
 import asyncio
@@ -189,6 +195,8 @@ T = TypeVar("T")
 
 @dataclass(frozen=True)
 class HelpCommandInfo:
+    """One entry in /help."""
+
     name: str
     usage: str
     use_case: str
@@ -315,6 +323,8 @@ AUTO_MODE_HELP: Final[HelpCommandInfo] = HelpCommandInfo(
 )
 
 
+# --- Buttons and menus ---
+
 class AuthorOnlyView(discord.ui.View):
     """Buttons only the command's author can use, greyed out once the view times out."""
 
@@ -326,6 +336,7 @@ class AuthorOnlyView(discord.ui.View):
         self.last_interaction: discord.Interaction | None = None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        """Discord calls this before every click. Returning False ignores it."""
         if interaction.user.id != self.author_id:
             await interaction.response.send_message(NOT_YOUR_BUTTONS_MESSAGE, ephemeral=True)
             return False
@@ -333,6 +344,7 @@ class AuthorOnlyView(discord.ui.View):
         return True
 
     async def on_timeout(self) -> None:
+        """Grey out the buttons once nobody has used them for BUTTON_TIMEOUT_SECONDS."""
         for item in self.children:
             if isinstance(item, discord.ui.DynamicItem):
                 item = item.item
@@ -559,6 +571,8 @@ class LeaderboardPromptView(discord.ui.View):
 
 
 class EmbedPaginationView(AuthorOnlyView):
+    """First, previous, next and last buttons for a list of ready-made pages, used by /help and /mogi_stats."""
+
     def __init__(
         self,
         pages: list[discord.Embed],
@@ -669,6 +683,7 @@ class MogiPickerView(AuthorOnlyView):
         self.set_mogis(self.db.list_mogi_summaries_for_user(self.author_id))
 
     def show_list(self) -> None:
+        """Switch to the list. Only changes the buttons and menu: `build_embed` makes the text."""
         self.selected = None
         self.clear_items()
         if not self.mogis:
@@ -689,6 +704,7 @@ class MogiPickerView(AuthorOnlyView):
             self.add_item(self.older_button)
 
     def show_mogi(self, mogi: MogiSummary) -> None:
+        """Switch to one mogi, with its Back button."""
         self.selected = mogi
         # "Back to list" returns to the page this mogi is on, also when it was opened by mogi_id.
         self.page_index = self.mogis.index(mogi) // MOGI_PICKER_PAGE_SIZE
@@ -698,6 +714,7 @@ class MogiPickerView(AuthorOnlyView):
             self.add_item(self.recap_button)
 
     def build_embed(self) -> discord.Embed:
+        """The text for whichever screen is showing."""
         if self.selected is not None:
             return build_mogi_summary_embed(self.selected, self.db.list_entries(self.selected.mogi_id))
         total = len(self.mogis)
@@ -761,6 +778,8 @@ class MogiPickerView(AuthorOnlyView):
             return
         await interaction.followup.send(file=card)
 
+
+# --- Helpers: pictures, dates and timezones ---
 
 async def recap_file(
     db: Database, user: discord.User | discord.Member, mogi_id: int, tz: tzinfo
@@ -836,7 +855,11 @@ def resolve_default_month_index(months: list[str], current_month: str) -> int:
     return len(months) - 1
 
 
+# --- Reading a track or route ---
+
 class CourseError(ValueError):
+    """A track or route that can't be used. The message is what the user sees."""
+
     pass
 
 
@@ -853,6 +876,7 @@ def format_track_option(abbr: str) -> str:
 
 
 def unknown_track_message(raw: str) -> str:
+    """Says the track is unknown, with the closest matches if there are any."""
     raw = raw.strip()
     # Repeating very long text would go over Discord's 2,000 character limit, so the reply would fail.
     if len(raw) > MAX_SHOWN_COURSE_LENGTH:
@@ -884,6 +908,7 @@ def typed_unknown_track_reply(error: UnknownCourseError, raw_course: str, placem
 
 
 def resolve_single_track(db: Database, raw: str) -> tuple[str, str]:
+    """A track's abbreviation and full name. Raises UnknownCourseError if there's no such track."""
     resolved = db.resolve_track(raw)
     if resolved is None:
         raise UnknownCourseError(raw)
@@ -891,6 +916,8 @@ def resolve_single_track(db: Database, raw: str) -> tuple[str, str]:
 
 
 def resolve_course(db: Database, raw: str) -> tuple[str, str]:
+    """What the user typed as an (abbreviation, full name), for a track or a route like "WS -> rKTB".
+    Raises CourseError, with a message for the user, if there's no such track or route."""
     # Long runs of spaces make split_route's pattern slow.
     raw = " ".join(raw.split())
     route = split_route(raw)
@@ -920,6 +947,8 @@ def resolve_course(db: Database, raw: str) -> tuple[str, str]:
 
 
 class TrackStatsView(AuthorOnlyView):
+    """/track_stats, with buttons to change the month, show all time, switch between tracks and routes, and turn pages."""
+
     def __init__(
         self,
         db: Database,
@@ -958,6 +987,7 @@ class TrackStatsView(AuthorOnlyView):
         self._update_buttons()
 
     def _update_buttons(self) -> None:
+        """Match the buttons to what's showing: labels, colours, and which can be pressed."""
         self.prev_button.disabled = self.showing_all_time or self.month_index <= 0
         self.next_button.disabled = (
             self.showing_all_time or self.month_index >= len(self.months) - 1
@@ -1064,7 +1094,11 @@ class TrackStatsView(AuthorOnlyView):
         await self._redraw(interaction)
 
 
+# --- The bot ---
+
 class MogiTrackerBot(discord.Client):
+    """The bot's connection to Discord. discord.py calls the `on_...` methods when something happens."""
+
     def __init__(
         self,
         db: Database,
@@ -1100,6 +1134,7 @@ class MogiTrackerBot(discord.Client):
         self.add_dynamic_items(UndoMogiStopButton, DeleteStoppedMogiButton)
 
     async def setup_hook(self) -> None:
+        """Runs once, before the bot connects: sets up the commands and starts the web server."""
         self.register_commands()
         for gamemode in (12, 24):
             self.add_view(LeaderboardView(gamemode))
@@ -1137,7 +1172,15 @@ class MogiTrackerBot(discord.Client):
 
         return AdminSource(fetch_name, fetch_servers, lambda: [command.name for command in self.tree.get_commands()])
 
+    # --- Slash commands ---
+
     def register_commands(self) -> None:
+        """Define every slash command.
+
+        Each one is a function inside this one, under `@self.tree.command`, with the name and description Discord shows.
+        They check the input, ask the database, and reply. Work shared with typed messages is in methods further down, like
+        `record_race_entry`."""
+
         @self.tree.command(name="help", description="Show command help and usage examples.")
         async def help_command(interaction: discord.Interaction) -> None:
             pages = build_help_embeds(self.auto_mode_on)
@@ -1702,7 +1745,10 @@ class MogiTrackerBot(discord.Client):
                 view.add_item(discord.ui.Button(label="Guide", url=AUTO_MODE_GUIDE_URL))
                 await interaction.response.send_message(AUTO_MODE_MESSAGE, view=view, ephemeral=True)
 
+    # --- What commands and buttons do ---
+
     def user_timezone(self, user_id: int) -> tzinfo:
+        """The timezone the user picked with /timezone, or UTC."""
         name = self.db.get_user_timezone(user_id)
         if name is None:
             return timezone.utc
@@ -1713,6 +1759,7 @@ class MogiTrackerBot(discord.Client):
             return timezone.utc
 
     def timezone_message(self, user_id: int, zone: str | None) -> str:
+        """Set the user's timezone, or show the current one if `zone` is empty. Returns the reply."""
         if zone is None or not zone.strip():
             current = self.db.get_user_timezone(user_id) or "UTC"
             return (
@@ -1731,6 +1778,7 @@ class MogiTrackerBot(discord.Client):
         return f"Your timezone is now {name}."
 
     async def undo_mogi_stop(self, interaction: discord.Interaction, user_id: int, mogi_id: int) -> None:
+        """The Undo button under a stopped mogi: carry on with it."""
         message = interaction.message
         if message is not None and discord.utils.utcnow() - message.created_at > timedelta(
             seconds=BUTTON_TIMEOUT_SECONDS
@@ -1762,6 +1810,7 @@ class MogiTrackerBot(discord.Client):
     async def delete_stopped_mogi(
         self, interaction: discord.Interaction, user_id: int, mogi_id: int
     ) -> None:
+        """The Delete button under a mogi that was stopped early."""
         mogi = self.db.get_mogi_for_user(guild_or_dm(interaction), user_id, mogi_id)
         # Only a mogi that is still stopped early: a stale button must not delete one resumed since.
         if (
@@ -1798,12 +1847,14 @@ class MogiTrackerBot(discord.Client):
         )
 
     def leaderboard_scores(self, board_id: int, gamemode: int) -> dict[int, list[int]]:
+        """Everyone's recent scores on a leaderboard, by user ID."""
         since = datetime.now(timezone.utc) - timedelta(days=LEADERBOARD_DAYS)
         return self.db.get_leaderboard_scores(board_id, gamemode, since.isoformat())
 
     async def change_leaderboard_membership(
         self, interaction: discord.Interaction, gamemode: int, joining: bool
     ) -> None:
+        """The leaderboard's Join and Leave buttons. Also updates the leaderboard message."""
         # Deferring a button click makes edit_original_response mean the leaderboard message itself.
         await interaction.response.defer()
         board_id = guild_or_dm(interaction)
@@ -1835,6 +1886,7 @@ class MogiTrackerBot(discord.Client):
         return format_leaderboard_joined(board_id, gamemode, mogis, already_on)
 
     async def join_from_prompt(self, interaction: discord.Interaction, gamemode: int) -> None:
+        """The Join button under the first mogi someone finishes."""
         await interaction.response.defer()
         text = self.join_leaderboard(guild_or_dm(interaction), interaction.user, gamemode)
         await interaction.followup.send(text, ephemeral=True)
@@ -1912,6 +1964,8 @@ class MogiTrackerBot(discord.Client):
         except asyncio.TimeoutError:
             return True
 
+    # --- Usage counts and errors ---
+
     def count_command_use(self, command: str, user_id: int, ok: bool = True) -> None:
         """Record a use for the dashboard. Never lets a failed write break the command itself."""
         try:
@@ -1938,6 +1992,7 @@ class MogiTrackerBot(discord.Client):
         interaction: discord.Interaction,
         command: app_commands.Command | app_commands.ContextMenu,
     ) -> None:
+        """discord.py calls this after a slash command works."""
         self.count_command_use(command.qualified_name, interaction.user.id)
 
     async def on_app_command_error(
@@ -1945,12 +2000,15 @@ class MogiTrackerBot(discord.Client):
         interaction: discord.Interaction,
         error: app_commands.AppCommandError,
     ) -> None:
+        """discord.py calls this when a slash command fails."""
         name = interaction.command.qualified_name if interaction.command is not None else "?"
         logging.error("/%s failed", name, exc_info=error)
         if interaction.command is not None:
             self.count_command_use(name, interaction.user.id, ok=False)
         save_error(self.db, f"/{name}", error, interaction.user.id)
         await send_error_notice(interaction)
+
+    # --- Status, start and stop ---
 
     async def refresh_status(self) -> None:
         mogis, users = self.db.get_status_counts()
@@ -1983,6 +2041,7 @@ class MogiTrackerBot(discord.Client):
         await super().close()
 
     def overlay_link_message(self, user_id: int, reset: bool) -> str:
+        """The /overlay reply. It has the user's secret link, so only they may see it."""
         if self.overlay is None:
             return "The stream overlay isn't turned on for this bot."
         token = self.db.get_overlay_token(user_id, rotate=reset)
@@ -2013,7 +2072,11 @@ class MogiTrackerBot(discord.Client):
     async def on_ready(self) -> None:
         logging.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "-")
 
+    # --- Typed messages, and adding races ---
+
     async def on_message(self, message: discord.Message) -> None:
+        """Discord calls this for every message the bot can see. Adds, edits or deletes a race if that's what it says,
+        and ignores everything else."""
         if message.author.bot:
             return
 
@@ -2239,6 +2302,7 @@ class MogiTrackerBot(discord.Client):
         return True, format_race_edit_confirmation(mogi_id, edited)
 
     def remove_race_entry(self, active: ActiveMogi, race_number: int) -> str:
+        """Delete a race from the active mogi. Returns the reply."""
         if not self.db.delete_race_entry(active.mogi_id, race_number):
             return f"Race {race_number} was not found in your active mogi."
 
@@ -2254,6 +2318,8 @@ class MogiTrackerBot(discord.Client):
             ]
         )
 
+
+# --- Text and embeds for replies ---
 
 def auto_race_message(result: AutoRaceResult, race: AutoRace) -> str:
     """What auto mode shows in its window about a race it sent."""
@@ -2274,6 +2340,7 @@ def auto_race_message(result: AutoRaceResult, race: AutoRace) -> str:
 def format_entry_confirmation(
     entry: RaceEntry, entries: list[RaceEntry], gamemode: int, show_races: bool = True
 ) -> str:
+    """The reply after a race is added: its points, the total, and the races so far."""
     points = placement_points(gamemode, entry.placement)
     total = total_points(gamemode, [item.placement for item in entries])
     lines = [
@@ -2348,6 +2415,7 @@ def format_mogi_race_table(entries: list[RaceEntry], gamemode: int) -> str:
 
 
 def build_mogi_summary_embed(mogi: MogiSummary, entries: list[RaceEntry]) -> discord.Embed:
+    """One mogi's score and races, for /view_mogi."""
     status = MOGI_STATUS_LABELS.get(mogi.status, mogi.status.title())
     lines = [f"{discord_date(mogi.created_at, 'f')} · {status}"]
     if not entries:
@@ -2416,6 +2484,7 @@ def format_mogi_and_race_counts(mogis: int, races: int) -> str:
 
 
 def format_mogi_stopped_message(mogi_id: int, race_count: int) -> str:
+    """The /mogi_stop reply for a mogi with fewer than 12 races."""
     if race_count == 0:
         return (
             f"**Mogi #{mogi_id} cancelled.** It had no races.\n"
@@ -2450,6 +2519,7 @@ def format_delete_all_confirmation(result: ResetUserDataResult) -> str:
 
 
 def format_track_stats_lines(stats: list[TrackStatsRow], label: str = "Track") -> list[str]:
+    """The /track_stats table. Columns are padded to line up in Discord's code font."""
     if not stats:
         return []
 
@@ -2476,6 +2546,7 @@ def format_track_stats_lines(stats: list[TrackStatsRow], label: str = "Track") -
 
 
 def format_mogi_stats_lines(stats: list[MogiStatsRow]) -> list[str]:
+    """The /mogi_stats table. Columns are padded to line up in Discord's code font."""
     if not stats:
         return []
 
@@ -2505,6 +2576,7 @@ def build_mogi_stats_embeds(
     stats: list[MogiStatsRow],
     gamemode: int,
 ) -> list[discord.Embed]:
+    """The /mogi_stats pages, with MOGI_STATS_PAGE_SIZE mogis on each."""
     pages = chunk_items(stats, MOGI_STATS_PAGE_SIZE)
     embeds: list[discord.Embed] = []
 
@@ -2525,6 +2597,7 @@ def build_mogi_stats_embeds(
 
 
 def format_track_history_summary(points: list[TrackHistoryPoint]) -> str:
+    """The text next to the /track_history chart. `points` go from oldest to newest."""
     placements = [point.placement for point in points]
     overall = sum(placements) / len(placements)
     lines = [
@@ -2545,6 +2618,7 @@ def format_track_history_summary(points: list[TrackHistoryPoint]) -> str:
 
 
 def format_mogi_history_summary(stats: list[MogiStatsRow]) -> str:
+    """The text next to the /mogi_history chart. `stats` go from oldest to newest."""
     points = [item.total_points for item in stats]
     overall_points = sum(points) / len(points)
     best = max(stats, key=lambda item: item.total_points)
@@ -2651,6 +2725,7 @@ def build_profile_embed(
 
 
 def build_practice_embed(practice: Practice, gamemode: int) -> discord.Embed:
+    """The /practice reply."""
     blocks = [
         f"**{number}. {track.track_name}** · {plural(round(track.points_lost), 'pt')} lost\n"
         f"{track.average_placement:.1f} avg place · {track.races} races"
@@ -2693,6 +2768,7 @@ def find_player(names: dict[int, str], text: str) -> int | None:
 def build_leaderboard_embed(
     standings: list[Standing], names: dict[int, str], gamemode: int, viewer_id: int, is_global: bool = False
 ) -> discord.Embed:
+    """The top LEADERBOARD_SHOWN players, plus the viewer's own line if they're further down."""
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
 
     def line(item: Standing) -> str:
@@ -2816,6 +2892,8 @@ def format_profile_tracks(tracks: list[TrackStatsRow]) -> str:
     )
 
 
+# --- Suggestions while typing a track ---
+
 def _matches_track(needle: str, abbr: str) -> bool:
     return needle in abbr.lower() or needle in TRACK_NAMES[abbr].lower()
 
@@ -2825,6 +2903,7 @@ def _starts_with_track(needle: str, abbr: str) -> bool:
 
 
 def match_course_choices(query: str, limit: int = AUTOCOMPLETE_LIMIT) -> list[tuple[str, str]]:
+    """Tracks and routes that match what's been typed so far, as (abbreviation, name). The best matches come first."""
     parts = ROUTE_SEPARATOR.split(query.lstrip(), maxsplit=1)
     if len(parts) == 2:
         start, end = parts[0].strip().lower(), parts[1].strip().lower()
@@ -2857,13 +2936,17 @@ async def course_autocomplete(
     interaction: discord.Interaction,
     current: str,
 ) -> list[app_commands.Choice[str]]:
+    """The list Discord shows while someone types a track in a slash command."""
     return [
         app_commands.Choice(name=f"{abbr} — {name}"[:100], value=abbr)
         for abbr, name in match_course_choices(current)
     ]
 
 
+# --- Help, and the rest ---
+
 def build_help_embeds(auto_mode: bool = False) -> list[discord.Embed]:
+    """The /help pages, made from HELP_COMMANDS."""
     commands = list(HELP_COMMANDS)
     if auto_mode:
         overlay = next(index for index, item in enumerate(commands) if item.name == "overlay")
@@ -2899,6 +2982,7 @@ def format_status(mogis: int, servers: int, users: int) -> str:
 
 
 def chunk_items(items: list[T], page_size: int) -> list[list[T]]:
+    """Split a list into pages."""
     if page_size <= 0:
         raise ValueError("page_size must be greater than 0")
     return [items[i : i + page_size] for i in range(0, len(items), page_size)]

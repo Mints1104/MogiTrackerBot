@@ -5,6 +5,8 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 
 ## Layout
 
+`CODE_GUIDE.md` explains the code to a newcomer in plain English. Update it when a file or function it names changes.
+
 - `bot.py` — Discord client. Slash commands live in `MogiTrackerBot.register_commands`; free-text
   race entry is parsed in `on_message` (`ENTRY_PATTERN`,
   `EDIT_RACE_PATTERN`, `DELETE_RACE_PATTERN`). Also holds the button

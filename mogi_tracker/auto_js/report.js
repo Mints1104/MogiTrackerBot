@@ -43,6 +43,7 @@ export function createReport({ api, esc, ordinal, mogi, facts, draw }) {
     sent = false;
     draw();
   }
+  // The Send button. Sends the pictures of the race that was picked, or the latest ones.
   async function send() {
     const report = form, found = mogi(), number = Number(report.race) || null;
     const read = number && found?.id === readsMogi ? reads.get(number) : null;

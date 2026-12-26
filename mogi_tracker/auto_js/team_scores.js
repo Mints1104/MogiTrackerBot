@@ -43,6 +43,7 @@ function mostCommonLetter(counts) {
   return [mostCommon(marked)?.[0] ?? plain, times];
 }
 
+// What's known about one player: how their name looks and reads, their team and their colour.
 export class Player {
   readings = new Map();
   colours = new Map();
@@ -338,6 +339,7 @@ export class TeamScores {
     return fits(added) > fits(lowest) ? added : lowest;
   }
 
+  // Reads a player's name, in their first few races only. The reads are compared to find their tag.
   async readName(player, picture) {
     if (player.racesRead >= RACES_TO_READ) return;
     player.racesRead++;

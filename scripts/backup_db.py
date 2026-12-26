@@ -20,6 +20,7 @@ from pathlib import Path
 
 
 def backup_database(db_path: Path, backup_dir: Path, today: date) -> Path:
+    """Save a copy named after today's date, replacing any from earlier today. Returns its path."""
     backup_dir.mkdir(parents=True, exist_ok=True)
     target = backup_dir / f"{db_path.stem}-{today.isoformat()}.db"
     # Open read-only so a mistyped path fails instead of creating an empty database.
@@ -39,6 +40,7 @@ def backup_database(db_path: Path, backup_dir: Path, today: date) -> Path:
 
 
 def prune_backups(db_path: Path, backup_dir: Path, keep: int) -> list[Path]:
+    """Delete all but the newest `keep` backups. Returns the deleted ones."""
     # ISO dates in the names sort oldest first.
     backups = sorted(backup_dir.glob(f"{db_path.stem}-????-??-??.db"))
     stale = backups[:-keep] if keep > 0 else backups
@@ -48,6 +50,7 @@ def prune_backups(db_path: Path, backup_dir: Path, keep: int) -> list[Path]:
 
 
 def main() -> int:
+    """Make today's backup, then delete the oldest ones."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("backup_dir", nargs="?", default=str(Path.home() / "backups"))
     parser.add_argument("--db", default=os.getenv("DATABASE_PATH", "data/mogi.db"))

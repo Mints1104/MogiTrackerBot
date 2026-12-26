@@ -13,6 +13,8 @@ MIN_COMPARE_RACES = 3
 
 @dataclass(frozen=True)
 class Standing:
+    """One player's place on the leaderboard."""
+
     rank: int
     user_id: int
     average_points: float
@@ -21,6 +23,8 @@ class Standing:
 
 @dataclass(frozen=True)
 class PlayerSummary:
+    """One player's side of /compare."""
+
     average_points: float
     average_placement: float
     best_points: int

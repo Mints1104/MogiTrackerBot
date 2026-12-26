@@ -263,10 +263,12 @@ export class RoomScores extends TeamScores {
     return points;
   }
 
+  // Puts the players in order of points.
   findPlaces() {
     this.places = new Map(this.players.map((_, index) => index).sort((a, b) => this.pointsOf(b) - this.pointsOf(a)).map((index, i) => [i + 1, index]));
   }
 
+  // Reads the names of players who are in their own seat, to work out their tags.
   async readNames(rows, seats) {
     for (const [i, { index, isNew }] of seats.entries()) {
       const player = this.players[index];
@@ -414,6 +416,7 @@ export class RoomScores extends TeamScores {
     for (const player of this.players) player.tag = null;
     this.settle();
   }
+  // The player picked someone's team.
   movePlayer(index, tag) {
     this.players[index].tag = tag;
     if (!this.settled) this.settle();

@@ -19,6 +19,7 @@ export function readList(text) {
 }
 
 const plain = (name) => name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+// How alike a name read from the game and a Lounge name are, from 0 to 1.
 function closeness(read, name) {
   const [a, b] = [plain(read), plain(name)];
   if (!a || !b) return 0;
@@ -104,6 +105,7 @@ export function createLoungeTable({ esc, finished, draw }) {
     return { rows, teamSize: isFreeForAll ? FREE_FOR_ALL : Math.round(room / tags.length), sum: sum(rows.map((row) => row.points)), full: FULL_ROOM[room] };
   }
 
+  // The Copy button, and what's left to do before it can be used.
   function endHtml(table) {
     const names = table.rows.map((row) => row.name.trim()), empty = names.filter((name) => !name).length;
     const twice = names.find((name, i) => name && names.indexOf(name) !== i);
@@ -139,6 +141,7 @@ export function createLoungeTable({ esc, finished, draw }) {
     document.getElementById("lounge-names").innerHTML = readList(list).names.map((name) => `<option value="${esc(name)}"></option>`).join("");
     end.innerHTML = endHtml(table);
   }
+  // The Copy table button.
   async function copy() {
     const { teamSize, rows } = readTable();
     try {

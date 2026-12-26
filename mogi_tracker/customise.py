@@ -1,3 +1,4 @@
+"""The page where users change how their overlay looks."""
 from __future__ import annotations
 
 # The page behind /overlay/<token>/customise. It previews the real overlay page (?preview) in an

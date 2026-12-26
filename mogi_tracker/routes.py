@@ -1,3 +1,4 @@
+"""The game's routes: races that go from one track to another."""
 from __future__ import annotations
 
 import re
@@ -50,6 +51,7 @@ ROUTE_ARROW = "→"
 
 
 def route_abbr(origin: str, destination: str) -> str:
+    """How a route is saved and shown, like "WS→rKTB"."""
     return f"{origin}{ROUTE_ARROW}{destination}"
 
 
@@ -62,6 +64,7 @@ def destinations_from(origin: str) -> list[str]:
 
 
 def split_route(raw: str) -> tuple[str, str] | None:
+    """The two sides of a typed route, like "WS -> rKTB" or "WS to rKTB". None if it isn't written as a route."""
     parts = ROUTE_SEPARATOR.split(raw.strip(), maxsplit=1)
     if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
         return None

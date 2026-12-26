@@ -1,3 +1,7 @@
+"""The bot's web server, and the stream overlay it shows in OBS.
+
+The overlay page asks for `state.json` every 2 seconds and redraws itself. The dashboard's pages are added to the same
+server by dashboard.py."""
 from __future__ import annotations
 
 import logging
@@ -57,6 +61,7 @@ def parse_overlay_look(data: Any) -> OverlayLook:
 
 
 def build_overlay_state(db: Database, user_id: int) -> dict[str, Any]:
+    """What the overlay page needs to draw itself: the user's current or latest mogi, and their chosen look."""
     settings = asdict(db.get_overlay_look(user_id))
     mogi = db.get_overlay_mogi(user_id)
     if mogi is None:
@@ -169,6 +174,7 @@ async def start_overlay_server(
     admin_source: AdminSource | None = None,
     on_auto_race: OnAutoRace | None = None,
 ) -> web.AppRunner | None:
+    """Start the web server. Returns None if its port is taken, so the bot can run without it."""
     app = create_overlay_app(db, settings.icons_dir, settings, admin_source, on_auto_race)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()

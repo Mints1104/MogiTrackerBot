@@ -16,6 +16,8 @@ PRACTICE_DAYS = 60
 
 @dataclass(frozen=True)
 class PracticeTrack:
+    """One track and how many points it's costing the user."""
+
     track_abbr: str
     track_name: str
     races: int
@@ -27,6 +29,8 @@ class PracticeTrack:
 
 @dataclass(frozen=True)
 class Practice:
+    """The tracks to practise, and the average they're compared with."""
+
     # Points per race over every track, None without any races.
     average_points: float | None
     # Most points lost first.
@@ -39,6 +43,7 @@ def practice_since() -> str:
 
 
 def find_practice_tracks(races: Sequence[TrackPlacement], gamemode: int, limit: int) -> Practice:
+    """The `limit` tracks where the user loses the most points, compared with their own average."""
     if not races:
         return Practice(None, [])
     average = sum(placement_points(gamemode, race.placement) for race in races) / len(races)

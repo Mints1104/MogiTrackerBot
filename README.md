@@ -63,6 +63,8 @@ It's built with discord.py, SQLite, aiohttp and matplotlib.
 | `scripts/` | Deploying, backups, course icons and the local preview |
 | `tests/` | Tests |
 
+[CODE_GUIDE.md](CODE_GUIDE.md) explains how it all fits together.
+
 Run the tests:
 
 ```bash

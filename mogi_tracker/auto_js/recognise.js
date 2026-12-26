@@ -39,6 +39,7 @@ export function findPlace(data, teamColours = true) {
   return (teamColours ? findTeamPlace(data) : null) || findYellowPlace(data);
 }
 
+// The player's place in a team mogi, where rows have their team's colour. Only the player's own row has white letters.
 function findTeamPlace(data) {
   const own = [], colours = [];
   let named = 0;
@@ -55,6 +56,7 @@ function findTeamPlace(data) {
   return own[0];
 }
 
+// Whether a row has a name in dark letters, like everyone's but the player's.
 function hasDarkLetters(data, top, bottom) {
   const brightness = [];
   each(data, top, bottom, NAMES, (r, g, b) => brightness.push((r + g + b) / 3));
@@ -63,6 +65,7 @@ function hasDarkLetters(data, top, bottom) {
   return dark > 0.01 && dark < 0.6;
 }
 
+// The name of a row's team colour, or null if it isn't one plain, strong colour.
 function teamColour(data, top, bottom) {
   const parts = [[], [], []];
   each(data, top, bottom, PLAIN, (r, g, b) => { parts[0].push(r); parts[1].push(g); parts[2].push(b); });
@@ -80,12 +83,14 @@ function teamColour(data, top, bottom) {
   return null;
 }
 
+// How much of part of a row is white, from 0 to 1.
 function whiteShare(data, top, bottom, columns) {
   let white = 0;
   each(data, top, bottom, columns, (r, g, b) => { if (r > 200 && g > 200 && b > 200) white++; });
   return white / ((bottom - top) * (columns[1] - columns[0]));
 }
 
+// The player's place without team colours, where their row is yellow.
 function findYellowPlace(data) {
   const rows = [];
   for (let y = 20; y < 700; y++) {

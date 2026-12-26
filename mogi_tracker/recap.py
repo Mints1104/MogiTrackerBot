@@ -33,6 +33,8 @@ WIN = "#f5c542"
 
 @dataclass(frozen=True)
 class Recap:
+    """Everything shown on a recap card."""
+
     gamemode: int
     date: str
     races: tuple[RaceEntry, ...]

@@ -18,6 +18,8 @@ NAME_LOOKUP_SECONDS = 20
 
 @dataclass(frozen=True)
 class UserName:
+    """A Discord user's display name and username."""
+
     name: str
     username: str
 
@@ -33,12 +35,15 @@ class AdminSource:
 
 
 class AdminData:
+    """Collects everything for the admin page. Names are remembered for a while, since asking Discord is slow."""
+
     def __init__(self, db: Database, source: AdminSource) -> None:
         self.db = db
         self.source = source
         self._names: dict[int, tuple[float, UserName]] = {}
 
     async def load(self) -> dict[str, Any]:
+        """All the page's data, with names added to the users, errors and reports."""
         # In a thread, because these read every user's races and the bot has to keep answering meanwhile.
         data = await asyncio.to_thread(self._read_database)
         user_ids = [int(user["id"]) for user in data["users"]]
@@ -76,6 +81,7 @@ class AdminData:
             return []
 
     async def _find_names(self, user_ids: list[int]) -> dict[int, UserName]:
+        """Each user's name. Anyone who can't be looked up is left out."""
         now = time.monotonic()
         self._names = {
             user_id: entry for user_id, entry in self._names.items() if now - entry[0] < NAME_CACHE_SECONDS

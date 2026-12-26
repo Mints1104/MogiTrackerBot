@@ -43,6 +43,7 @@ PADDING_ALPHA = 0.05
 
 
 def wiki_icon_title(abbr: str, name: str) -> str:
+    """The name of a track's icon file on the wiki."""
     if SNES_ABBR.match(abbr):
         return f"File:MKWorld SNES {name} Icon.png"
     if SUB_COURSE_ABBR.match(abbr):
@@ -95,6 +96,7 @@ def fetch(url: str) -> bytes:
 
 
 def resolve_icon_urls(titles: list[str]) -> dict[str, str]:
+    """Ask the wiki where each icon file is. It answers for up to 50 at a time."""
     urls: dict[str, str] = {}
     for start in range(0, len(titles), 50):
         params = {
@@ -126,6 +128,7 @@ def save_icon(abbr: str, data: bytes, path: Path) -> None:
 
 
 def main() -> int:
+    """Download the icons that are missing, or all of them with --force."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output_dir", nargs="?", default=os.getenv("OVERLAY_ICONS_DIR", "overlay_icons"))
     parser.add_argument("--force", action="store_true", help="re-download icons that already exist")

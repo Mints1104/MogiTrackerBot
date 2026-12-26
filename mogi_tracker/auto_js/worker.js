@@ -30,11 +30,13 @@ function postStandings(lists, rows, final) {
   const recent = lists.slice(-5);
   postMessage({ type: "standings", final, rows: rows.map((row, i) => ({ ...row, name: middle(recent.map((list) => list[i].name)) })) });
 }
+// Sends the totals once a few pictures of the map in a row agree on them.
 function lookAtMapStandings(data) {
   const rows = readMapStandings(data);
   if (!rows || (mapLists.length && totals(rows) !== totals(mapLists[0]))) mapLists = [];
   if (rows && mapLists.push(rows) === STANDINGS_PICTURES) postStandings(mapLists, rows, false);
 }
+// Sends the final totals once every one has been read the same at least twice.
 function lookAtFinalStandings(data) {
   const rows = finalSent ? null : readFinalStandings(data);
   if (!rows) return;
@@ -75,6 +77,7 @@ function checkMoving(data, now) {
   }
 }
 
+// Looks at one picture for everything: the map, the totals, and the player's result.
 function look(frame, now) {
   context.drawImage(frame, 0, 0, 1280, 720);
   const { data } = context.getImageData(0, 0, 1280, 720);
@@ -138,6 +141,7 @@ function postExtraRow() {
   postMessage({ type: "extraRow", number: context.getImageData(left, top, width, height) });
 }
 
+// Looks at a picture, then tells the page it's done.
 function take(frame, now) {
   try {
     last = now;

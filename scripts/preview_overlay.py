@@ -106,6 +106,7 @@ async def example_servers() -> list[dict[str, object]]:
 
 
 def main() -> None:
+    """Fill a temporary database with examples and serve the real pages from it."""
     parser = argparse.ArgumentParser(description="Preview the stream overlay with an example mogi.")
     parser.add_argument("--port", type=int, default=8796)
     args = parser.parse_args()

@@ -13,6 +13,7 @@ async function checkedUrl([url, integrity]) {
   const code = await (await fetch(url, { integrity, credentials: "omit" })).blob();
   return URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
 }
+// Starts Tesseract, which reads the text in pictures.
 async function createWorker() {
   files ??= Promise.all([LIBRARY, WORKER, CORE].map(checkedUrl));
   let library, workerPath, core;
@@ -72,6 +73,7 @@ export function labelCanvas({ data, width, height }, { edge, scale }) {
 
 const lastNumber = (text) => (/\d$/.exec(text) || [""])[0];
 
+// The track that some read text means, or null. The text can have mistakes.
 export function matchTrack(raw) {
   let text = raw.trim().toLowerCase().replace(/(?<=\d)[ .!'|\])}-]+\w?$/, "");
   const snes = /^s\w?es\s/.exec(text);
@@ -85,6 +87,7 @@ export function matchTrack(raw) {
   return best && (UK_NAMES[best] || best);
 }
 
+// The track name most like the text. The numbers at the end have to match, as rMC1 and rMC2 are different tracks.
 function closest(text, snes) {
   let best = null, score = CLOSE_ENOUGH;
   for (const name of NAMES) {
@@ -169,6 +172,7 @@ export async function createNameReader() {
     }
   };
 }
+// Reads names with PaddleOCR, in its own worker.
 async function createBetterNameReader() {
   const worker = new Worker("/dashboard/auto/name_worker.js", { type: "module" }), waiting = new Map();
   let nextId = 0, timer;
@@ -197,6 +201,7 @@ async function createBetterNameReader() {
     worker.postMessage({ id, name, repeat });
   });
 }
+// Reads names with Tesseract.
 async function createSimpleNameReader() {
   const worker = await createWorker();
   await worker.setParameters({ tessedit_pageseg_mode: "7" });
@@ -214,6 +219,7 @@ export async function createNumberReader() {
   };
 }
 
+// Gives a function that reads a track's name from the map.
 export async function createTrackReader() {
   const worker = await createWorker();
   await worker.setParameters({ tessedit_pageseg_mode: "7" });  // one line of text
