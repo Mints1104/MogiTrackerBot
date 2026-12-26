@@ -173,5 +173,8 @@ export function createLoungeTable({ esc, finished, draw }) {
   });
   document.addEventListener("toggle", ({ target }) => { if (target.id === "auto-lounge-list") listOpen = target.open; }, true);
 
-  return { html, copy, isTyping: () => Boolean(document.activeElement?.closest("#auto-table input, #auto-table textarea")) };
+  // Whether the player is typing in the table that's on the page. Not once the next mogi starts, so the old table goes.
+  const isTyping = () => mogiId !== null && finished()?.mogi === mogiId && Boolean(document.activeElement?.closest("#auto-table input, #auto-table textarea"));
+
+  return { html, copy, isTyping };
 }

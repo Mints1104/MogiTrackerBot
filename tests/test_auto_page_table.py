@@ -82,3 +82,34 @@ def test_teams_have_an_empty_line_between_them() -> None:
     rows = [("Fructidor", 79, "F"), ("Super", 78, "F"), ("Miguex", 85, "M"), ("Teclado", 73, "M")]
     text = run("", table=[2, "B", [{"name": name, "points": points, "tag": tag} for name, points, tag in rows]])["text"]
     assert text == "!submit 2 B\nFructidor 79\nSuper 78\n\nMiguex 85\nTeclado 73"
+
+
+TYPING_SCRIPT = """
+let focused = true, finished;
+globalThis.localStorage = { getItem: () => null };
+globalThis.document = { addEventListener() {}, getElementById: () => null, get activeElement() { return { closest: () => (focused ? {} : null) }; } };
+console.error = () => {};
+const { createLoungeTable } = await import(process.argv[1]);
+const scores = { playerScores: () => [{ index: 0, points: 77 }], players: [{ readings: new Map([["Mints", 1]]) }] };
+const table = createLoungeTable({ finished: () => finished, draw() {} });
+finished = { mogi: 1, scores, room: 12, isFreeForAll: true };
+await table.copy();  // the table for mogi 1 is on the page now
+const typing = [table.isTyping()];
+focused = false;
+typing.push(table.isTyping());
+focused = true;
+finished = null;  // the next mogi started
+typing.push(table.isTyping());
+finished = { mogi: 2, scores, room: 12, isFreeForAll: true };
+typing.push(table.isTyping());
+console.log(JSON.stringify(typing));
+"""
+
+
+def test_the_table_is_only_kept_for_typing_until_the_next_mogi() -> None:
+    done = subprocess.run(
+        [NODE, "--input-type=module", "-e", TYPING_SCRIPT, (AUTO_JS / "lounge_table.js").as_uri()],
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [True, False, False, False]
