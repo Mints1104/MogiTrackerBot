@@ -141,7 +141,7 @@ const DEAD_LINK = "This link no longer works. Run /overlay in Discord for a new 
 const overlayPath = location.pathname.replace(/\/customise\/?$/, "");
 const byId = (id) => document.getElementById(id);
 const preview = byId("preview"), teamsPreview = byId("teams-preview");
-let look = { ...DEFAULTS };
+let look = { ...DEFAULTS }, saved = look;
 
 function showStatus(text, isError = false) {
   byId("status").textContent = text;
@@ -185,7 +185,7 @@ for (const input of document.querySelectorAll("input[name=backdrop]")) {
   input.addEventListener("change", () => { byId("stage").style.background = input.value; });
 }
 
-byId("save").addEventListener("click", async () => {
+async function save() {
   const sent = look;
   byId("save").disabled = true;
   showStatus("Saving…");
@@ -197,13 +197,17 @@ byId("save").addEventListener("click", async () => {
     });
     if (response.status === 404) showStatus(DEAD_LINK, true);
     else if (!response.ok) showStatus("Couldn't save. Try again.", true);
-    // A control may have moved while this was saving.
-    else showStatus(look === sent ? "Saved. OBS updates in a couple of seconds." : "Unsaved changes");
+    else {
+      saved = sent;
+      // A control may have moved while this was saving.
+      showStatus(look === sent ? "Saved. OBS updates in a couple of seconds." : "Unsaved changes");
+    }
   } catch (error) {
     showStatus("Couldn't save. Try again.", true);
   }
   byId("save").disabled = false;
-});
+}
+byId("save").addEventListener("click", save);
 
 async function copyText(text, button) {
   // Browsers only offer navigator.clipboard over https or on localhost, and the bot is served over http.
@@ -232,6 +236,8 @@ function setUpCopy(button, ending) {
     } catch (error) {
       byId("copy-status").textContent = `Couldn't copy. Run /overlay in Discord to get the link${ending && `, then add ${ending} to the end`}.`;
     }
+    // Someone adding the link to OBS expects it to look like the preview.
+    if (look !== saved && !byId("save").disabled) await save();
   });
 }
 setUpCopy(byId("copy"), "");
@@ -243,7 +249,7 @@ async function load() {
     if (response.status === 404) return showStatus(DEAD_LINK, true);
     if (!response.ok) throw new Error("status " + response.status);
     const state = await response.json();
-    look = state.settings;
+    look = saved = state.settings;
     byId("teams-row").hidden = !state.can_show_teams;
     showLook();
     byId("settings").disabled = false;
