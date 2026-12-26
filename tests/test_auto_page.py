@@ -138,8 +138,9 @@ def test_the_customise_page_offers_team_scores_to_auto_mode_users(tmp_path: Path
     async def main() -> None:
         async with TestClient(TestServer(create_overlay_app(db, "", settings, make_source()))) as client:
             for user, offered in ((USER, True), (OTHER, True), (USER + 100, False)):
-                state = await client.get(f"/overlay/{db.get_overlay_token(user)}/state.json")
-                assert (await state.json())["can_show_teams"] is offered
+                state = await (await client.get(f"/overlay/{db.get_overlay_token(user)}/state.json")).json()
+                assert state["can_show_teams"] is offered
+                assert state["new_team_styles"] is (user == OTHER)
 
     asyncio.run(main())
 

@@ -243,7 +243,7 @@ class OverlayLook:
     # 0-100, or None for the style's own default.
     opacity: int | None = None
     show_points: bool = True
-    # Team scores: "off", "compact" (above the bar) or "full" (its own browser source).
+    # Team scores: "off", "compact" or "row" (above the bar), or "full" or "full_compact" (their own browser source).
     teams: str = "off"
 
 

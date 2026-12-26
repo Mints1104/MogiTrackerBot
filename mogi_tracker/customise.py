@@ -21,8 +21,8 @@ CUSTOMISE_PAGE = r"""<!doctype html>
   h1 { margin: 0 0 16px; font-size: 24px; }
   .stage { overflow-x: auto; border-radius: 12px; background: #5d9e58; }
   iframe { display: block; width: 100%; min-width: 900px; height: auto; aspect-ratio: 1920 / 200; margin-top: 70px; border: 0; }
-  .stage.compact #preview { aspect-ratio: 1920 / 280; margin-top: 0; }
-  #teams-preview { width: 320px; min-width: 0; aspect-ratio: 420 / 450; margin: 16px 16px 0; }
+  .stage.taller #preview { aspect-ratio: 1920 / 280; margin-top: 0; }
+  #teams-preview { width: 280px; min-width: 0; aspect-ratio: 280 / 300; margin: 16px 16px 0; }
   #teams-preview[hidden] { display: none; }
   .controls { max-width: 640px; margin: 16px auto 0; }
   fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -30,6 +30,8 @@ CUSTOMISE_PAGE = r"""<!doctype html>
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
     min-height: 60px; padding: 8px 0; border-bottom: 1px solid #30343b;
   }
+  .row[hidden] { display: none; }
+  .row small { display: block; color: #a7abb3; font-size: 14px; }
   .choices { display: flex; flex-wrap: wrap; gap: 8px; }
   .choices label {
     position: relative; padding: 8px 14px; border: 1px solid #4a4e57; border-radius: 8px; cursor: pointer;
@@ -102,10 +104,14 @@ CUSTOMISE_PAGE = r"""<!doctype html>
           <span id="teams-label">Team scores (from Auto mode)</span>
           <div class="choices">
             <label><input type="radio" name="teams" value="off" autocomplete="off" checked>Off</label>
-            <label><input type="radio" name="teams" value="compact" autocomplete="off">Compact</label>
-            <label><input type="radio" name="teams" value="full" autocomplete="off">Full</label>
+            <label><input type="radio" name="teams" value="horizontal" autocomplete="off"><span>Horizontal</span></label>
+            <label><input type="radio" name="teams" value="vertical" autocomplete="off"><span>Vertical</span></label>
           </div>
         </div>
+        <label class="row" id="compact-row" hidden>
+          <span>Compact team scores<small>Your team, and one other team at a time</small></span>
+          <input type="checkbox" id="compact" autocomplete="off">
+        </label>
       </div>
       <div class="actions">
         <button type="button" id="save">Save</button>
@@ -119,14 +125,14 @@ CUSTOMISE_PAGE = r"""<!doctype html>
         <div>
           <h3>Race bar</h3>
           <p id="bar-size"><b>1920 × 200</b> (1440p: 2560 × 267)</p>
-          <p id="compact-size" hidden><b>1920 × 280</b> (1440p: 2560 × 374)<br>Taller than before, so resize it in OBS</p>
+          <p id="taller-size" hidden><b>1920 × 280</b> (1440p: 2560 × 374)<br>Taller than before, so resize it in OBS</p>
         </div>
         <button type="button" id="copy" aria-label="Copy race bar link">Copy link</button>
       </div>
       <div class="link-row" id="teams-link" hidden>
         <div>
           <h3>Team table</h3>
-          <p><b>420 × 450</b> (1440p: 560 × 600)<br>It shrinks to fit 6 teams, and scrolls if there are more<br>Add this as a new browser source</p>
+          <p><b>280 × 300</b> (1440p: 373 × 400)<span id="scroll-note"><br>It shrinks to fit 6 teams, and scrolls if there are more</span><br>Add this as a new browser source</p>
         </div>
         <button type="button" id="copy-teams" aria-label="Copy team table link">Copy link</button>
       </div>
@@ -136,6 +142,18 @@ CUSTOMISE_PAGE = r"""<!doctype html>
 </main>
 <script>
 const DEFAULTS = { style: "classic", opacity: null, show_points: true, teams: "off" };
+// How team scores are saved, as [normal, compact].
+const TEAM_STYLES = { off: ["off", "off"], horizontal: ["row", "compact"], vertical: ["full", "full_compact"] };
+// Everyone but admins keeps the old choices, Compact and Full, while the new ones are being tried out.
+let newTeamStyles = true;
+function useOldTeamStyles() {
+  newTeamStyles = false;
+  TEAM_STYLES.horizontal = ["compact", "compact"];
+  TEAM_STYLES.vertical = ["full", "full"];
+  for (const [name, label] of [["horizontal", "Compact"], ["vertical", "Full"]]) {
+    document.querySelector(`input[name=teams][value=${name}] + span`).textContent = label;
+  }
+}
 const STYLE_OPACITY = { classic: 82, hud: 68 };
 const DEAD_LINK = "This link no longer works. Run /overlay in Discord for a new one.";
 const overlayPath = location.pathname.replace(/\/customise\/?$/, "");
@@ -154,11 +172,18 @@ function showLook() {
   byId("opacity").value = look.opacity === null ? STYLE_OPACITY[look.style] : look.opacity;
   byId("opacity-value").textContent = byId("opacity").value + "%";
   byId("points").checked = look.show_points;
-  document.querySelector(`input[name=teams][value=${look.teams}]`).checked = true;
-  byId("bar-size").hidden = look.teams === "compact";
-  byId("compact-size").hidden = look.teams !== "compact";
-  byId("teams-link").hidden = teamsPreview.hidden = look.teams !== "full";
-  byId("stage").classList.toggle("compact", look.teams === "compact");
+  const direction = Object.keys(TEAM_STYLES).find((name) => TEAM_STYLES[name].includes(look.teams));
+  document.querySelector(`input[name=teams][value=${direction}]`).checked = true;
+  // Off keeps the switch as it was, for when they're turned on again.
+  if (direction !== "off") byId("compact").checked = look.teams.endsWith("compact");
+  byId("compact-row").hidden = direction === "off" || !newTeamStyles;
+  byId("scroll-note").hidden = look.teams === "full_compact";
+  // Horizontal sits above the race bar, in the same source.
+  const taller = direction === "horizontal";
+  byId("bar-size").hidden = taller;
+  byId("taller-size").hidden = !taller;
+  byId("teams-link").hidden = teamsPreview.hidden = direction !== "vertical";
+  byId("stage").classList.toggle("taller", taller);
   sendLook();
 }
 
@@ -172,12 +197,17 @@ function change(changes) {
   showStatus("Unsaved changes");
 }
 
+function changeTeams() {
+  change({ teams: TEAM_STYLES[document.querySelector("input[name=teams]:checked").value][Number(byId("compact").checked)] });
+}
+
 for (const input of document.querySelectorAll("input[name=style]")) {
   input.addEventListener("change", () => change({ style: input.value }));
 }
 for (const input of document.querySelectorAll("input[name=teams]")) {
-  input.addEventListener("change", () => change({ teams: input.value }));
+  input.addEventListener("change", changeTeams);
 }
+byId("compact").addEventListener("change", changeTeams);
 byId("opacity").addEventListener("input", (event) => change({ opacity: Number(event.target.value) }));
 byId("points").addEventListener("change", (event) => change({ show_points: event.target.checked }));
 byId("reset").addEventListener("click", () => change(DEFAULTS));
@@ -251,6 +281,7 @@ async function load() {
     const state = await response.json();
     look = saved = state.settings;
     byId("teams-row").hidden = !state.can_show_teams;
+    if (!state.new_team_styles) useOldTeamStyles();
     showLook();
     byId("settings").disabled = false;
     showStatus("");

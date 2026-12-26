@@ -137,7 +137,7 @@ def test_overlay_routes_require_a_valid_token(tmp_path: Path) -> None:
         state = await client.get(f"/overlay/{token}/state.json")
         assert state.status == 200
         assert state.headers["Cache-Control"] == "no-store"
-        assert await state.json() == {"mogi": None, "settings": DEFAULT_LOOK, "can_show_teams": False}
+        assert await state.json() == {"mogi": None, "settings": DEFAULT_LOOK, "can_show_teams": False, "new_team_styles": False}
 
         assert (await client.get("/overlay/not-a-token")).status == 404
         assert (await client.get("/overlay/not-a-token/state.json")).status == 404
@@ -160,6 +160,8 @@ def test_overlay_settings_can_be_saved(tmp_path: Path) -> None:
         saved = await client.put(url, json=look)
         assert saved.status == 200
         assert await saved.json() == look
+        for teams in ("off", "row", "full", "full_compact", "compact"):
+            assert (await (await client.put(url, json={**look, "teams": teams})).json())["teams"] == teams
         for data in bad:
             assert (await client.put(url, json=data)).status == 400, data
         assert (await client.put(url, data="not json")).status == 400

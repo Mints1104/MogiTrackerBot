@@ -28,7 +28,9 @@ from mogi_tracker.routes import ROUTE_ARROW
 
 KNOWN_TRACKS = frozenset(abbr for abbr, _ in TRACK_SEED)
 OVERLAY_STYLES = ("classic", "hud")
-TEAM_STYLES = ("off", "compact", "full")
+# The customise page calls these Horizontal (row, or compact) and Vertical (full, or full_compact). "compact" and "full" keep
+# their old names because they're saved in people's settings.
+TEAM_STYLES = ("off", "compact", "row", "full", "full_compact")
 
 
 def overlay_url(settings: OverlaySettings, token: str) -> str:
@@ -134,7 +136,10 @@ def create_overlay_app(
         user_id = user_for(request)
         # Team scores need auto mode, which is only for admins and testers until it's public, so the customise page only offers them then.
         can_show_teams = dashboard is not None and dashboard.can_use_auto_mode(user_id)
-        return web.json_response({**build_overlay_state(db, user_id), "can_show_teams": can_show_teams}, headers=no_store)
+        # Only admins get the new team styles (row and full_compact) while they're being tried out.
+        new_team_styles = dashboard is not None and user_id in dashboard.admin_user_ids
+        access = {"can_show_teams": can_show_teams, "new_team_styles": new_team_styles}
+        return web.json_response({**build_overlay_state(db, user_id), **access}, headers=no_store)
 
     async def save_settings(request: web.Request) -> web.Response:
         user_id = user_for(request)
@@ -284,13 +289,15 @@ OVERLAY_PAGE = """<!doctype html>
   .newui .place { text-shadow: none; }
   .newui .art .abbr { background: rgba(255, 255, 255, 0.12); }
   /* Team scores. Compact sits above the bar, with the player's own team on the left and the others taking turns on the
-     right. Full is a list in its own browser source (?teams), 420 units wide. */
+     right. The row sits there too, with every team next to each other. Full is a list in its own browser source (?teams), 420 units wide,
+     and full_compact is the player's own team there with the others taking turns below. */
   .board { position: relative; background: rgba(18, 19, 22, var(--bg-alpha, 0.82)); border: 1px solid rgba(255, 255, 255, 0.12); line-height: 1; }
   .board[hidden] { display: none !important; }
   .board .place { flex: none; }
   .board .points { font-weight: 800; font-variant-numeric: tabular-nums; }
   .board .gap { color: #d5d7db; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .board .tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The padding keeps the tails of letters like g from being cut off. */
+  .board .tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-bottom: 0.2em; margin-bottom: -0.2em; }
   #compact {
     align-self: flex-end; display: flex; align-items: center; gap: calc(18 * var(--u));
     margin: 0 calc(16 * var(--u)) calc(10 * var(--u)); padding: calc(12 * var(--u)) calc(24 * var(--u));
@@ -298,10 +305,19 @@ OVERLAY_PAGE = """<!doctype html>
   }
   #compact .team { display: flex; align-items: center; gap: calc(12 * var(--u)); }
   /* All the other teams share one spot, so it's always as wide as the widest. */
-  #compact .others { display: grid; padding-left: calc(18 * var(--u)); border-left: 1px solid rgba(255, 255, 255, 0.3); }
-  #compact .others .team { grid-area: 1 / 1; opacity: 0; transition: opacity 0.4s ease; }
-  #compact .others .team.on { opacity: 1; }
+  .board .others { display: grid; }
+  .board .others .team { grid-area: 1 / 1; opacity: 0; transition: opacity 0.4s ease; }
+  .board .others .team.on { opacity: 1; }
+  #compact .others { padding-left: calc(18 * var(--u)); border-left: 1px solid rgba(255, 255, 255, 0.3); }
   #compact .others .gap { margin-left: auto; font-size: 0.8em; }
+  #row { display: flex; justify-content: space-evenly; margin: 0 calc(16 * var(--u)) calc(10 * var(--u)); padding: calc(12 * var(--u)) calc(16 * var(--u)); border-radius: calc(14 * var(--u)); font-size: calc(37 * var(--u)); font-weight: 700; }
+  #row .team {
+    flex: 1 1 auto; min-width: 0; max-width: calc(440 * var(--u)); box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: calc(12 * var(--u));
+    padding: calc(5 * var(--u)) calc(12 * var(--u)); border-radius: calc(12 * var(--u));
+  }
+  #row .team[hidden], #row.tight .gap, #row .own .gap { display: none; }
+  #row .gap { font-size: 0.72em; }
+  #row .own { background: rgba(240, 178, 50, 0.9); color: #241700; text-shadow: none; }
   #full { margin: 0; padding: calc(22 * var(--u)); border-radius: calc(20 * var(--u)); font-size: calc(37 * var(--u)); font-weight: 700; }
   #full .head { display: flex; justify-content: space-between; align-items: baseline; padding: 0 calc(12 * var(--u)) calc(12 * var(--u)); font-size: calc(31 * var(--u)); font-weight: 800; }
   #full .head span { font-size: calc(23 * var(--u)); font-weight: 600; color: #d5d7db; }
@@ -314,6 +330,7 @@ OVERLAY_PAGE = """<!doctype html>
   #full .own { background: rgba(240, 178, 50, 0.9); color: #241700; text-shadow: none; }
   body.teams-only { --u: calc(var(--fit, 1) * 100vw / 420); justify-content: flex-start; }
   body.teams-only #full { box-sizing: border-box; width: calc(420 * var(--u)); align-self: flex-start; }
+  body.teams-only #full.pair { width: auto; min-width: calc(345 * var(--u)); max-width: calc(420 * var(--u)); }
   body.teams-only .bar { display: none; }
   .newui .board {
     border: none; background: rgba(24, 24, 24, var(--bg-alpha, 0.68));
@@ -323,7 +340,7 @@ OVERLAY_PAGE = """<!doctype html>
     content: ""; position: absolute; inset: calc(4 * var(--u)); pointer-events: none;
     border: calc(3 * var(--u)) solid rgba(115, 115, 115, 0.84); border-radius: calc(26 * var(--u));
   }
-  .newui #compact, .newui #full { border-radius: calc(30 * var(--u)); }
+  .newui #compact, .newui #row, .newui #full { border-radius: calc(30 * var(--u)); }
 
   .newui .slot.empty .art { border-color: rgba(255, 255, 255, 0.28); color: rgba(255, 255, 255, 0.5); }
 </style>
@@ -331,6 +348,7 @@ OVERLAY_PAGE = """<!doctype html>
 <body>
 <div class="board" id="full" hidden></div>
 <div class="board" id="compact" hidden></div>
+<div class="board" id="row" hidden></div>
 <div class="bar hidden" id="bar">
   <div class="side start"><span class="label">Mogi</span><span class="mode" id="mode"></span></div>
   <div class="slots" id="slots"></div>
@@ -391,13 +409,15 @@ function teamRow(team, small) {
 }
 
 function renderTeams() {
-  const style = !teamScores || teamStyle !== (teamsOnly ? "full" : "compact") ? "off" : teamStyle;
+  const style = !teamScores || teamsOnly !== teamStyle.startsWith("full") ? "off" : teamStyle;
   const key = JSON.stringify([style, teamScores]);
   if (key === lastTeams) return;
   lastTeams = key;
-  const compact = document.getElementById("compact"), full = document.getElementById("full");
+  const [compact, line, full] = ["compact", "row", "full"].map((id) => document.getElementById(id));
   compact.hidden = style !== "compact";
-  full.hidden = style !== "full";
+  line.hidden = style !== "row";
+  full.hidden = !style.startsWith("full");
+  full.classList.toggle("pair", style === "full_compact");
   if (style === "off") return;
   const own = teamScores.teams.find((team) => team.own);
   const teams = teamScores.teams.map((team, order) => ({
@@ -406,12 +426,16 @@ function renderTeams() {
     place: 1 + teamScores.teams.filter((other) => other.points > team.points).length,
     gap: team.points - own.points,
   }));
-  if (style === "compact") {
-    const others = document.createElement("div");
+  if (style.endsWith("compact")) {
+    const small = style === "compact", others = document.createElement("div");
     others.className = "others";
-    others.append(...teams.filter((team) => !team.own).map((team) => teamRow(team, true)));
+    others.append(...teams.filter((team) => !team.own).map((team) => teamRow(team, small)));
     others.firstChild.classList.add("on");
-    compact.replaceChildren(teamRow(teams.find((team) => team.own), true), others);
+    (small ? compact : full).replaceChildren(teamRow(teams.find((team) => team.own), small), others);
+    if (!small) fitList(full, 0);
+  } else if (style === "row") {
+    line.replaceChildren(...teams.map((team) => teamRow(team, false)));
+    showTeamPage(false);
   } else {
     const head = document.createElement("div");
     head.className = "head";
@@ -421,37 +445,60 @@ function renderTeams() {
   }
 }
 
-// If the full list is taller than its source, it gets smaller until 6 teams fit. With more than that, it takes turns showing
-// part of it. The player's own team always stays: in its place next to the others shown, or else at the top.
+// The full list and the row take turns showing part of the teams if they don't all fit. The player's own team always stays:
+// in its place next to the others shown, or else first.
 function showTeamPage(moving) {
-  const full = document.getElementById("full"), rows = [...full.querySelectorAll(".team")];
-  if (full.hidden || !rows.length) return;
+  const board = document.querySelector("#row:not([hidden]), #full:not([hidden], .pair)"), rows = [...(board?.querySelectorAll(".team") || [])];
+  if (!rows.length) return;
   rows.sort((a, b) => a.dataset.order - b.dataset.order);
   for (const row of rows) row.hidden = false;
-  full.append(...rows);
+  board.append(...rows);
+  if (board.id === "full") showPart(rows, roomInList(board, rows), moving);
+  else {
+    showPart(rows, TEAMS_AT_ONCE, moving);
+    // Long tags need the space of the gaps.
+    board.classList.remove("tight");
+    board.classList.toggle("tight", rows.some((row) => !row.hidden && row.querySelector(".tag").scrollWidth > row.querySelector(".tag").clientWidth));
+  }
+}
+
+// How many teams fit in the full list. If it's taller than its source, it gets smaller until 6 do.
+function roomInList(full, rows) {
+  fitList(full, Math.max(0, rows.length - TEAMS_AT_ONCE));
+  return Math.floor((innerHeight - full.offsetHeight) / rows[0].offsetHeight + rows.length + 0.01);
+}
+
+// Makes the list smaller if it's taller than its source, not counting some of its rows.
+function fitList(full, without) {
   document.body.style.setProperty("--fit", 1);
-  const needed = full.offsetHeight - rows[0].offsetHeight * Math.max(0, rows.length - TEAMS_AT_ONCE);
+  const needed = full.offsetHeight - full.querySelector(".team").offsetHeight * without;
   // A little smaller than it has to be, as heights are rounded.
   if (needed > innerHeight) document.body.style.setProperty("--fit", (0.99 * innerHeight) / needed);
-  const tall = rows[0].offsetHeight, room = Math.floor((innerHeight - full.offsetHeight) / tall + rows.length + 0.01);
+}
+
+function showPart(rows, room, moving) {
   if (room >= rows.length || room < 2) return;
   const own = rows.findIndex((row) => row.classList.contains("own")), others = rows.filter((_, i) => i !== own), size = room - 1;
   teamPage %= Math.ceil(others.length / size);
   // The last part is always full too.
   const from = Math.min(teamPage * size, others.length - size), shown = others.slice(from, from + size);
   for (const row of others) row.hidden = !shown.includes(row);
-  if (own > rows.indexOf(shown.at(-1)) + 1) full.querySelector(".head").after(rows[own]);
+  if (own > rows.indexOf(shown.at(-1)) + 1) rows[0].before(rows[own]);
   if (moving) for (const row of shown) row.animate([{ opacity: 0, transform: "translateY(60%)" }, { opacity: 1, transform: "none" }], { duration: 400, easing: "ease-out" });
 }
 setInterval(() => {
   teamPage++;
   showTeamPage(true);
 }, NEXT_PAGE_MS);
-addEventListener("resize", () => showTeamPage(false));
+addEventListener("resize", () => {
+  const pair = document.querySelector("#full.pair:not([hidden])");
+  if (pair) fitList(pair, 0);
+  else showTeamPage(false);
+});
 
 // The closest to the top comes first, then the rest in order.
 setInterval(() => {
-  const shown = document.querySelector("#compact .others .on");
+  const shown = document.querySelector(".board:not([hidden]) .others .on");
   if (!shown) return;
   shown.classList.remove("on");
   (shown.nextSibling || shown.parentElement.firstChild).classList.add("on");

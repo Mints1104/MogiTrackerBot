@@ -194,7 +194,9 @@ same messages, each with its own database.
 - The page keeps the mogi's team scores in `localStorage` (they hold pictures of names, so they stay on the PC) and carries
   on from them after a reload. Anything new that `TeamScores` remembers has to be in its `save` and `restore`.
 - Team scores come from the Auto mode page as tags and points only: players' names must never be sent. They're
-  kept in `team_scores` and shown by the overlay (`OverlayLook.teams`: off, compact, or full in its own `?teams` source).
+  kept in `team_scores` and shown by the overlay (`OverlayLook.teams`): `row` or `compact` above the bar, or `full` or
+  `full_compact` in their own `?teams` source. The customise page calls these Horizontal and Vertical, with a Compact switch.
+  Only admins get those for now (`new_team_styles`); everyone else has the old Compact and Full.
   Without teams the page lists every player's points instead (`playerScores`), which are never sent.
   The overlay hides them once they're over a race behind. The customise page only offers them to
   auto mode users.
