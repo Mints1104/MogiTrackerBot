@@ -1,5 +1,6 @@
 // The dashboard's Auto mode page. It reads races from OBS's virtual camera and adds them to the player's mogi. Reading
 // carries on while other dashboard pages are open, so everything it knows is kept here and not in the page.
+import { openCamera } from "./camera.js";
 import { STARTS } from "./routes.js";
 import { createRaceReader } from "./race_reader.js";
 import { createNameReader, nameUrl } from "./track_reader.js";
@@ -396,13 +397,6 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     reader.postMessage({ frame }, [frame]);
   }
 
-  // Starts a camera, or the browser's default one without an `id`.
-  async function openCamera(id) {
-    stream?.getTracks().forEach((track) => track.stop());
-    const size = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
-    stream = await navigator.mediaDevices.getUserMedia({ video: id ? { ...size, deviceId: { exact: id } } : size });
-    return stream.getVideoTracks()[0];
-  }
   // Everything behind the Connect OBS button: opens the camera, starts the worker and sends it the pictures.
   async function connect(id = "") {
     problem = "";
@@ -415,11 +409,10 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     draw();
     try {
       audio ??= new AudioContext();  // silent until a click, which it may not have had after a refresh
-      let track = await openCamera(id);
-      // Cameras only have names once one is allowed.
+      stream?.getTracks().forEach((track) => track.stop());
+      stream = await openCamera(id);
+      const [track] = stream.getVideoTracks();
       cameras = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === "videoinput");
-      const obs = cameras.find((device) => /obs/i.test(device.label));
-      if (!id && obs && obs.deviceId !== track.getSettings().deviceId) track = await openCamera(obs.deviceId);
       cameraId = track.getSettings().deviceId;
       worker?.terminate();
       const made = new Worker("/dashboard/auto/worker.js", { type: "module" });
@@ -460,10 +453,12 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     } catch (error) {
       console.error(error);
       disconnect();
+      const cantOpen = "Couldn't open the camera. Check that OBS's virtual camera is on, and close any other app that's using a camera. If it still won't open, pick OBS Virtual Camera as the camera in your browser's settings.";
       problem = {
         NotAllowedError: "The browser wasn't allowed to use the camera. Allow it from the address bar, then try again.",
         NotFoundError: "No camera found. Press Start Virtual Camera in OBS, then try again.",
-        NotReadableError: "Couldn't open the camera. Check that OBS's virtual camera is on, then try again.",
+        NotReadableError: cantOpen,
+        AbortError: cantOpen,  // Firefox's name for it
       }[error.name] || "Couldn't start. Check your connection, then try again.";
     }
     draw();
