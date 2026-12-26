@@ -5,6 +5,7 @@ import { createRaceReader } from "./race_reader.js";
 import { createNameReader, nameUrl } from "./track_reader.js";
 import { createLoungeTable } from "./lounge_table.js";
 import { createReport } from "./report.js";
+import { createViewer, downloadAll, keepShots, removeShots, shotsFrom, shotsOf } from "./screenshots.js";
 import { ROOM, RoomScores } from "./room_scores.js";
 import { FREE_FOR_ALL, TeamScores, looksLikeTeams } from "./team_scores.js";
 
@@ -65,6 +66,9 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   const table = createLoungeTable({ esc, finished: () => (
     shown() && teamsShown() && scores.raceCount >= 12 && !missingRaces() ? { mogi: mogi.id, scores, room: mogi.gamemode, isFreeForAll: showsPlayers() } : null
   ) });
+  // Each race's screenshots, by the bot's ID for it: { pictures, url }, where `url` is for the small one in the list.
+  let shots = new Map(), shotsMogi = null;
+  const viewShots = createViewer({ esc, ordinal }), picturesOf = () => new Map([...shots].map(([id, { pictures }]) => [id, pictures]));
   const newId = () => crypto.randomUUID().replaceAll("-", "");
 
   // Races
@@ -163,6 +167,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
           saved[race.id] = mogi?.races.at(-1)?.id;
           if (mogi && mogi.id === scoresMogi) saveTeams();
           if (mogi) report.onSaved(race, mogi);
+          saveShots(race);
           onSaved();
         } else {
           race.refused = true;
@@ -189,6 +194,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     const changed = added || JSON.stringify(found) !== JSON.stringify(mogi);
     mogi = found;
     pickScores();
+    loadShots();
     forgetFormat();
     if (!lookedForSaved) restoreTeams();
     findRemoved();
@@ -209,6 +215,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     known = { mogi: mogi?.id ?? null, ids };
     if (!gone.length) return;
     editing = null;  // the races after it have other numbers now
+    for (const id of gone) removeShots(id).catch((error) => console.warn("Couldn't delete a screenshot:", error));
     // Not while a race is being added to the scores.
     sending = sending.then(() => {
       takeOut();
@@ -231,6 +238,33 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     }
     sentTeams = "";  // the bot forgot them too
     saveTeams();
+  }
+
+  // Screenshots
+
+  function showShots(id, pictures) {
+    if (shots.has(id)) URL.revokeObjectURL(shots.get(id).url);
+    shots.set(id, { pictures, url: URL.createObjectURL(pictures[0].picture) });
+  }
+  // Brings back the ones from before a refresh.
+  async function loadShots() {
+    if (!mogi || shotsMogi === mogi.id) return;
+    const id = shotsMogi = mogi.id;
+    for (const { url } of shots.values()) URL.revokeObjectURL(url);
+    shots = new Map();
+    const found = await shotsOf(id).catch((error) => { console.warn("Couldn't get the screenshots:", error); return new Map(); });
+    if (shotsMogi !== id || !found.size) return;
+    for (const [race, pictures] of found) if (!shots.has(race)) showShots(race, pictures);
+    draw("main");
+  }
+  // Keeps a race's screenshots once the bot has the race. Its pictures can still be coming in then, so this is called for each.
+  function saveShots(race) {
+    const id = race && saved[race.id], added = mogi?.races.find((other) => other.id === id);
+    const pictures = added && race.photos ? shotsFrom(race.photos, { gamemode: mogi.gamemode, place: race.place, ordinal }) : [];
+    if (!pictures.length || shotsMogi !== mogi.id) return;
+    showShots(id, pictures);
+    draw("main");
+    keepShots(mogi.id, id, pictures).catch((error) => console.warn("Couldn't keep a screenshot:", error));
   }
 
   // Teams
@@ -397,7 +431,10 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         if (data.type === "picture") onPicture(data.still);
         else if (data.type === "next") sendPicture(made);
         else if (data.type === "ended") setPhase("lost");
-        else if (data.type === "photo") report.onPhoto(data.kind, data.picture);
+        else if (data.type === "photo") {
+          report.onPhoto(data.kind, data.picture);
+          saveShots(lastRace);
+        }
         else if (data.type === "finished") report.onFinish();
         else onMessage(data)?.catch((error) => console.error(error));
       };
@@ -562,10 +599,11 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     }
     const rows = [...found.races].reverse().map((race) => (editing?.mogi === found.id && editing.number === race.number ? editHtml(race, found) : `<tr><td class="num gap">${race.number}</td>
       <td><span class="course">${courseIcon(race.abbr)}<b>${esc(race.name)}</b></span></td>
-      <td class="num"><b>${ordinal(race.placement)}</b></td><td class="num gap">+${race.points}</td>
+      <td class="num"><b>${ordinal(race.placement)}</b></td><td class="num gap">+${race.points}</td><td>${shotHtml(race)}</td>
       <td class="num"><button class="small" data-auto-do="edit" data-race="${race.number}" aria-label="Edit race ${race.number}">Edit</button></td></tr>`)).join("");
     const list = `<div class="panel">${rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="status">No races yet.</p>`}</div>`;
-    if (!found.active) return `<div class="panel"><h2>Mogi finished: ${points(found)} pts</h2><p class="status">Start the next one in Discord with <b>/mogi_start</b>.</p></div>${list}`;
+    const all = shots.size ? `<button data-auto-do="shots">Download screenshots</button>` : "";
+    if (!found.active) return `<div class="panel"><h2>Mogi finished: ${points(found)} pts${all}</h2><p class="status">Start the next one in Discord with <b>/mogi_start</b>.</p></div>${list}`;
     if (!reading() && phase !== "lost") return list;
     let now = `<small>Race ${found.races.length + 1}</small><h2>Waiting for the track</h2>`;
     if (current) {
@@ -575,14 +613,19 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     return `<div class="racing"><div class="panel now">${now}</div>${list}</div>`;
   }
 
+  function shotHtml(race) {
+    const shot = shots.get(race.id);
+    return shot ? `<button class="shot" data-auto-do="shot" data-race="${race.id}" aria-label="Screenshot of race ${race.number}"><img src="${shot.url}" alt=""></button>` : "";
+  }
+
   // The row of a race that's being changed or deleted.
   function editHtml(race, found) {
     const off = editing.saving ? " disabled" : "", trouble = editing.problem ? `<span class="bad" role="alert">${esc(editing.problem)}</span>` : "";
     if (editing.deleting) {
-      return `<tr><td class="num gap">${race.number}</td><td colspan="4"><div class="fix">${courseIcon(race.abbr)}<b>Delete race ${race.number}?</b>
+      return `<tr><td class="num gap">${race.number}</td><td colspan="5"><div class="fix">${courseIcon(race.abbr)}<b>Delete race ${race.number}?</b>
         <button class="danger" data-auto-do="delete-race"${off}>Delete</button><button data-auto-do="keep-race"${off}>Keep</button>${trouble}</div></td></tr>`;
     }
-    return `<tr><td class="num gap">${race.number}</td><td colspan="4"><form class="fix" data-edit>${courseIcon(race.abbr)}
+    return `<tr><td class="num gap">${race.number}</td><td colspan="5"><form class="fix" data-edit>${courseIcon(race.abbr)}
       <input name="track" list="courses" value="${esc(editing.track)}" aria-label="Track" autocomplete="off" required${off}>
       <input name="place" type="number" min="1" max="${found.gamemode}" value="${esc(String(editing.place))}" aria-label="Place" required${off}>
       <button class="save"${off}>Save</button><button type="button" data-auto-do="cancel-edit"${off}>Cancel</button>
@@ -756,6 +799,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     else if (action === "picture-wrong") { pictureCheck = "fix"; draw(); }
     else if (action === "report") report.open();
     else if (action === "report-close") report.close();
+    else if (action === "shot") viewShots(shown(), picturesOf(), Number(button.dataset.race));
+    else if (action === "shots") downloadAll(shown(), picturesOf(), ordinal).catch((error) => console.error(error));
     else if (action === "copy-table") table.copy();
     else if (action === "edit") startEdit(Number(button.dataset.race));
     else if (action === "swap") { scores.answerSwap(scores.openSwaps()[button.dataset.swap], Number(button.dataset.seat)); changeTeams(); }

@@ -67,6 +67,8 @@ The hardest part of the code, so leave it for last. It all happens in the browse
 6. `dashboard.py` checks who's logged in, and `auto_races.py` checks that what they sent makes sense.
 7. `add_auto_race` in `bot.py` saves the race and posts it in Discord.
 
+`screenshots.js` keeps a screenshot of each race's results in the player's own browser, and shows them on this page and the Mogis page.
+
 Scores for everyone else come from the same pictures: `team_scores.js` for 12 players, and `room_scores.js` and
 `standings.js` for 24.
 

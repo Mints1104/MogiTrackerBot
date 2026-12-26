@@ -1,6 +1,6 @@
 // Reads the camera's pictures away from the page, because browsers slow a hidden page's own timers down.
 import { EXTRA_ROW, EXTRA_ROW_NUMBER, LABEL, findMapLabel, findPlace, findRouteLabels } from "./recognise.js";
-import { hasTotals, readFinalStandings, readMapStandings, readRaceList, readResults } from "./standings.js";
+import { chooseListPictures, hasTotals, readFinalStandings, readMapStandings, readRaceList, readResults } from "./standings.js";
 import { middle } from "./team_scores.js";
 
 const MS_BETWEEN_PICTURES = 250;
@@ -50,20 +50,29 @@ function lookAtFinalStandings(data) {
   });
   if (agreed.some((row, i) => row.total === null || (i && row.total > agreed[i - 1].total))) return;
   finalSent = true;
+  postPhoto("final");
   postStandings(finalLists, agreed, true);
 }
 
 // What everyone got in a race, for 24p. The game scrolls through all 24 for about 1.5 seconds, just before the player's own
 // result can be read. The pictures from around then are kept until a moment after it is.
 const LIST_PICTURES = 16, LIST_PICTURES_AFTER = 4;
-let raceLists = [], listEnds = 0;
+let raceLists = [], listShots = [], listEnds = 0;
 function lookAtRaceList(data) {
   if (!racing && !listEnds) return;
-  raceLists = [...raceLists, readRaceList(data)].slice(-LIST_PICTURES);
+  const rows = readRaceList(data), places = rows.flatMap(({ place }) => (place === null ? [] : [place]));
+  raceLists = [...raceLists, rows].slice(-LIST_PICTURES);
+  listShots = [...listShots, { places, picture: places.length ? takePhoto() : null }].slice(-LIST_PICTURES);
   if (listEnds && !--listEnds) {
     postMessage({ type: "raceList", rows: raceLists.flat() });
+    postListPhotos(chooseListPictures(listShots));
     raceLists = [];
+    listShots = [];
   }
+}
+async function postListPhotos(chosen) {
+  const list = await Promise.all(chosen.map(async ({ places, picture }) => ({ places, picture: await picture })));
+  postMessage({ type: "photo", kind: "list", picture: list.filter(({ picture }) => picture) });
 }
 
 // A few pixels of the last picture, and when they last changed: OBS keeps sending one picture when its camera is off.
@@ -132,9 +141,11 @@ function look(frame, now) {
     }
   }
 }
-// A picture for "Report a problem". The page keeps the latest ones, and only sends them if the player does.
+// A picture for the race's screenshots and "Report a problem": "map", "result", "final" (the final scoreboard), or "list" for the
+// ones from the scrolling results.
+const takePhoto = () => canvas.convertToBlob({ type: "image/jpeg", quality: 0.7 }).catch(() => null);
 function postPhoto(kind) {
-  canvas.convertToBlob({ type: "image/jpeg", quality: 0.7 }).then((picture) => postMessage({ type: "photo", kind, picture })).catch(() => {});
+  takePhoto().then((picture) => { if (picture) postMessage({ type: "photo", kind, picture }); });
 }
 function postExtraRow() {
   const { left, top, width, height } = EXTRA_ROW_NUMBER;
@@ -180,6 +191,7 @@ onmessage = async ({ data: { readable, frame, askForPictures, newMap, ago = 0, f
     mapPhotoWanted = !ago;
     extraRows = 0;
     raceLists = [];
+    listShots = [];
     listEnds = 0;
     finalLists = [];
     finalSent = false;

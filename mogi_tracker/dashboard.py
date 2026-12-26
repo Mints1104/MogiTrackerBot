@@ -307,6 +307,7 @@ def build_mogi(db: Database, user_id: int, mogi_id: int) -> dict[str, Any] | Non
         "gamemode": mogi.gamemode,
         "races": [
             {
+                "id": entry.entry_id,
                 "number": entry.race_number,
                 "abbr": entry.track_abbr,
                 "name": entry.track_name,

@@ -33,7 +33,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/auto_races.py` — checks what the Auto mode page sends. The bot saves and posts its races (`MogiTrackerBot.add_auto_race`).
 - `mogi_tracker/auto_js/` — the dashboard's Auto mode page (`/dashboard#auto`): reads OBS's virtual camera in Chrome, Edge
   or Firefox (which needs a hidden video, see `sendPicture`). `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p),
-  `report.js` and `lounge_table.js` are "Report a problem" and the Lounge table, and
+  `report.js` and `lounge_table.js` are "Report a problem" and the Lounge table, `screenshots.js` keeps each race's screenshots, and
   `auto.js` draws the page and sends everything.
 - `mogi_tracker/errors.py` — `save_error`, which keeps errors in `error_log` for the admin page.
 - `mogi_tracker/admin.py` — data for the owner's admin page (`/dashboard/admin`): everyone's activity, with names and
@@ -216,6 +216,9 @@ same messages, each with its own database.
 - "Report a problem" on the Auto mode page (`report.js`) keeps the problem, a note, what was read and pictures of the race's map
   and results in `auto_reports`, for the admin page only. The pictures show players' names, which is fine there and nowhere
   else. The newest 100 are kept, for 30 days, and each user can send 20 a day.
+- Every race's screenshots (`screenshots.js`) are kept in the browser's IndexedDB for the last 20 mogis, by the race's `entry_id`, and shown on the
+  Auto mode page and the Mogis page. They show players' names, so they must never be sent. In 24p, `chooseListPictures` picks
+  the pictures of the scrolling results that show everyone below 12th.
 - The page's Lounge table (`lounge_table.js`) copies a finished mogi as Lounge's `!submit <team size> <tier>` message. In-game
   names often aren't the Lounge ones, so it only fills in clear matches with the Lounge bot's pasted player list,
   and their teammates, who are on the same line. The names stay on the PC.

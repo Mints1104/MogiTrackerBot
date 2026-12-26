@@ -165,6 +165,20 @@ tr.detail td { padding: 6px 12px 14px; }
 .now small { color: var(--muted); }
 .now .icon { width: 150px; height: 110px; }
 .now .icon.pair { width: 210px; grid-template-columns: 92px 14px 92px; }
+.automode .shot { display: block; margin-left: auto; padding: 0; background: none; border-radius: 6px; }
+.shot img { display: block; width: 80px; height: 45px; border: 1px solid var(--line); border-radius: 6px; }
+.shot:hover img { border-color: var(--text); }
+.automode h2 button { font: 400 15px Barlow, "Segoe UI", sans-serif; }
+dialog.shots { width: min(1180px, 95vw); max-width: none; padding: 18px; }
+.shots-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.shots-pictures.many { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.shots figure { margin: 0; }
+.shots figcaption { margin-bottom: 6px; color: var(--muted); font-size: 13px; }
+.shots img { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; }
+.shots .actions button:disabled { opacity: .45; cursor: default; }
+.shots-move { display: flex; gap: 10px; margin-left: auto; }
+dialog .shots-note { margin: 12px 0 0; font-size: 13px; }
+@media (max-width: 760px) { .shots-pictures.many { grid-template-columns: minmax(0, 1fr); } .shot img { width: 48px; height: 27px; } }
 @media (max-width: 1150px) {
   .racing { grid-template-columns: minmax(0, 1fr); }
   .now { min-height: 0; }
@@ -513,13 +527,24 @@ async function toggleMogi(tr) {
   showRaces(tr, detail, mogi);
 }
 
+// Screenshots from auto mode, which are only in the browser it ran in (see auto_js/screenshots.js).
+let viewShots;
+async function addShots(mogi, button) {
+  if (!state.me.auto) return;
+  const { createViewer, shotsOf } = await import("/dashboard/auto/screenshots.js");
+  const shots = await shotsOf(mogi.id);
+  button.hidden = !mogi.races.some((race) => shots.has(race.id));
+  button.onclick = () => (viewShots ??= createViewer({ esc, ordinal }))(mogi, shots);
+}
+
 const mogiScore = (races) => races.reduce((sum, r) => sum + r.points, 0);
 
 function showRaces(tr, detail, mogi, message = "") {
   const cell = detail.firstElementChild;
   cell.innerHTML = `<div class="races">${mogi.races.map((r) => `<div><span>${r.number}. <b>${esc(r.abbr)}</b></span><em>${ordinal(r.placement)} · ${r.points}</em></div>`).join("")}</div>
-    <div class="actions"><button type="button" class="start">Edit</button><span class="status ok" role="status">${esc(message)}</span><button type="button" class="delete">Delete mogi</button></div>`;
+    <div class="actions"><button type="button" class="start">Edit</button><button type="button" class="pictures" hidden>Screenshots</button><span class="status ok" role="status">${esc(message)}</span><button type="button" class="delete">Delete mogi</button></div>`;
   const status = cell.querySelector(".status");
+  addShots(mogi, cell.querySelector(".pictures")).catch((error) => console.warn("Couldn't get the screenshots:", error));
   const fail = (text) => { status.className = "status err"; status.textContent = text; };
   cell.querySelector(".start").onclick = () => editRaces(tr, detail, mogi).catch(() => fail("Couldn't open the editor. Please try again."));
   cell.querySelector(".delete").onclick = () => deleteMogi(tr, mogi).catch(() => fail("Couldn't delete this mogi. Please try again."));
@@ -614,6 +639,7 @@ async function deleteMogi(tr, mogi) {
   const date = tr.firstElementChild.textContent;
   if (!await confirmDelete(`Your ${date} mogi (${mogiScore(mogi.races)} pts) and its ${mogi.races.length} races will stop counting toward your stats. You can't undo this.`)) return;
   await api("mogi/" + mogi.id, { method: "DELETE" });
+  if (state.me.auto) import("/dashboard/auto/screenshots.js").then(({ removeMogiShots }) => removeMogiShots(mogi.id)).catch((error) => console.warn("Couldn't delete the screenshots:", error));
   historyCache.clear();
   try { state.me = await api("me"); } catch (error) { if (error.message === "logged out") return; }
   await render();

@@ -199,25 +199,45 @@ export function readRaceList(data) {
   if (rows.length < 2) return [];
   const read = rows.map((y) => ({ middle: Math.round(y), row: Math.round((y - rows[0]) / RACE.height) })).filter(({ middle }) => middle >= 16 && middle < 704)
     .map(({ middle, row }) => ({ middle, row, gain: readTotal(data, ...RACE.gains, middle - 13, middle + 14, green) }));
-  const gains = gainsInOrder(read);
+  const gains = gainsInOrder(read), tops = topsThatFit(read);
   return read.flatMap(({ middle }, i) => {
     const before = gains[i] === null ? null : readTotal(data, ...RACE.totals, middle - 13, middle + 14);
-    return before === null ? [] : [{ name: readName(data, RACE.names, middle, 1).name, before, gain: gains[i] }];
+    const place = tops.length === 1 ? tops[0] + read[i].row + 1 : null;
+    return before === null ? [] : [{ name: readName(data, RACE.names, middle, 1).name, before, gain: gains[i], place }];
   });
 }
 
 // What each row got, from the ones that could be read. `row` is how far down the list each is. All null if they don't fit
 // the points any places give, like once they're being added to the totals.
 export function gainsInOrder(read) {
+  const tops = topsThatFit(read);
+  return read.map(({ row }) => {
+    const could = new Set(tops.map((top) => POINTS[top + row]));
+    return could.size === 1 ? [...could][0] : null;
+  });
+}
+// How many players could be above the first of these rows, going by what they got.
+function topsThatFit(read) {
   const known = read.filter(({ gain }) => gain !== null).length, fits = [];
   for (let top = 0; top + Math.max(...read.map(({ row }) => row)) < POINTS.length; top++) {
     const right = read.filter(({ row, gain }) => gain === POINTS[top + row]).length;
     if (right >= 2 && right >= (known - right) * 4) fits.push({ top, right });
   }
   const most = Math.max(...fits.map(({ right }) => right));
-  const tops = fits.filter(({ right }) => right === most).map(({ top }) => top);
-  return read.map(({ row }) => {
-    const could = new Set(tops.map((top) => POINTS[top + row]));
-    return could.size === 1 ? [...could][0] : null;
-  });
+  return fits.filter(({ right }) => right === most).map(({ top }) => top);
+}
+
+// The fewest pictures of the results that show everyone who doesn't fit on the last one, which has 1st to 12th. `shots` are
+// { places, picture }, and it gives [{ places: [first, last], picture }], from the top of the results down.
+const FIRST_LEFT_OUT = 13, MOST_LIST_PICTURES = 3;
+export function chooseListPictures(shots) {
+  const left = new Set(POINTS.map((_, i) => i + 1).slice(FIRST_LEFT_OUT - 1)), chosen = [];
+  while (left.size && chosen.length < MOST_LIST_PICTURES) {
+    const shows = ({ places }) => places.filter((place) => left.has(place)).length;
+    const best = shots.reduce((most, shot) => (!most || shows(shot) > shows(most) ? shot : most), null);
+    if (!best || !shows(best)) break;
+    for (const place of best.places) left.delete(place);
+    chosen.push({ places: [Math.min(...best.places), Math.max(...best.places)], picture: best.picture });
+  }
+  return chosen.sort((a, b) => a.places[0] - b.places[0]);
 }
