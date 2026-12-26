@@ -2173,8 +2173,8 @@ class MogiTrackerBot(discord.Client):
         return replies
 
     async def add_auto_race(self, user_id: int, race: AutoRace) -> dict[str, object]:
-        """Save a race sent by auto mode and post it where the mogi was started. Returns the answer auto mode shows in
-        its window."""
+        """Save a race sent by auto mode and post it where the mogi was started. Returns the answer its page
+        shows."""
         result = self.db.add_auto_race(
             user_id, race.gamemode, race.race_id, race.track_abbr, race.placement, race.started_ago, race.finished_ago
         )

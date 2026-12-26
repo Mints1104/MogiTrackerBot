@@ -1,4 +1,5 @@
-// Copied from TRACK_SEED, and UK_NAMES and SNES_COURSES in auto_mode/. tests/test_auto_page.py checks they match.
+// The names in TRACK_SEED, which tests/test_auto_page.py checks. UK_NAMES are tracks the game calls something else in British English,
+// and it writes "SNES" before the SNES_COURSES, which the bot's names leave out.
 export const TRACK_NAMES = [
   "Faraway Oasis",
   "Mario Circuit",

@@ -1,12 +1,24 @@
-// Works out who's in which team from the tags in their names, and adds up each team's points. Ported from
-// auto_mode/teams.py, which explains the rules: keep the numbers the same as there.
+// Works out who's in which team from the tags in their names, and adds up each team's points.
+//
+// A name looks the same every race, so players are recognised by a picture of their name. Teammates' names start with the same tag, so
+// teams are found by comparing pictures of the first letter. That works for symbols too, which can't be read. Reading is for
+// showing names, and for tags that mix capitals and small letters.
 import { NAME } from "./recognise.js";
 
 export const FREE_FOR_ALL = 1;
+// The game has its own teams, with colours, for all sizes but 2v2.
 const PLAYERS = 12, TEAM_SIZES = [2, 3, 4, 6], COLOURED_TEAM_SIZES = [3, 4, 6], TEAM_ROWS_NEEDED = 8;
+// Lounge scores a race as if the room was full: finishers get the usual points, and whoever disconnected gets 1.
 const POINTS = [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1], DISCONNECTED_POINTS = 1;
+// How wide the first letter can be, in pixels, and how alike two pictures have to be (0 to 1) to be the same player or the same
+// letter. Different names can score up to 0.76, so the best match always goes first. Teammates' letters are usually over 0.9, and
+// different ones under 0.75.
 export const LETTER_WIDTH = 20, SAME_NAME = 0.65, SAME_LETTER = 0.77;
+// How much of a name's height is compared, as an overlay can cover the rest in 12th. More new players than MOST_NEW_PLAYERS in one
+// race means it's another room. Names are read in a few races, as some readings are wrong. A few names in a free for all share a
+// first letter by chance, so fewer than TAGGED_NEEDED isn't a team event.
 const COMPARED_HEIGHT = 25, MOST_NEW_PLAYERS = 5, RACES_TO_READ = 4, TAGGED_NEEDED = 9;
+// How much more alike each player has to be to their own team than to any other.
 const CLEAR_LEAD = 0.02;
 // When a player is back while whoever took over from them is still in the room, their spot is theirs again.
 const BACK_BONUS = 0.1;
@@ -20,7 +32,7 @@ const add = (counts, key, times = 1) => counts.set(key, (counts.get(key) || 0) +
 // [key, times], or undefined. The first one added wins a tie.
 export const mostCommon = (counts) => [...counts].sort((a, b) => b[1] - a[1])[0];
 // The same for first letters, where the reader can miss the small marks on a Japanese one, like こ for ご. So those count as one
-// letter, with its marks if they were ever seen. The PC program doesn't do this.
+// letter, with its marks if they were ever seen.
 const withoutMarks = (letter) => (/[\u3040-\u30ff]/.test(letter) ? letter.normalize("NFD")[0] : letter);
 function mostCommonLetter(counts) {
   const together = new Map();
@@ -147,7 +159,7 @@ export class TeamScores {
     this.settle(this.coloured, [...points.keys()]);
   }
 
-  // Takes a race out again, because it was deleted. The PC program doesn't do this.
+  // Takes a race out again, because it was deleted.
   removeRace(at) {
     const [points] = this.races.splice(at, 1);
     if (!this.races.length) return this.reset();
@@ -288,7 +300,7 @@ export class TeamScores {
   }
 
   // Players with the same name are told apart by their totals on the screen, which have to be close to what they were last time.
-  // `before` has each row's total from before the race, or null. The PC program doesn't do this.
+  // `before` has each row's total from before the race, or null.
   splitSameNames(found, before) {
     const left = new Set(this.players.keys());
     const name = (index) => this.players[index].standIn ?? this.players[index].picture;
@@ -356,7 +368,7 @@ export class TeamScores {
     this.nameUnread();
   }
 
-  // Teams called "#3" get their tag once enough of their players' names read the same. The PC program doesn't do this.
+  // Teams called "#3" get their tag once enough of their players' names read the same.
   nameUnread() {
     for (const tag of new Set(this.players.map((player) => player.tag))) {
       if (!/^#\d+$/.test(tag)) continue;

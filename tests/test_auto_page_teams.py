@@ -1,25 +1,20 @@
-"""The Auto mode page works out teams with its own copy of auto_mode/teams.py's rules (auto_js/team_scores.js). These run both on
-the same mogis, so they can't drift apart."""
+"""Team scores in a 12p mogi (auto_js/team_scores.js), worked out from the tags in made-up names."""
 from __future__ import annotations
 
-import base64
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image, ImageDraw, ImageFont
 
-from auto_mode.recognise import ResultsRow
-from auto_mode.teams import FREE_FOR_ALL, TeamScores
-from mogi_tracker.dashboard import AUTO_JS
-from tests.test_auto_mode_teams import PAIRS, Names
+from tests.auto_mode_helpers import EMPTY_ROW, NODE, PAIRS, SAMPLES, Names, ResultsRow, rgba, run_node, sample_frame
 
-NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(NODE is None, reason="needs Node.js")
+FREE_FOR_ALL = 1
 SCRIPT = """
 import { readFileSync } from "node:fs";
-const { TeamScores } = await import(process.argv[1]);
+const { TeamScores } = await import(process.argv[1] + "team_scores.js");
 const { size, races, reload, players } = JSON.parse(readFileSync(0));
 let texts;
 const start = () => new TeamScores(async () => texts.shift());
@@ -37,6 +32,8 @@ for (const race of races) {
   await scores.addRace([rows, rows, rows], race.place);
   if (race.replaced !== undefined) scores.answerSwap(scores.openSwaps()[0], race.replaced);
   if (race.remove !== undefined) scores.removeRace(race.remove);
+  if (race.format !== undefined) scores.setFormat(race.format);
+  if (race.move) scores.movePlayer(...race.move);
   out.push(race.asks ? scores.openSwaps().map(({ seat, choices }) => ({ seat, choices })) : players ? scores.playerScores() : scores.teams());
 }
 console.log(JSON.stringify(out));
@@ -46,74 +43,156 @@ FOURS = [f"{team}{number}" for number in "1234" for team in "ABC"]
 COLOURS = {"A": "Red", "B": "Blue", "C": "Green"}
 
 
-def picture(row: ResultsRow) -> dict[str, str | None]:
-    return {"name": base64.b64encode(row.name.astype("<f4").tobytes()).decode(), "colour": row.colour}
-
-
 def run_page(size: int | None, races: list[dict], reload: bool = False, players: bool = False) -> list:
     """The teams (or `players`) after each race, from the page's script. `reload` saves and restores the scores before
     each one."""
-    done = subprocess.run(
-        [NODE, "--input-type=module", "-e", SCRIPT, Path(AUTO_JS / "team_scores.js").as_uri()],
-        input=json.dumps({"size": size, "races": races, "reload": reload, "players": players}), capture_output=True, encoding="utf-8", timeout=60,
-    )
-    assert done.returncode == 0, done.stderr
-    return json.loads(done.stdout)
+    return run_node(SCRIPT, json.dumps({"size": size, "races": races, "reload": reload, "players": players}).encode())
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+def race_of(names: Names, order: list[str], own: str = "Ann", coloured: bool = False, **extra: object) -> dict:
+    """A race that finished in this order. Anyone missing has disconnected. `extra` is what else happens after it."""
+    rows = [names.row(name, COLOURS[name[0]] if coloured else None) for name in order] + [EMPTY_ROW] * (12 - len(order))
+    return {"place": order.index(own) + 1, "texts": list(order), "rows": [row.as_json() for row in rows], **extra}
+
+
+def totals(teams: list[dict] | None) -> dict[str, int] | None:
+    return None if teams is None else {team["tag"]: team["points"] for team in teams}
+
+
+FIRST = {"A": 27, "B": 19, "C": 15, "D": 11, "E": 7, "F": 3}
+
+
 @pytest.mark.parametrize(
-    ("orders", "size", "coloured", "settles"),
+    ("orders", "size", "coloured", "expected"),
     [
-        ([PAIRS, SWAPPED, PAIRS[::-1]], None, False, True),
-        ([PAIRS, SWAPPED[:-1], SWAPPED[:-1]], None, False, True),  # someone disconnects
-        ([PAIRS, [*PAIRS[:-1], "Fred"]], 2, False, True),  # someone is replaced
-        ([PAIRS, [*PAIRS[1:-1], "Ann", "Toadette"], [*PAIRS[1:], "Ann"]], None, False, True),  # by a CPU, and comes back
-        ([["Ann", "Xan", "Bob", "Zed", *PAIRS[4:]], ["Ann", "Abe", "Bob", "Zed", *PAIRS[4:]]], 2, False, None),  # Xan adds their tag
-        ([PAIRS, ["Ann", *PAIRS[4:], "Bree", "Zed"]], None, False, True),  # Abe, Bob and Bea leave, and two join
-        ([PAIRS, ["Gus", "Gil", "Hal", "Hope", "Ian", "Ivy", "Jo", "Jim", "Ken", "Kay", "Lou", "Ann"]], None, False, True),
-        ([PAIRS, SWAPPED], FREE_FOR_ALL, False, False),
-        ([["Ann", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "Jo", "Kay", "Lou"]], None, False, False),
-        ([FOURS, FOURS[::-1]], None, True, True),
+        ([PAIRS, SWAPPED, PAIRS[::-1]], None, False, [
+            FIRST, {"A": 38, "D": 38, "B": 26, "E": 26, "C": 18, "F": 18}, {"D": 53, "E": 45, "F": 45, "A": 41, "B": 33, "C": 29},
+        ]),
+        ([PAIRS, SWAPPED[:-1], SWAPPED[:-1]], None, False, [  # someone disconnects
+            FIRST, {"A": 38, "D": 38, "B": 26, "E": 26, "C": 18, "F": 18}, {"D": 65, "A": 49, "E": 45, "B": 33, "F": 33, "C": 21},
+        ]),
+        # Someone is replaced.
+        ([PAIRS, [*PAIRS[:-1], "Fred"]], 2, False, [FIRST, {"A": 54, "B": 38, "C": 30, "D": 22, "E": 14, "F": 6}]),
+        ([PAIRS, [*PAIRS[1:-1], "Ann", "Toadette"], [*PAIRS[1:], "Ann"]], None, False, [  # by a CPU, and comes back
+            FIRST, {"A": 44, "B": 41, "C": 32, "D": 24, "E": 16, "F": 7}, {"B": 63, "A": 60, "C": 49, "D": 37, "E": 25, "F": 12},
+        ]),
+        # Xan adds their tag.
+        ([["Ann", "Xan", "Bob", "Zed", *PAIRS[4:]], ["Ann", "Abe", "Bob", "Zed", *PAIRS[4:]]], 2, False, [
+            None, {"A": 54, "#2": 38, "C": 30, "D": 22, "E": 14, "F": 6},
+        ]),
+        # Abe, Bob and Bea leave, and two join.
+        ([PAIRS, ["Ann", *PAIRS[4:], "Bree", "Zed"]], None, False, [FIRST, {"A": 44, "C": 37, "D": 28, "B": 23, "E": 20, "F": 12}]),
+        ([PAIRS, ["Gus", "Gil", "Hal", "Hope", "Ian", "Ivy", "Jo", "Jim", "Ken", "Kay", "Lou", "Ann"]], None, False, [
+            FIRST, {"G": 27, "H": 19, "I": 15, "J": 11, "K": 7, "#6": 3},
+        ]),
+        ([PAIRS, SWAPPED], FREE_FOR_ALL, False, [None, None]),
+        ([["Ann", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "Jo", "Kay", "Lou"]], None, False, [None]),
+        ([FOURS, FOURS[::-1]], None, True, [{"A": 33, "B": 27, "C": 22}, {"A": 55, "C": 55, "B": 54}]),
+        ([[*PAIRS[:-1], "Zed"]], None, False, [{**{tag: FIRST[tag] for tag in "ABCDE"}, "#6": 3}]),
+        ([["Ann", "abe", "bob", "Bea", *PAIRS[4:]]], None, False, [FIRST]),
     ],
-    ids=["pairs", "disconnected", "replaced", "cpu", "added tag", "two at once", "new room", "ffa picked", "ffa", "team colours"],
+    ids=[
+        "pairs", "disconnected", "replaced", "cpu", "added tag", "two at once", "new room", "ffa picked", "ffa", "team colours",
+        "two left over", "capitals and small letters",
+    ],
 )
-def test_the_page_scores_teams_like_the_pc_program(
-    orders: list[list[str]], size: int | None, coloured: bool, settles: bool | None
-) -> None:
-    names, races, expected = Names(), [], []
-    texts: list[str] = []
-    scores = TeamScores(lambda picture: texts.append(names.read(picture)) or texts[-1])
-    scores.team_size = size
-    for number, order in enumerate(orders, 1):
-        texts.clear()
-        rows = [names.row(name, COLOURS[name[0]] if coloured else None) for name in order]
-        rows += [ResultsRow(np.zeros((33, 156)), None)] * (12 - len(rows))
-        place = order.index("A1" if coloured else "Ann") + 1
-        scores.add_race([rows] * 3, place, number)
-        own = scores.players[scores._own].likely_tag
-        expected.append([{"tag": t, "points": p, "own": t == own} for t, p in scores.totals().items()] if scores.settled else None)
-        races.append({"place": place, "texts": [*texts], "rows": [picture(row) for row in rows]})
-
-    assert run_page(size, races) == expected
-    assert run_page(size, races, reload=True) == expected
-    # None means it's only clear after the last race.
-    assert [teams is not None for teams in expected] == ([settles] * len(orders) if settles is not None else [False] * (len(orders) - 1) + [True])
+@pytest.mark.parametrize("reload", [False, True])
+def test_adds_up_each_team(orders: list[list[str]], size: int | None, coloured: bool, expected: list, reload: bool) -> None:
+    names, own = Names(), "A1" if coloured else "Ann"
+    found = run_page(size, [race_of(names, order, own, coloured) for order in orders], reload)
+    assert [totals(teams) for teams in found] == expected
+    for teams in found:
+        if teams is not None:
+            assert [team["tag"] for team in teams if team["own"]] == ["A" if "A" in totals(teams) else "#6"]
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+@pytest.mark.parametrize("gone", [1, 2])
+def test_a_whole_mogi_adds_up_to_984_even_when_players_disconnect(gone: int) -> None:
+    """With two gone at once it's a point less for each race they miss: both still get 1."""
+    names, races = Names(), []
+    for race in range(1, 13):
+        order = PAIRS[race % 12 :] + PAIRS[: race % 12]
+        races.append(race_of(names, [name for name in order if race < 7 or name not in ("Bob", "Flo")[:gone]]))
+    assert sum(totals(run_page(None, races)[-1]).values()) == 984 - 6 * (gone - 1)
+
+
+def test_the_format_can_be_changed_and_players_moved() -> None:
+    names = Names()
+    # Picked the wrong one, so race 1 still counts.
+    assert totals(run_page(FREE_FOR_ALL, [race_of(names, PAIRS, format=2)])[0]) == FIRST
+    unclear = [*PAIRS[:9], "Abby", "Flo", "Fay"]  # three with A, and one with E
+    moved = run_page(None, [race_of(names, unclear), race_of(names, unclear), race_of(names, unclear, move=[9, "E"])])
+    assert [totals(teams) for teams in moved[:2]] == [None, None] and totals(moved[2])["E"] == (4 + 3) * 3
+
+
+@pytest.mark.skipif(not Path("C:/Windows/Fonts/YuGothB.ttc").exists(), reason="needs a Japanese font")
+@pytest.mark.parametrize("tags", ["あかさたなは", "アカサタナハ", "はばほぼまも", "ß★♪あカA", "シツソンノメ"])
+def test_tags_that_cannot_be_read_still_make_teams(tags: str) -> None:
+    font = ImageFont.truetype("C:/Windows/Fonts/YuGothB.ttc", 21)
+
+    def row(name: str) -> ResultsRow:
+        image = Image.new("L", (156, 33))
+        ImageDraw.Draw(image).text((2, 3), name, font=font, fill=255)
+        return ResultsRow(np.asarray(image) / 255, None)
+
+    rows = [row(tag + rest).as_json() for rest in ("Kyoko", "まりお") for tag in tags]
+    [teams] = run_page(None, [{"place": 1, "texts": [""] * 24, "rows": rows}])
+    assert sorted(totals(teams).values()) == sorted(a + b for a, b in zip([15, 12, 10, 9, 8, 7], [6, 5, 4, 3, 2, 1]))
+
+
+@pytest.mark.skipif(not (SAMPLES / "names.json").is_file(), reason="needs the game pictures, which aren't in the repo")
+@pytest.mark.parametrize(
+    ("mode", "prefix", "races"),
+    [("team colours", "team", "team_races.json"), ("tags only", "team", "team_races.json"), ("2v2", "pairs", "pairs_races.json"), ("free for all", "ffa", None)],
+)
+def test_recorded_scores_match_the_game(mode: str, prefix: str, races: str | None) -> None:
+    script = """
+import { readFileSync } from "node:fs";
+const { TeamScores } = await import(process.argv[1] + "team_scores.js");
+const { findPlace, readRows } = await import(process.argv[1] + "recognise.js");
+const { texts, counts, coloured } = %s, all = readFileSync(0), size = 1280 * 720 * 4;
+const scores = new TeamScores(async () => texts[scores.raceCount].shift()), out = [];
+let at = 0;
+for (const count of counts) {
+  const pictures = Array.from({ length: count }, () => all.subarray(at, at += size)), places = pictures.map((data) => findPlace(data));
+  const first = places.findIndex((place, i) => place && place === places[i - 1]), place = places[first];
+  const rows = pictures.slice(first, first + 3).filter((_, i) => places[first + i] === place).map(readRows);
+  if (!coloured) for (const row of rows.flat()) row.colour = null;
+  await scores.addRace(rows, place);
+  out.push({ place, teams: scores.teams(), players: scores.players.length });
+}
+console.log(JSON.stringify(out));"""
+    paths = [sorted(SAMPLES.glob(f"{prefix}{number:02d}_result_*")) for number in range(1, 13)]
+    frames = [sample_frame(path, 840, 20) for files in paths for path in files]
+    texts = json.loads((SAMPLES / "names.json").read_text(encoding="utf-8"))[mode]
+    setup = {"texts": texts, "counts": [len(files) for files in paths], "coloured": mode != "tags only"}
+    after = run_node(script % json.dumps(setup), rgba(frames))
+    assert after[-1]["players"] == 12
+    if races is None:
+        assert [race["teams"] for race in after] == [None] * 12
+        return
+    assert [race["place"] for race in after] == [place for _, place in json.loads((SAMPLES / races).read_text())]
+    if mode == "2v2":  # the Lounge table, with one player gone for the last race
+        assert [team["points"] for team in after[-1]["teams"]] == [182, 171, 170, 165, 155, 141]
+        return
+    # What the game showed. It started again from 0 after race 5, when the room was remade.
+    assert totals(after[0]["teams"]) == {"M": 21, "W": 26, "A": 27, "R": 8}
+    assert totals(after[1]["teams"]) == {"M": 52, "W": 39, "A": 45, "R": 28}
+    assert totals(after[4]["teams"]) == {"M": 104, "W": 107, "A": 99, "R": 100}
+    assert totals(after[11]["teams"]) == {"M": 104 + 118, "W": 107 + 169, "A": 99 + 139, "R": 100 + 148}
+
+
 def test_the_page_names_a_team_once_its_tag_can_be_read() -> None:
     names = Names()
-    rows = [picture(names.row(name)) for name in PAIRS]
+    rows = [names.row(name).as_json() for name in PAIRS]
     # The first race reads the "A" team as two different letters.
     races = [{"place": 1, "texts": texts, "rows": rows} for texts in (["Qnn", "4be", *PAIRS[2:]], PAIRS, PAIRS)]
     assert [teams[0]["tag"] for teams in run_page(None, races)] == ["#1", "#1", "A"]
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node.js")
 def test_the_page_can_name_a_team_after_a_japanese_tag() -> None:
     names = Names()
-    rows = [picture(names.row(name)) for name in PAIRS]
+    rows = [names.row(name).as_json() for name in PAIRS]
     texts = ["\u3046\u306b", "\u3046\u307f", *PAIRS[2:]]
     races = [{"place": 1, "texts": texts, "rows": rows}] * 2
     assert run_page(None, races)[-1][0]["tag"] == "\u3046"
@@ -121,13 +200,12 @@ def test_the_page_can_name_a_team_after_a_japanese_tag() -> None:
 
 def test_a_japanese_tag_counts_when_its_marks_are_missed() -> None:
     names = Names()
-    rows = [picture(names.row(name)) for name in PAIRS]
+    rows = [names.row(name).as_json() for name in PAIRS]
     texts = ["\u3053\u307e", "\u3054\u307e", *PAIRS[2:]]
     races = [{"place": 1, "texts": texts, "rows": rows}] * 2
     assert run_page(None, races)[-1][0]["tag"] == "\u3054"
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node.js")
 @pytest.mark.parametrize("reload", [False, True])
 def test_a_free_for_all_shows_every_player(reload: bool) -> None:
     """Someone who disconnects and comes back keeps the points the game took from them."""
@@ -135,8 +213,8 @@ def test_a_free_for_all_shows_every_player(reload: bool) -> None:
     people = ["Ann", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "Jo", "Kay", "Lou"]
     races = []
     for order in (people, [name for name in people if name != "Cat"], people[::-1]):
-        rows = [names.row(name) for name in order] + [ResultsRow(np.zeros((33, 156)), None)] * (12 - len(order))
-        races.append({"place": order.index("Ann") + 1, "texts": list(order), "rows": [picture(row) for row in rows]})
+        rows = [names.row(name) for name in order] + [EMPTY_ROW] * (12 - len(order))
+        races.append({"place": order.index("Ann") + 1, "texts": list(order), "rows": [row.as_json() for row in rows]})
     last = run_page(FREE_FOR_ALL, races, reload, players=True)[-1]
     points = {people[player["index"]]: player["points"] for player in last}
     assert len(last) == 12 and points["Cat"] == 10 + 1 + 3 and points["Ann"] == 15 + 15 + 1
@@ -151,8 +229,8 @@ def play_free_for_all(orders: list[list[str]], reload: bool, size: int | None = 
     """What the page has after each race. `last` is added to the last one."""
     names, races = Names(), []
     for order in orders:
-        rows = [names.row(name) for name in order] + [ResultsRow(np.zeros((33, 156)), None)] * (12 - len(order))
-        races.append({"place": order.index("Ann") + 1, "texts": list(order), "rows": [picture(row) for row in rows]})
+        rows = [names.row(name) for name in order] + [EMPTY_ROW] * (12 - len(order))
+        races.append({"place": order.index("Ann") + 1, "texts": list(order), "rows": [row.as_json() for row in rows]})
     races[-1].update(last)
     return run_page(size, races, reload, players=True)
 
@@ -161,7 +239,6 @@ def points_of(players: list[dict]) -> dict[str, int]:
     return {PEOPLE[player["index"]]: player["points"] for player in players}
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node.js")
 @pytest.mark.parametrize("reload", [False, True])
 @pytest.mark.parametrize("size", [FREE_FOR_ALL, None])
 def test_a_cpu_scores_for_the_player_it_replaced(size: int | None, reload: bool) -> None:
@@ -172,7 +249,6 @@ def test_a_cpu_scores_for_the_player_it_replaced(size: int | None, reload: bool)
     assert sum(points_of(out[-1]).values()) == 5 * 82
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node.js")
 @pytest.mark.parametrize("reload", [False, True])
 def test_asks_who_was_replaced_when_two_leave_at_once(reload: bool) -> None:
     ten = [name for name in PEOPLE if name not in ("Cat", "Dan")]
@@ -188,7 +264,6 @@ def test_asks_who_was_replaced_when_two_leave_at_once(reload: bool) -> None:
     assert (answered["Cat"], answered["Dan"]) == (10 + 2 + 15, 9 + 30 + 1)
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node.js")
 def test_whoever_left_first_is_replaced_first() -> None:
     no_cat = [name for name in PEOPLE if name != "Cat"]
     both = [name for name in no_cat if name != "Dan"]
@@ -197,7 +272,6 @@ def test_whoever_left_first_is_replaced_first() -> None:
     assert play_free_for_all([PEOPLE, no_cat, [*both, "Toadette"]], False, asks=True)[-1] == []
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node.js")
 @pytest.mark.parametrize("reload", [False, True])
 @pytest.mark.parametrize("bad", [0, 1, 2])
 def test_a_deleted_race_is_taken_out(bad: int, reload: bool) -> None:
@@ -205,8 +279,8 @@ def test_a_deleted_race_is_taken_out(bad: int, reload: bool) -> None:
     names = Names()
 
     def race(order: list[str]) -> dict:
-        rows = [names.row(name) for name in order] + [ResultsRow(np.zeros((33, 156)), None)] * (12 - len(order))
-        return {"place": order.index("Ann") + 1, "texts": list(order), "rows": [picture(row) for row in rows]}
+        rows = [names.row(name) for name in order] + [EMPTY_ROW] * (12 - len(order))
+        return {"place": order.index("Ann") + 1, "texts": list(order), "rows": [row.as_json() for row in rows]}
 
     orders = [PAIRS, SWAPPED, PAIRS[::-1]]
     kept = [race(order) for order in orders]
@@ -222,7 +296,6 @@ def test_a_deleted_race_is_taken_out(bad: int, reload: bool) -> None:
 TWINS = ["Ann", "Bob", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "Jo", "Kay"]
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node.js")
 @pytest.mark.parametrize(
     ("before", "expected"),
     [
@@ -245,12 +318,12 @@ TWINS = ["Ann", "Bob", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "
 )
 def test_the_page_tells_the_same_names_apart_by_their_totals(before: tuple[int | None, int], expected: list[int]) -> None:
     names = Names()
-    first = [{**picture(names.row(name)), "before": 0} for name in TWINS]
+    first = [{**names.row(name).as_json(), "before": 0} for name in TWINS]
     order = ["Bob", "Ann", "Bob", *TWINS[3:]]
     points = [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
     added = before == (25, 22)
     totals = [before[0], 15 + (12 if added else 0), before[1], *(p * (2 if added else 1) for p in points[3:])]
-    second = [{**picture(names.row(name)), "before": total} for name, total in zip(order, totals)]
+    second = [{**names.row(name).as_json(), "before": total} for name, total in zip(order, totals)]
     races = [{"place": 1, "texts": TWINS, "rows": first}, {"place": 2, "texts": order, "rows": second}]
     for reload in (False, True):
         scores = {player["index"]: player["points"] for player in run_page(FREE_FOR_ALL, races, reload, players=True)[-1]}

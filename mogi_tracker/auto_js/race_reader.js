@@ -3,7 +3,7 @@ import { createNumberReader, createTrackReader } from "./track_reader.js";
 import { isTrackSpot } from "./recognise.js";
 import { findStart } from "./routes.js";
 
-// The same rule as auto_mode/races.py: enough reads that agree, and at least twice as many as for anything else.
+// Enough reads that agree, and at least twice as many as for anything else.
 const READS_NEEDED = 3;
 // The map stays up for about 10 seconds. A sighting this long after the last one is a new map.
 const SAME_MAP_MS = 30000;

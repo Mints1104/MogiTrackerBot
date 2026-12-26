@@ -11,7 +11,7 @@ const RESULTS_PICTURES = 3;
 const canvas = new OffscreenCanvas(1280, 720);
 const context = canvas.getContext("2d", { willReadFrequently: true });
 let last = -Infinity, lastSpots = [];
-// Between a map and its result, as in auto_mode/races.py. True at first, so a results screen from the gallery works too.
+// Between a map and its result. True at first, so a results screen from the gallery works too.
 // The page says when there's a new map, since only its name tells it from other dark pictures.
 let racing = true, place = null, reads = 0, extraRows = 0;
 // No race is over this soon after its map shows up, which stays for about 10 seconds. Before the countdown the camera

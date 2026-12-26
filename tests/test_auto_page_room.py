@@ -8,17 +8,15 @@ import random
 import shutil
 import subprocess
 from collections import Counter
-from pathlib import Path
 from typing import Any
 
 import pytest
 
 from mogi_tracker.dashboard import AUTO_JS
 from mogi_tracker.points import POINTS_BY_GAMEMODE
-from tests.test_auto_mode_teams import Names
+from tests.auto_mode_helpers import SAMPLES, Names
 
 NODE = shutil.which("node")
-SAMPLES = Path(__file__).parent.parent / "auto_mode" / "samples"
 pytestmark = pytest.mark.skipif(NODE is None, reason="needs Node.js")
 SCRIPT = """
 import { readFileSync } from "node:fs";

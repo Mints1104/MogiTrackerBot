@@ -28,8 +28,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/dashboard.py` — the web dashboard on the overlay server under `/dashboard`: Discord OAuth login
   (`identify` scope, sessions in `web_sessions`), and a JSON API (`/dashboard/api/*`) over the stats queries.
   `dashboard_page.py` holds its HTML/JS. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
-- `mogi_tracker/auto_races.py` — takes races from auto mode at `/auto/race` on the overlay server; the bot saves and posts
-  them (`MogiTrackerBot.add_auto_race`).
+- `mogi_tracker/auto_races.py` — checks what the Auto mode page sends. The bot saves and posts its races (`MogiTrackerBot.add_auto_race`).
 - `mogi_tracker/auto_js/` — the dashboard's Auto mode page (`/dashboard#auto`): reads OBS's virtual camera in Chrome, Edge
   or Firefox (which needs a hidden video, see `sendPicture`). `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p),
   `report.js` and `lounge_table.js` are "Report a problem" and the Lounge table, and
@@ -41,10 +40,6 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/config.py` — settings from `.env` (`DISCORD_TOKEN`, `DATABASE_PATH`, `COMMAND_GUILD_ID`,
   `LOG_LEVEL`, `OVERLAY_PORT` / `OVERLAY_PUBLIC_URL` / `OVERLAY_ICONS_DIR`, and the dashboard's
   `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `ADMIN_USER_IDS` / `AUTO_TESTER_IDS` / `AUTO_MODE_PUBLIC`).
-- `auto_mode/` — auto mode, a separate program for the user's PC (`python -m auto_mode.watch`): reads the track and place
-  from OBS (12p, 1080p, English) and prints each race, plus team scores worked out from name tags (`teams.py`). With a
-  `BOT_KEY` it sends each race to the bot (`sender.py`). `auto_mode/samples/` holds
-  cut-down game pictures for its tests: like the icons, never commit them (the tests skip without them).
 - `scripts/fetch_track_icons.py` — downloads the course icons from Super Mario Wiki into `overlay_icons/`.
 - `scripts/backup_db.py` — consistent SQLite backup (backup API) with pruning; run daily by cron on the VM.
 - `scripts/pull_backups.ps1` — downloads the VM's backups to the user's PC; run daily by Windows Task Scheduler.
@@ -55,7 +50,8 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   (`check_hardening.sh`).
 - `site/` — mogitracker.com: `index.html` (landing page, with a static copy of the HUD overlay), `docs/index.html`
   (user docs) and the shared `style.css`. Preview with `site-preview` in `.claude/launch.json`.
-- `tests/` — pytest; DB tests use a fresh SQLite file per test.
+- `tests/` — pytest; DB tests use a fresh SQLite file per test. The Auto mode page's scripts are tested with Node.js, partly on cut-down
+  game pictures in `tests/samples/`: like the icons, never commit them (those tests skip without them).
 
 ## Commands
 
@@ -174,25 +170,22 @@ same messages, each with its own database.
   control; only its SHA-256 is stored. Every API query must be scoped to the session's `user_id`,
   except the admin page's. Requests that change data must also call `require_own_page` (Origin check). Mogi edits go
   through `edit_mogi`, which checks the owner and allows active mogis too (the Auto mode page's Edit buttons). The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
-- Auto mode: each user's key (`auto_keys`, only its hash stored, for the PC program; the dashboard no longer shows them, but `/dashboard/api/auto_key` still works) is the only access control on
-  `/auto/*`, so those routes may only add races to that user's own active mogi. Only admins can make one so far. Races it
+- Auto mode: the page sends races to `/dashboard/api/auto/race` with the login session, so its routes may only touch that user's own active mogi. Races it
   added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
   within 10 minutes correct it. They're posted in the mogi's `channel_id`. It's private for now, so it isn't in
   `HELP_COMMANDS`, the README or the docs.
 - Who can use auto mode: `OverlaySettings.can_use_auto_mode`, the admins plus `AUTO_TESTER_IDS`, until `AUTO_MODE_PUBLIC=true` opens it to
   everyone. That also turns on `/auto_mode`, its line in `/overlay`, a one-time message after race 12 and the menu's "New" label
   (`MogiTrackerBot.auto_mode_on`). The docs need an `#auto-mode` section first. Testers get only the Auto mode
-  page and team scores, so its routes use `require_auto_user`, and everything else for admins (keys too) `require_admin`.
-- The Auto mode page sends races to `/dashboard/api/auto/race` with the login session, so it needs no key. Its reading
-  rules are copies of `auto_mode/`'s, and its track and route lists are checked by `tests/test_auto_page.py`: change both
-  together. It loads tesseract.js from jsDelivr with pinned hashes (`track_reader.js`), which must be redone when the
+  page and team scores, so its routes use `require_auto_user`, and everything else for admins `require_admin`.
+- Its track and route lists are checked by `tests/test_auto_page.py`. It loads tesseract.js from jsDelivr with pinned hashes (`track_reader.js`), which must be redone when the
   version changes.
 - Routes (`routes.js`): the map only names the finish, so the start comes from where that name is. The name is below its track when
   the road comes from above, and the map is zoomed to fit the route. If two starts fit, the page asks, and `/dashboard/api/auto/unclear_route` keeps
   where the name was in `error_log`. `tests/test_auto_page_routes.py` has the real maps.
 - Before race 1 is saved, players can open the map themselves, and it names whatever they point at. So until then
-  (`beforeRace1`), a new name replaces the last one and nothing counts as a missed race. The PC program doesn't do this.
-- A race's results only count when at least 8 of the 12 totals can be read (`hasTotals`, page only), because scenery can look like the
+  (`beforeRace1`), a new name replaces the last one and nothing counts as a missed race.
+- A race's results only count when at least 8 of the 12 totals can be read (`hasTotals`), because scenery can look like the
   player's yellow row.
 - Names on the results are read by PaddleOCR in `name_worker.js` (28 MB from jsDelivr and Hugging Face, also pinned, kept in
   the browser's Cache Storage), because it knows Japanese. `track_reader.js` falls back to Tesseract if it can't be used.
@@ -201,14 +194,13 @@ same messages, each with its own database.
 - Team scores come from the Auto mode page as tags and points only: players' names must never be sent. They're
   kept in `team_scores` and shown by the overlay (`OverlayLook.teams`: off, compact, or full in its own `?teams` source).
   Without teams the page lists every player's points instead (`playerScores`), which are never sent.
-  The overlay hides them once they're over a race behind. `team_scores.js` is a port of `auto_mode/teams.py`, checked by
-  `tests/test_auto_page_teams.py` (needs Node.js): change both together. The customise page only offers them to
+  The overlay hides them once they're over a race behind. The customise page only offers them to
   auto mode users.
 - In 12p, once all 12 players are known, a new name takes over the spot (and points) of whoever is missing: a CPU, a substitute
-  or a rename (`seatNewcomers`). If two could have been replaced, the page asks (`openSwaps`); the PC program just guesses.
-- Players with the same name in 12p are told apart by their totals on the results (`splitSameNames`, page only). Someone who
+  or a rename (`seatNewcomers`). If two could have been replaced, the page asks (`openSwaps`).
+- Players with the same name in 12p are told apart by their totals on the results (`splitSameNames`). Someone who
   comes back starts from 0 on the screen, so they're whoever is left over. If that isn't clear, it goes by the names.
-- 24p team scores (`room_scores.js`, page only) come from all 24 totals on the map before each race and on the final screen, read by
+- 24p team scores (`room_scores.js`) come from all 24 totals on the map before each race and on the final screen, read by
   `standings.js`. Until those show, the latest race's points come from its results (`addRaceList`), which the game scrolls through
   for about 1.5 seconds, just before the player's own result shows. If it isn't clear what everyone got, the scores wait for the map,
   and the map always wins. Every race gives 144

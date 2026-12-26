@@ -10,9 +10,9 @@ from typing import Any
 import pytest
 
 from mogi_tracker.dashboard import AUTO_JS
+from tests.auto_mode_helpers import SAMPLES
 
 NODE = shutil.which("node")
-SAMPLES = Path(__file__).parent.parent / "auto_mode" / "samples"
 pytestmark = pytest.mark.skipif(NODE is None, reason="needs Node.js")
 # Where each name was in the user's own mogis, on a 1280x720 picture.
 SEEN = [

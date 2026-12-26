@@ -578,24 +578,6 @@ def add_dashboard_routes(
             raise web.HTTPNotFound()
         return session
 
-    async def auto_key(request: web.Request) -> web.Response:
-        session = require_admin(request)
-        created = db.get_auto_key_created(session.user_id)
-        if created is not None:
-            created = datetime.fromisoformat(created).astimezone(user_tz(db, session.user_id)).strftime("%Y-%m-%d")
-        return web.json_response({"created": created}, headers=NO_STORE)
-
-    async def make_auto_key(request: web.Request) -> web.Response:
-        session = require_admin(request)
-        require_own_page(request)
-        return web.json_response({"key": db.create_auto_key(session.user_id)}, headers=NO_STORE)
-
-    async def delete_auto_key(request: web.Request) -> web.Response:
-        session = require_admin(request)
-        require_own_page(request)
-        db.delete_auto_key(session.user_id)
-        return web.json_response({"created": None}, headers=NO_STORE)
-
     async def auto_file(request: web.Request) -> web.Response:
         """The Auto mode page's scripts."""
         path = AUTO_JS / f"{request.match_info['name']}.js"
@@ -685,9 +667,6 @@ def add_dashboard_routes(
         app.router.add_get(f"{COOKIE_PATH}/admin", admin_page)
         app.router.add_get(f"{COOKIE_PATH}/api/admin", admin_api)
         app.router.add_get(COOKIE_PATH + "/api/admin/report/{report_id:[0-9]{1,18}}/{kind:map|result}.jpg", report_picture)
-        app.router.add_get(f"{COOKIE_PATH}/api/auto_key", auto_key)
-        app.router.add_post(f"{COOKIE_PATH}/api/auto_key", make_auto_key)
-        app.router.add_delete(f"{COOKIE_PATH}/api/auto_key", delete_auto_key)
     if settings.auto_mode_enabled:
         app.router.add_get(COOKIE_PATH + "/auto/{name:[a-z_]+}.js", auto_file)
         app.router.add_get(f"{COOKIE_PATH}/api/auto/mogi", auto_mogi)

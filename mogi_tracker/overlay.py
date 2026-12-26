@@ -7,7 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
-from mogi_tracker.auto_races import OnAutoRace, add_auto_routes
+from mogi_tracker.auto_races import OnAutoRace
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.customise import CUSTOMISE_PAGE
 from mogi_tracker.admin import AdminSource
@@ -107,7 +107,7 @@ def create_overlay_app(
     on_auto_race: OnAutoRace | None = None,
 ) -> web.Application:
     """The overlay's web server. With `dashboard` (settings that have Discord OAuth credentials), it
-    also serves the web dashboard under /dashboard. With `on_auto_race`, it takes races from auto mode."""
+    also serves the web dashboard under /dashboard. With `on_auto_race`, its Auto mode page can add races."""
     icons = Path(icons_dir)
     no_store = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"}
 
@@ -160,8 +160,6 @@ def create_overlay_app(
     app.router.add_put("/overlay/{token}/settings", save_settings)
     if dashboard is not None and dashboard.dashboard_enabled:
         add_dashboard_routes(app, db, dashboard, admin_source=admin_source, on_auto_race=on_auto_race)
-    if on_auto_race is not None:
-        add_auto_routes(app, db, on_auto_race)
     return app
 
 

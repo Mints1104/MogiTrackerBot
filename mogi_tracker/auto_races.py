@@ -1,8 +1,5 @@
-"""Races sent by auto mode, to the overlay's web server: from the dashboard's Auto mode page (mogi_tracker/auto_js/), or
-from the program on the player's PC (auto_mode/), to /auto/race.
-
-Each request from the program carries the player's key, made on the dashboard. The key is the only access control, so it can only add
-races to their own current mogi. The bot saves the race and posts it in Discord (`MogiTrackerBot.add_auto_race`)."""
+"""Checks what the dashboard's Auto mode page (mogi_tracker/auto_js/) sends: races, team scores and problem reports. The bot
+saves each race and posts it in Discord (`MogiTrackerBot.add_auto_race`)."""
 from __future__ import annotations
 
 import base64
@@ -10,14 +7,10 @@ import re
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from aiohttp import web
-
-from mogi_tracker.database import MAX_MOGI_RACES, TRACK_SEED, Database
+from mogi_tracker.database import MAX_MOGI_RACES, TRACK_SEED
 from mogi_tracker.points import POINTS_BY_GAMEMODE
 from mogi_tracker.routes import is_valid_route, route_abbr, split_route
 
-# For races that don't say, which are from the PC program. It only reads 12p.
-DEFAULT_GAMEMODE = 12
 MAX_TEAMS = 12
 MAX_TAG_LENGTH = 8
 # The same as PROBLEMS in auto_js/report.js.
@@ -27,7 +20,6 @@ MAX_PICTURE_BYTES = 350_000
 AUTO_RACE = "auto:race"
 RACE_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 MAX_AGE_SECONDS = 24 * 3600
-NO_STORE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"}
 TRACK_ABBRS = {name: abbr for abbr, name in TRACK_SEED}
 
 
@@ -65,7 +57,7 @@ def parse_auto_race(body: Any) -> AutoRace:
     if not isinstance(body, dict):
         raise ValueError("expected an object")
     race_id, placement = body.get("id"), body.get("placement")
-    gamemode = body.get("gamemode", DEFAULT_GAMEMODE)
+    gamemode = body.get("gamemode")
     track_abbr = _course_abbr(body.get("track"))
     if not isinstance(race_id, str) or not RACE_ID_PATTERN.fullmatch(race_id):
         raise ValueError("id must be 32 hex digits")
@@ -159,31 +151,3 @@ def parse_team_scores(body: Any) -> tuple[int, int, list[dict[str, Any]] | None]
     if sum(team["own"] for team in checked) != 1:
         raise ValueError("one team must be the player's own")
     return mogi_id, races, sorted(checked, key=lambda team: -team["points"])
-
-
-def add_auto_routes(app: web.Application, db: Database, on_race: OnAutoRace) -> None:
-    def require_user(request: web.Request) -> int:
-        scheme, _, key = request.headers.get("Authorization", "").partition(" ")
-        user_id = db.get_auto_key_user(key) if scheme == "Bearer" and key else None
-        if user_id is None:
-            raise web.HTTPUnauthorized(headers=NO_STORE)
-        return user_id
-
-    async def check(request: web.Request) -> web.Response:
-        """Lets auto mode say straight away whether its key works and a mogi is running."""
-        active = db.get_active_mogi(0, require_user(request))
-        mogi = None
-        if active is not None:
-            mogi = {"gamemode": active.gamemode, "races": len(db.list_entries(active.mogi_id))}
-        return web.json_response({"mogi": mogi}, headers=NO_STORE)
-
-    async def race(request: web.Request) -> web.Response:
-        user_id = require_user(request)
-        try:
-            parsed = parse_auto_race(await request.json())
-        except (ValueError, LookupError, RecursionError) as error:  # malformed JSON, unknown charset, absurd nesting
-            raise web.HTTPBadRequest(text=str(error))
-        return web.json_response(await on_race(user_id, parsed), headers=NO_STORE)
-
-    app.router.add_get("/auto/check", check)
-    app.router.add_post("/auto/race", race)

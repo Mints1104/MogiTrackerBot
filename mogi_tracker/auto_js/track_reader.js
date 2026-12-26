@@ -1,4 +1,4 @@
-// Turns the map's label into a track's name. The clean-up and matching are from auto_mode/recognise.py.
+// Turns the map's label into a track's name.
 import { NAME } from "./recognise.js";
 import { SNES_COURSES, TRACK_NAMES, UK_NAMES } from "./tracks.js";
 

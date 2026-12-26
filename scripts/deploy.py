@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PATTERNS = ["bot.py", "mogi_tracker/*.py", "mogi_tracker/auto_js/*.js", "requirements.txt"]
 TEST_TEMP = ROOT / ".pytest_tmp"
 # These take about as long as half of the others together, so each runs on its own.
-SLOW_TESTS = ["test_auto_mode.py", "test_auto_mode_teams.py"]
+SLOW_TESTS = ["test_auto_page_reading.py", "test_auto_page_teams.py"]
 
 # Exits 3 if the bot is busy, 1 if the new version was rolled back. $1 app folder, $2 service,
 # $3 "busy-ok" or "check-busy", $4 uploaded tar, then the files in it.

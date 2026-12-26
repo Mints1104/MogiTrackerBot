@@ -371,12 +371,6 @@ class Database:
                     last_at TEXT NOT NULL
                 );
 
-                CREATE TABLE IF NOT EXISTS auto_keys (
-                    user_id TEXT PRIMARY KEY,
-                    key_hash TEXT NOT NULL UNIQUE,
-                    created_at TEXT NOT NULL
-                );
-
                 -- "Report a problem" on the Auto mode page. The pictures are JPEGs.
                 CREATE TABLE IF NOT EXISTS auto_reports (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -668,36 +662,6 @@ class Database:
                 (str(user_id),),
             ).fetchone()
         return _mogi_record(row)
-
-    def create_auto_key(self, user_id: int) -> str:
-        """Make the user's auto mode key, replacing any earlier one. Only its hash is stored, so this is the only
-        time it can be shown."""
-        key = secrets.token_urlsafe(32)
-        with self.connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO auto_keys (user_id, key_hash, created_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET key_hash = excluded.key_hash, created_at = excluded.created_at
-                """,
-                (str(user_id), _token_hash(key), _utc_now()),
-            )
-        return key
-
-    def get_auto_key_created(self, user_id: int) -> str | None:
-        """When the user's auto mode key was made (ISO, UTC), or None if they have none."""
-        with self.connect() as conn:
-            row = conn.execute("SELECT created_at FROM auto_keys WHERE user_id = ?", (str(user_id),)).fetchone()
-        return None if row is None else row["created_at"]
-
-    def get_auto_key_user(self, key: str) -> int | None:
-        with self.connect() as conn:
-            row = conn.execute("SELECT user_id FROM auto_keys WHERE key_hash = ?", (_token_hash(key),)).fetchone()
-        return None if row is None else int(row["user_id"])
-
-    def delete_auto_key(self, user_id: int) -> None:
-        with self.connect() as conn:
-            conn.execute("DELETE FROM auto_keys WHERE user_id = ?", (str(user_id),))
 
     def get_mogi_place(self, mogi_id: int) -> tuple[int, int | None]:
         """The server (DM_GUILD_ID in DMs) and channel a mogi was started in. Mogis from before channels were saved

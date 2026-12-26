@@ -3,7 +3,7 @@
 /.pytest_tmp/
 /overlay_icons/
 /auto_mode/settings.env
-/auto_mode/samples/
+/tests/samples/
 /auto_mode/unsure/
 /data/
 __pycache__/

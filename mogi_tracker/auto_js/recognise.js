@@ -1,17 +1,24 @@
-// The reading rules from auto_mode/recognise.py, for the browser. A picture is 1280x720 RGBA, as canvas gives it.
-// Keep the numbers the same as there: they're explained in that file. Places below 12th, routes and 24p totals (standings.js) are only here so far.
+// Finds the player's place, the map's names and everyone's row in pictures of the game. A picture is 1280x720 RGBA, as canvas gives it.
 const WIDTH = 1280;
+// The results list: where its first row is, and the gap between rows. ROW_TOLERANCE is how far, in rows, the yellow bar may be from
+// a row's exact spot. Anything further is the list still moving, or something else that's yellow.
 export const FIRST_ROW_Y = 52;
 const ROW_HEIGHT = 51.4, ROW_TOLERANCE = 0.12;
+// The columns with the names, the plain part of each row, and the totals.
 const NAMES = [850, 1006], PLAIN = [1050, 1084], TOTALS = [1172, 1214];
+// In team events every row has its team's colour, so yellow can be a whole team. The player's row is the only one with its name
+// and total in white. These are the hues in degrees. Red goes past 360 and starts again at 0.
 const TEAM_HUES = { Red: [350, 374], Yellow: [30, 52], Green: [150, 175], Blue: [208, 232] };
+// The fewest rows that count as a team event's results, as players who left have none, and the fewest with a white total around the
+// player's yellow one. At most 3 have looked like that during a race, and results had 10 or more.
 const TEAM_ROWS_NEEDED = 8, SCORES_NEEDED = 5;
 // In 24p, a player who's 13th or lower gets an extra row under the first 12, with their real place on it.
 export const EXTRA_ROW = 13;
 export const EXTRA_ROW_NUMBER = { left: 735, top: 650, width: 65, height: 38 };
+// Where the map's label can be. It's higher for Rainbow Road, whose icon is very tall.
 export const LABEL = { tops: [236, 212], height: 28, left: 840, right: 1172 };
 
-// Python rounds halves to the nearest even number.
+// Halves go to the nearest even number.
 function round(value) {
   const whole = Math.floor(value);
   return value - whole === 0.5 ? whole + (whole % 2) : Math.round(value);
@@ -43,6 +50,7 @@ function findTeamPlace(data) {
     if (hasDarkLetters(data, top, bottom)) named++;
     if (whiteShare(data, top, bottom, TOTALS) > 0.04 && whiteShare(data, top, bottom, NAMES) > 0.015) own.push(place);
   }
+  // A plain wall can look like rows of one colour, with the mini-map as the white text. It has no second team, and no other names.
   if (own.length !== 1 || colours.length < TEAM_ROWS_NEEDED || new Set(colours).size < 2 || named < TEAM_ROWS_NEEDED - 2) return null;
   return own[0];
 }

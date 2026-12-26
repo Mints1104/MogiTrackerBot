@@ -13,8 +13,6 @@ from unittest.mock import AsyncMock
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from auto_mode.recognise import SNES_COURSES
-from auto_mode.watch import UK_NAMES
 from mogi_tracker.auto_races import REPORT_PROBLEMS, AutoRace
 from mogi_tracker.dashboard import AUTO_JS, DiscordUser, add_dashboard_routes
 from mogi_tracker.database import MAX_AUTO_REPORTS, MAX_DAILY_REPORTS, TRACK_SEED, Database
@@ -107,9 +105,8 @@ def test_testers_get_auto_mode_but_nothing_else_of_the_admins(tmp_path: Path) ->
         assert (await client.get("/dashboard/api/auto/mogi")).status == 200
         race = {**RACE, "finished_ago": 0, "started_ago": 0}
         assert (await client.post("/dashboard/api/auto/race", json=race, headers=page)).status == 200
-        for path in ("/dashboard/admin", "/dashboard/api/admin", "/dashboard/api/auto_key"):
+        for path in ("/dashboard/admin", "/dashboard/api/admin"):
             assert (await client.get(path)).status == 404
-        assert (await client.post("/dashboard/api/auto_key", headers=page)).status == 404
 
     async def not_on_the_list(client: TestClient, page: dict[str, str]) -> None:
         await log_in(client)
@@ -128,7 +125,7 @@ def test_going_public_opens_auto_mode_but_not_the_admin_pages(tmp_path: Path) ->
         me = await (await client.get("/dashboard/api/me")).json()
         assert (me["admin"], me["auto"], me["auto_public"]) == (False, True, True)
         assert (await client.get("/dashboard/api/auto/mogi")).status == 200
-        for path in ("/dashboard/admin", "/dashboard/api/admin", "/dashboard/api/auto_key"):
+        for path in ("/dashboard/admin", "/dashboard/api/admin"):
             assert (await client.get(path)).status == 404
 
     run(db, scenario, admin=OTHER, public=True)
@@ -280,8 +277,8 @@ def js_value(file: str, name: str) -> Any:
 
 def test_the_scripts_know_every_track_and_route() -> None:
     assert set(js_value("tracks.js", "TRACK_NAMES")) == set(NAMES.values())
-    assert js_value("tracks.js", "UK_NAMES") == UK_NAMES
-    assert js_value("tracks.js", "SNES_COURSES") == list(SNES_COURSES)
+    assert set(js_value("tracks.js", "UK_NAMES").values()) <= set(NAMES.values())
+    assert all(any(name.startswith(course) for name in NAMES.values()) for course in js_value("tracks.js", "SNES_COURSES"))
     routes = {NAMES[end]: {NAMES[start] for start in starts} for end, starts in ROUTES_BY_DESTINATION.items()}
     assert {end: set(starts) for end, starts in js_value("routes.js", "STARTS").items()} == routes
     assert set(js_value("routes.js", "SPOTS")) == {name for end, starts in routes.items() for name in {end, *starts}}
