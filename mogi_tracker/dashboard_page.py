@@ -87,8 +87,9 @@ a.row:hover span { text-decoration: underline; }
 .dist div { flex: 1; background: var(--accent); border-radius: 3px 3px 0 0; opacity: .85; min-height: 1px; }
 .distl { display: flex; gap: 4px; color: var(--muted); font-size: 11px; }
 .distl span { flex: 1; text-align: center; }
-.chart { display: block; width: 100%; overflow: visible; }
-.chart text { fill: var(--muted); font-size: 11px; }
+.chart { position: relative; padding-left: 30px; }
+.chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.chart span { position: absolute; left: 0; width: 24px; text-align: right; color: var(--muted); font-size: 11px; line-height: 1; transform: translateY(-50%); }
 .empty { color: var(--muted); padding: 24px 0; }
 
 table { width: 100%; border-collapse: collapse; font-size: 15px; }
@@ -234,6 +235,21 @@ dialog .danger { background: #da373c; color: #fff; }
   .folded .me { justify-content: center; padding-inline: 0; }
   .folded main { max-width: 1276px; }
 }
+/* Big screens. Tracks, Routes and Mogis stay narrow, because wider tables would only have bigger gaps. */
+@media (min-width: 1700px) {
+  main:has(.lists), main:has(#auto-teams:not(:empty)) { max-width: 1720px; }
+  .lists { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); column-gap: 12px; }
+  .lists > :only-child { grid-column: 1 / -1; }
+  .lists .practice :is(th, td) { padding: 7px 8px; font-size: 14px; white-space: nowrap; }
+  .lists .practice h2 { margin-bottom: 0; }
+  /* Auto mode: the races on the left, and the scores and Lounge table on the right. */
+  .automode:has(> #auto-teams:not(:empty)) { display: grid; grid-template-columns: minmax(0, 1fr) 460px; grid-template-rows: repeat(4, auto) 1fr auto; column-gap: 12px; align-items: start; }
+  .automode > div { grid-column: 1 / -1; min-width: 0; }
+  .automode > #auto-main { grid-area: 4 / 1 / 6 / 2; }
+  .automode > #auto-teams { grid-area: 4 / 2; }
+  .automode > #auto-table { grid-area: 5 / 2; }
+  .automode .teamscores table { width: 100%; }
+}
 @media (max-width: 760px) {
   .app { display: block; }
   .head { flex: 1; padding: 0; }
@@ -378,14 +394,18 @@ function showLogin() {
 
 // A line chart as SVG. `values` are numbers; `lo`/`hi` the y range; `invert` puts lo at the top.
 function lineChart(values, { lo, hi, invert = false, height = 180, labels = [] }) {
-  const width = 600, padL = 30, padR = 6, padT = 8, padB = 8;
+  const width = 600, padX = 6, padY = 8;
   const span = hi - lo || 1;
-  const x = (i) => padL + (values.length < 2 ? (width - padL - padR) / 2 : (i * (width - padL - padR)) / (values.length - 1));
-  const y = (v) => { const t = (v - lo) / span; return padT + (invert ? t : 1 - t) * (height - padT - padB); };
-  const grid = labels.map((v) => `<line x1="${padL}" x2="${width}" y1="${y(v)}" y2="${y(v)}" stroke="#343944"/><text x="${padL - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join("");
-  const points = values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-  const dots = values.length <= 40 ? values.map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3" fill="#5865f2"/>`).join("") : "";
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="height:${height}px" role="img">${grid}<polyline fill="none" stroke="#5865f2" stroke-width="2" vector-effect="non-scaling-stroke" points="${points}"/>${dots}</svg>`;
+  const x = (i) => (values.length < 2 ? width / 2 : padX + (i * (width - padX * 2)) / (values.length - 1)).toFixed(1);
+  const y = (v) => { const t = (v - lo) / span; return (padY + (invert ? t : 1 - t) * (height - padY * 2)).toFixed(1); };
+  // The SVG stretches to fit the page, which would stretch its text and circles too. So the labels are HTML, and the dots are
+  // lines with no length and round ends.
+  const line = `fill="none" stroke="#5865f2" vector-effect="non-scaling-stroke"`;
+  const names = labels.map((v) => `<span style="top:${y(v)}px">${v}</span>`).join("");
+  const grid = labels.map((v) => `<line x1="0" x2="${width}" y1="${y(v)}" y2="${y(v)}" stroke="#343944"/>`).join("");
+  const points = values.map((v, i) => `${x(i)},${y(v)}`);
+  const dots = values.length <= 40 ? `<path ${line} stroke-width="6" stroke-linecap="round" d="${points.map((point) => `M${point}h0`).join("")}"/>` : "";
+  return `<div class="chart" style="height:${height}px">${names}<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img">${grid}<polyline ${line} stroke-width="2" points="${points.join(" ")}"/>${dots}</svg></div>`;
 }
 
 function emptyMessage() {
@@ -431,12 +451,12 @@ async function renderOverview() {
         <div class="distl">${data.spread.map((_, i) => `<span>${state.mode === 24 && i % 2 ? "" : i + 1}</span>`).join("")}</div>
       </div>
     </div>
-    <div class="grid3">
+    <div class="lists"><div class="grid3">
       <div class="panel"><h2>Best tracks <a href="#tracks">All</a></h2>${trackRows(data.best_tracks)}</div>
       <div class="panel"><h2>Worst tracks <a href="#tracks">All</a></h2>${data.worst_tracks.length ? trackRows(data.worst_tracks) : `<p class="empty" style="padding:6px 0">Not enough ranked tracks yet.</p>`}</div>
       <div class="panel"><h2>Recent mogis <a href="#mogis">All</a></h2>${data.recent.map((m) => `<a class="row" href="#mogis" data-open="${m.id}"><span>${shortDate(m.date)}</span><em>${m.points} pts · ${fixed(m.average, 1)}</em></a>`).join("")}</div>
     </div>
-    ${practicePanel(data.practice)}`;
+    ${practicePanel(data.practice)}</div>`;
 }
 
 function sortRows(rows) {
