@@ -4,6 +4,7 @@ The overlay page asks for `state.json` every 2 seconds and redraws itself. The d
 server by dashboard.py."""
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import asdict
 from pathlib import Path
@@ -139,7 +140,7 @@ def create_overlay_app(
         # Only admins get the new team styles (row and full_compact) while they're being tried out.
         new_team_styles = dashboard is not None and user_id in dashboard.admin_user_ids
         access = {"can_show_teams": can_show_teams, "new_team_styles": new_team_styles}
-        return web.json_response({**build_overlay_state(db, user_id), **access}, headers=no_store)
+        return web.json_response({**build_overlay_state(db, user_id), **access, "version": OVERLAY_VERSION}, headers=no_store)
 
     async def save_settings(request: web.Request) -> web.Response:
         user_id = user_for(request)
@@ -606,6 +607,19 @@ function render(state) {
   lastRaceCount = mogi.races.length;
 }
 
+// The version of this page, which changes when an update changes the page.
+const VERSION = "__VERSION__", RETRY_RELOAD_MS = 30000;
+let triedReload = -Infinity;
+
+// OBS keeps a page open for days, so it reloads itself after an update. It checks that the new page is really there first:
+// if a reload fails, OBS shows an error until someone refreshes the source.
+async function reloadIfUpdated(version) {
+  if (!version || version === VERSION || performance.now() - triedReload < RETRY_RELOAD_MS) return;
+  triedReload = performance.now();
+  const response = await fetch(location.href, { cache: "no-store" });
+  if (response.ok && (await response.text()).includes('"' + version + '"')) location.reload();
+}
+
 async function poll() {
   try {
     const response = await fetch(stateUrl, { cache: "no-store" });
@@ -614,6 +628,7 @@ async function poll() {
       // Every poll, as settings can be saved without the mogi changing.
       applyLook(state.settings || DEFAULT_LOOK);
       render(state);
+      await reloadIfUpdated(state.version);
     }
   } catch (error) {
     // Keep showing the last state if the bot is briefly unreachable.
@@ -651,3 +666,6 @@ if (preview) {
 </body>
 </html>
 """
+
+OVERLAY_VERSION = hashlib.sha256(OVERLAY_PAGE.encode()).hexdigest()[:12]
+OVERLAY_PAGE = OVERLAY_PAGE.replace("__VERSION__", OVERLAY_VERSION)

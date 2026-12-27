@@ -9,7 +9,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from bot import MogiTrackerBot
 from mogi_tracker.config import OverlaySettings, load_overlay_settings
 from mogi_tracker.database import MAX_MOGI_RACES, Database, OverlayLook
-from mogi_tracker.overlay import build_overlay_state, create_overlay_app, overlay_url
+from mogi_tracker.overlay import OVERLAY_VERSION, build_overlay_state, create_overlay_app, overlay_url
 
 USER = 77
 DEFAULT_LOOK = {"style": "classic", "opacity": None, "show_points": True, "teams": "off"}
@@ -132,12 +132,15 @@ def test_overlay_routes_require_a_valid_token(tmp_path: Path) -> None:
         page = await client.get(f"/overlay/{token}")
         assert page.status == 200
         assert "text/html" in page.headers["Content-Type"]
-        assert "state.json" in await page.text()
+        html = await page.text()
+        assert "state.json" in html
+        # The page reloads itself when the version in state.json isn't its own.
+        assert f'VERSION = "{OVERLAY_VERSION}"' in html
 
         state = await client.get(f"/overlay/{token}/state.json")
         assert state.status == 200
         assert state.headers["Cache-Control"] == "no-store"
-        assert await state.json() == {"mogi": None, "settings": DEFAULT_LOOK, "can_show_teams": False, "new_team_styles": False}
+        assert await state.json() == {"mogi": None, "settings": DEFAULT_LOOK, "can_show_teams": False, "new_team_styles": False, "version": OVERLAY_VERSION}
 
         assert (await client.get("/overlay/not-a-token")).status == 404
         assert (await client.get("/overlay/not-a-token/state.json")).status == 404

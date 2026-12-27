@@ -169,6 +169,8 @@ same messages, each with its own database.
   (`clear_outside_frame`), then trims every icon's transparent padding (`trim_padding`) so the art
   fills its slot; the page draws wide icons (the SNES and sub-course tiles) smaller to even out their weight. After
   changing that processing, re-run it with `--force` on the VM.
+- Overlay updates: `state.json` sends `OVERLAY_VERSION` (a hash of the page), and an open overlay reloads itself when that isn't its own
+  version, after checking that the new page loads. So a change to `OVERLAY_PAGE` reaches OBS without anyone refreshing.
 - Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
   parameters override saved settings. The customise page previews the real overlay page (`?preview`).
 - Dashboard: the session cookie (`mt_session`, path `/dashboard`, HttpOnly, SameSite=Lax) is the only access
