@@ -151,19 +151,14 @@ NO_ACTIVE_MOGI_MESSAGE: Final[str] = "You have no active mogi. Start one with `/
 # How often the custom status counts are recounted. The presence is only resent when the text
 # changes, so this stays well inside Discord's gateway rate limits.
 STATUS_REFRESH_MINUTES: Final[int] = 1
-# Temporary: tell users whose overlay link predates the move to overlay.mogitracker.com about the move
-# (in /overlay) and the customise page (once, on their first /mogi_start from OVERLAY_NOTICE_SINCE).
-# Once these have run their course, remove these constants, `overlay_customise_notice` and its use in
-# /mogi_start, the notice in `overlay_link_message`, the two Database methods they use
+# Temporary: tells users whose overlay link predates the move to overlay.mogitracker.com about the
+# customise page, once, on their first /mogi_start from OVERLAY_NOTICE_SINCE. Once this has run its
+# course, remove these constants, `overlay_customise_notice` and its use in /mogi_start, the two Database methods it uses
 # (`had_overlay_link_before`, `count_mogis_started_since`), and tests/test_overlay_notices.py.
 OVERLAY_MOVED_AT: Final[str] = "2026-12-08T12:46:35+00:00"
 OVERLAY_NOTICE_SINCE: Final[str] = "2026-12-08T13:30:00+00:00"
 OVERLAY_CUSTOMISE_NOTICE: Final[str] = (
     "**New:** you can now customise your stream overlay! Run `/overlay` to change how it looks and get your new link."
-)
-OVERLAY_MOVED_NOTICE: Final[str] = (
-    "**Already have this in OBS?** Overlay links have moved to `overlay.mogitracker.com`. Your old link still "
-    "works for now, but it's recommended to swap it for this one when you can."
 )
 # Temporary (added 2026-12-22): tells everyone about the web dashboard once, on a /mogi_start. Once it has run its
 # course, remove this, `dashboard_notice` and its use in /mogi_start.
@@ -2046,12 +2041,9 @@ class MogiTrackerBot(discord.Client):
             return "The stream overlay isn't turned on for this bot."
         token = self.db.get_overlay_token(user_id, rotate=reset)
         link = overlay_url(self.overlay, token)
-        # A reset makes a new token, so this is also False once the old link has stopped working.
-        moved = self.db.had_overlay_link_before(user_id, OVERLAY_MOVED_AT)
         lines = [
             "Your new overlay link (the old one no longer works):" if reset else "Your overlay link:",
             f"<{link}>",
-            *(["", OVERLAY_MOVED_NOTICE] if moved else []),
             "",
             "Keep both links private: anyone with them can see your current mogi and change how your overlay looks.",
             "",

@@ -240,7 +240,7 @@ same messages, each with its own database.
   queries (`get_all_*`, `get_command_usage`) cover every user, so nothing else may call them. The page sets names
   with `textContent`, never `innerHTML`.
 - Temporary dashboard notice (added 2026-12-22): see the comment above `DASHBOARD_NOTICE` in `bot.py`. Ask first.
-- Temporary overlay notices (added 2026-12-08, for a month or two): the comment above `OVERLAY_MOVED_AT` in
+- Temporary overlay notice about the customise page (added 2026-12-08, for a month or two): the comment above `OVERLAY_MOVED_AT` in
   `bot.py` lists what to remove. Ask first.
 
 ## Deploying

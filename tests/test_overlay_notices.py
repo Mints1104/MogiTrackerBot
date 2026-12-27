@@ -5,7 +5,6 @@ from pathlib import Path
 from bot import (
     DM_GUILD_ID,
     OVERLAY_CUSTOMISE_NOTICE,
-    OVERLAY_MOVED_NOTICE,
     MogiTrackerBot,
     overlay_customise_notice,
 )
@@ -59,20 +58,8 @@ def test_customise_notice_is_only_for_users_with_an_old_overlay_link(tmp_path: P
         assert overlay_customise_notice(db, USER) is None
 
 
-def test_overlay_reply_tells_users_with_an_old_link_that_it_moved(tmp_path: Path) -> None:
-    db = make_db(tmp_path)
-    bot = make_bot(db)
+def test_overlay_reply_fits_in_a_discord_message(tmp_path: Path) -> None:
+    bot = make_bot(make_db(tmp_path))
 
-    message = bot.overlay_link_message(USER, reset=False)
-    assert OVERLAY_MOVED_NOTICE in message
-    assert len(message) <= 2000
-
-    # A reset kills the old link, so "still works" would be wrong from then on.
-    assert OVERLAY_MOVED_NOTICE not in bot.overlay_link_message(USER, reset=True)
-    assert OVERLAY_MOVED_NOTICE not in bot.overlay_link_message(USER, reset=False)
-
-
-def test_overlay_reply_has_no_moved_notice_for_new_users(tmp_path: Path) -> None:
-    db = make_db(tmp_path, linked_at=None)
-
-    assert OVERLAY_MOVED_NOTICE not in make_bot(db).overlay_link_message(USER, reset=False)
+    for reset in (False, True):
+        assert len(bot.overlay_link_message(USER, reset=reset)) <= 2000
