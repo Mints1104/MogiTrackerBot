@@ -65,6 +65,20 @@ def test_the_bots_list_gives_the_tier_and_teams() -> None:
     assert read["teams"] == [["Fructidor", "Super"], ["Miguex", "Teclado"], ["Lost Lace", "Shin Yuna"], ["crr", "Mints"]]
 
 
+def test_the_tier_is_found_below_other_text() -> None:
+    for above in ("Mogi is starting\n\n", "\u200b\n", "\n"):
+        read = run(above + "**Room 1 MMR: 9929 - Tier B**\n`1.` rq (14439 MMR)\n`2.` Kana Arima (13677 MMR)")
+        assert (read["tier"], read["names"]) == ("B", ["rq", "Kana Arima"])
+
+
+def test_the_last_player_in_a_free_for_all_is_whoever_is_left() -> None:
+    players = [("YA", None), ("Mints", None), ("Kana Arima", None)]
+    assert run("rq\nKana Arima\nMints", players)["found"] == {"0": "rq", "1": "Mints", "2": "Kana Arima"}
+    # Two are left, or the list isn't the same size, so it can't tell.
+    assert run("rq\nSomeone\nMints", players)["found"] == {"1": "Mints"}
+    assert run("rq\nKana Arima\nMints\nzed", players)["found"] == {"1": "Mints", "2": "Kana Arima"}
+
+
 def test_a_teammate_is_whoever_is_left_in_the_team() -> None:
     players = [("F Fructid", "F"), ("F zzz", "F"), ("MT", "MT"), ("MT abc", "MT"), ("LS Yuna", "LS"), ("LS Lost", "LS"), ("cm", "CM"), ("cm Mints", "CM")]
     # Nobody in the second team can be recognised, so they stay blank.

@@ -8,11 +8,12 @@ const FULL_ROOM = { 12: 984, 24: 1728 };
 const CLOSE_ENOUGH = 0.75, CLEAR_LEAD = 0.05, SHORTEST_PART = 3;
 
 // The Lounge bot's player list: a line that ends in "Tier B", then a team on each line, "1. Name, Name (12345 MMR)".
-// Gives { tier, teams, names }. Lists without the tier, numbers or MMR work too.
+// Gives { tier, teams, names }. Lists without the tier, numbers or MMR work too, and anything above the tier's line is skipped.
 export function readList(text) {
   const lines = text.split("\n").map((line) => line.replace(/[`*]/g, "").trim()).filter(Boolean);
-  const tier = /\bTier\s+(\w{1,6})$/i.exec(lines[0] ?? "")?.[1].toUpperCase() ?? "";
-  const teams = lines.slice(tier ? 1 : 0).map((line) => (
+  const tiers = lines.map((line) => /\bTier\s+(\w{1,6})$/i.exec(line)?.[1].toUpperCase() ?? "");
+  const heading = tiers.findIndex(Boolean), tier = tiers[heading] ?? "";
+  const teams = lines.slice(heading + 1).map((line) => (
     line.replace(/^(\d{1,2}[.)]|[-•])\s+/, "").replace(/\s*\([^()]*\)$/, "").split(",").map((name) => name.trim()).filter((name) => name && name.length <= 40)
   )).filter((team) => team.length);
   return { tier, teams, names: [...new Set(teams.flat())] };
@@ -53,8 +54,14 @@ export function matchNames(players, list) {
 }
 
 // Like `matchNames`, but knowing who plays together: once a player is found, whoever is left in their team is too.
+// In a free for all, that's when everyone but one player is found, and the list has as many names as there are players.
 export function matchTeams(players, { teams, names }) {
   const found = matchNames(players, names), tags = [...new Set(players.map((player) => player.tag))];
+  if (tags.length === 1 && tags[0] === null && names.length === players.length && found.size === players.length - 1) {
+    const taken = new Set(found.values());
+    found.set(players.find(({ index }) => !found.has(index)).index, names.find((name) => !taken.has(name)));
+    return found;
+  }
   const membersOf = (tag) => players.filter((player) => player.tag === tag);
   if (tags.length !== teams.length || tags.some((tag) => tag === null)) return found;
   const teamOf = (name) => teams.findIndex((team) => team.includes(name));
@@ -98,21 +105,28 @@ export function createLoungeTable({ esc, finished, draw }) {
     if (!isFreeForAll && (!scores.settled || players.some((player) => player.tag === null))) return { problem: "Put everyone in a team above, and the table shows here." };
     const total = (tag) => sum(players.filter((player) => player.tag === tag).map((player) => player.points));
     const tags = [...new Set(players.map((player) => player.tag))].sort((a, b) => total(b) - total(a));
-    const matched = matchTeams(players, readList(list));
+    const read = readList(list), matched = matchTeams(players, read);
     const rows = tags.flatMap((tag) => players.filter((player) => player.tag === tag)).map((player) => (
-      { ...player, name: typed.get(player.index) ?? matched.get(player.index) ?? (isFreeForAll ? player.read : "") }
+      {
+        ...player, name: typed.get(player.index) ?? matched.get(player.index) ?? (isFreeForAll ? player.read : ""),
+        // Still the game's name, though there's a list and it isn't in it.
+        unlisted: isFreeForAll && read.names.length > 0 && !typed.has(player.index) && !matched.has(player.index),
+      }
     ));
     return { rows, teamSize: isFreeForAll ? FREE_FOR_ALL : Math.round(room / tags.length), sum: sum(rows.map((row) => row.points)), full: FULL_ROOM[room] };
   }
 
+  const needsCheck = (row) => !row.name.trim() || row.unlisted;
   // The Copy button, and what's left to do before it can be used.
   function endHtml(table) {
     const names = table.rows.map((row) => row.name.trim()), empty = names.filter((name) => !name).length;
     const twice = names.find((name, i) => name && names.indexOf(name) !== i);
     const todo = empty ? `${empty} ${empty === 1 ? "name" : "names"} left` : twice ? `${twice} is in here twice` : !tier.trim() ? "Add the tier" : "";
+    const unlisted = table.rows.filter((row) => row.unlisted && row.name.trim()).length;
+    const check = unlisted ? ` <span class="bad">${unlisted} ${unlisted === 1 ? "name isn't" : "names aren't"} in your list.</span>` : "";
     const adds = table.sum === table.full ? `<span class="ok">Adds up to ${table.sum} ✓</span>` : `<span class="bad">Adds up to ${table.sum}. A full room is ${table.full}.</span>`;
     return `<button class="save" data-auto-do="copy-table"${todo ? " disabled" : ""}>${copied ? "Copied ✓" : "Copy table"}</button>
-      <span class="status" role="status">${failed ? `<span class="bad">Couldn't copy it. Please try again.</span>` : todo ? esc(todo) : adds}</span>`;
+      <span class="status" role="status">${failed ? `<span class="bad">Couldn't copy it. Please try again.</span>` : (todo ? esc(todo) : adds) + check}</span>`;
   }
   function html() {
     const table = readTable();
@@ -121,7 +135,7 @@ export function createLoungeTable({ esc, finished, draw }) {
     const isTeams = table.teamSize !== FREE_FOR_ALL, options = readList(list).names;
     const rows = table.rows.map((row, i) => `${isTeams && row.tag !== table.rows[i - 1]?.tag ? `<tr class="team"><td colspan="3">Team ${esc(row.tag)}</td></tr>` : ""}<tr class="${row.own ? "you" : ""}">
       <td><img class="player" src="${nameUrl(finished().scores.players[row.index].picture)}" alt="Name in the game"></td>
-      <td><input data-lounge-name="${row.index}" class="${row.name.trim() ? "" : "todo"}" list="lounge-names" value="${esc(row.name)}" maxlength="40" placeholder="Lounge name" aria-label="Lounge name" autocomplete="off"></td><td class="num"><b>${row.points}</b></td></tr>`).join("");
+      <td><input data-lounge-name="${row.index}" class="${needsCheck(row) ? "todo" : ""}" list="lounge-names" value="${esc(row.name)}" maxlength="40" placeholder="Lounge name" aria-label="Lounge name" autocomplete="off"></td><td class="num"><b>${row.points}</b></td></tr>`).join("");
     return `<div class="panel teamscores lounge"><h2>Lounge table <label class="format">Tier <input id="auto-tier" value="${esc(tier)}" maxlength="6" autocomplete="off"></label></h2>
       <details id="auto-lounge-list"${isTeams || listOpen ? " open" : ""}><summary class="status">Paste the Lounge player list to fill in the names</summary><textarea id="auto-lounge-names" rows="3" aria-label="Lounge player list">${esc(list)}</textarea></details>
       <p class="status">Check that the names match Lounge.</p>
@@ -136,7 +150,7 @@ export function createLoungeTable({ esc, finished, draw }) {
       const input = document.querySelector(`[data-lounge-name="${row.index}"]`);
       if (!input) continue;
       if (input !== document.activeElement) input.value = row.name;
-      input.classList.toggle("todo", !row.name.trim());
+      input.classList.toggle("todo", needsCheck(row));
     }
     document.getElementById("lounge-names").innerHTML = readList(list).names.map((name) => `<option value="${esc(name)}"></option>`).join("");
     end.innerHTML = endHtml(table);
