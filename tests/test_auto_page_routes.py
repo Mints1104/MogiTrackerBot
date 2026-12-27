@@ -98,6 +98,21 @@ def test_a_track_is_not_a_route_when_the_map_looks_like_a_name(tmp_path: Path) -
     assert found == [["Bowser's Castle", None], ["Salty Salty Speedway → DK Pass", [1003, 184]], ["Bowser's Castle", None]]
 
 
+def test_the_name_shown_while_waiting_for_the_next_race_is_not_a_route() -> None:
+    """Between races, the track just played has its name in the top right corner. In a dark picture that looked like a map."""
+    script = """
+      const { findRouteLabels } = await import(process.argv[1] + "recognise.js");
+      const found = [32, 184].map((middle) => {
+        const picture = new Uint8ClampedArray(1280 * 720 * 4);
+        // White stripes on black look enough like letters.
+        for (let y = middle - 9; y < middle + 9; y++) for (let x = 1050; x < 1240; x += 8) picture.fill(255, (y * 1280 + x) * 4, (y * 1280 + x + 2) * 4);
+        return findRouteLabels(picture).length > 0;
+      });
+      console.log(JSON.stringify(found));
+    """
+    assert run_node(script, b"") == [False, True]
+
+
 def test_single_player_routes() -> None:
     """The same sums, but with single player's larger map."""
     routes = [route for name, route in PICTURES.items() if "solo" in name]

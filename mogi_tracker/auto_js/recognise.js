@@ -135,7 +135,9 @@ export function findMapLabel(data) {
 
 // Where a route's name could be: like a track's, but anywhere on the map. Best first, because dark parts of the map can look
 // more like a name than the name does. Empty if there isn't one, or the best is in a track's spot.
-const MAP_AREA = { left: 730, right: 1270, top: 20, bottom: 620 };
+// It starts below the top right corner, where the game names the track while everyone waits for the next race. No route's name
+// is that high.
+const MAP_AREA = { left: 730, right: 1270, top: 80, bottom: 620 };
 const MOST_LABELS = 3;
 const TRACK_NAME = { x: 1006, ys: [250, 226], within: 12 };
 // Whether a name's middle is where a track's is. No route's name comes within 40 pixels of it.
