@@ -212,3 +212,23 @@ def test_mogi_start_remembers_its_channel(setup: Setup) -> None:
     interaction.response.send_message = AsyncMock()
     asyncio.run(setup.bot.tree.get_command("mogi_start").callback(interaction, 12))
     assert setup.db.get_mogi_place(setup.db.get_active_mogi(0, USER).mogi_id) == (SERVER, CHANNEL)
+
+
+def test_the_page_says_where_races_will_be_posted(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    channel = MagicMock()
+    channel.name = "mogis"
+    guild = MagicMock()
+    guild.get_channel_or_thread = {CHANNEL: channel}.get
+    monkeypatch.setattr(setup.bot, "get_guild", {SERVER: guild}.get)
+
+    def place_after(guild_id: int, channel_id: int | None) -> str | None:
+        mogi_id, _ = setup.db.create_mogi_or_get_active(guild_id, USER, 12, channel_id)
+        setup.db.stop_mogi(mogi_id)
+        return setup.bot.post_place(USER)
+
+    assert setup.bot.post_place(USER) is None  # no mogis yet
+    assert place_after(SERVER, CHANNEL) == "#mogis"
+    assert place_after(SERVER, CHANNEL + 1) == "the same channel as last time"
+    assert place_after(0, CHANNEL) == "your DMs with the bot"
+    assert place_after(SERVER + 1, CHANNEL) is None  # the bot isn't in that server
+    assert place_after(SERVER, None) is None

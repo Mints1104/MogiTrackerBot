@@ -1142,7 +1142,7 @@ class MogiTrackerBot(discord.Client):
         self.status_loop.start()
         if self.overlay is not None:
             self.overlay_runner = await start_overlay_server(
-                self.db, self.overlay, self.admin_source(), self.add_auto_race
+                self.db, self.overlay, self.admin_source(), self.add_auto_race, self.post_place
             )
             if self.overlay_runner is None:
                 # The server couldn't listen (already logged), so /overlay links wouldn't load.
@@ -2250,6 +2250,20 @@ class MogiTrackerBot(discord.Client):
         if not await self.post_auto_race(user_id, result.mogi, replies):
             message += " It couldn't post in the channel where you started the mogi, though."
         return {"status": result.status, "message": message}
+
+    def post_place(self, user_id: int) -> str | None:
+        """Where races get posted if this user starts a mogi on the Auto mode page: the same place as their last one.
+        None if the bot can't post there."""
+        guild_id, channel_id = self.db.get_last_mogi_place(user_id)
+        if channel_id is None:
+            return None
+        if guild_id == DM_GUILD_ID:
+            return "your DMs with the bot"
+        guild = self.get_guild(guild_id)
+        if guild is None:  # a server where only the user added the bot
+            return None
+        channel = guild.get_channel_or_thread(channel_id)
+        return f"#{channel.name}" if channel is not None else "the same channel as last time"
 
     async def post_auto_race(self, user_id: int, mogi: ActiveMogi, replies: list[str]) -> bool:
         """Returns whether it could post. It can't in servers it isn't in, or without permission to."""

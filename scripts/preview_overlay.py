@@ -144,7 +144,7 @@ def main() -> None:
         # Dummy credentials: Log in with Discord won't work here, so /demo-login stands in for it.
         settings = OverlaySettings("127.0.0.1", args.port, f"http://127.0.0.1:{args.port}", "", "demo", "demo", frozenset({USER_ID}))
         admin = AdminSource(example_name, example_servers, lambda: [*list(COMMANDS)[1:], "help"])
-        app = create_overlay_app(db, str(ROOT / "overlay_icons"), settings, admin, save_race)
+        app = create_overlay_app(db, str(ROOT / "overlay_icons"), settings, admin, save_race, lambda user_id: "#mogi-chat")
         app.router.add_get("/", home)
         app.router.add_get("/demo-login", demo_login)
         web.run_app(app, host="127.0.0.1", port=args.port)

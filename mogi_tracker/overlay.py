@@ -12,7 +12,7 @@ from typing import Any
 
 from aiohttp import web
 
-from mogi_tracker.auto_races import OnAutoRace
+from mogi_tracker.auto_races import FindPostPlace, OnAutoRace
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.customise import CUSTOMISE_PAGE
 from mogi_tracker.admin import AdminSource
@@ -113,6 +113,7 @@ def create_overlay_app(
     dashboard: OverlaySettings | None = None,
     admin_source: AdminSource | None = None,
     on_auto_race: OnAutoRace | None = None,
+    find_post_place: FindPostPlace | None = None,
 ) -> web.Application:
     """The overlay's web server. With `dashboard` (settings that have Discord OAuth credentials), it
     also serves the web dashboard under /dashboard. With `on_auto_race`, its Auto mode page can add races."""
@@ -137,10 +138,8 @@ def create_overlay_app(
         user_id = user_for(request)
         # Team scores need auto mode, which is only for admins and testers until it's public, so the customise page only offers them then.
         can_show_teams = dashboard is not None and dashboard.can_use_auto_mode(user_id)
-        # Only admins get the new team styles (row and full_compact) while they're being tried out.
-        new_team_styles = dashboard is not None and user_id in dashboard.admin_user_ids
-        access = {"can_show_teams": can_show_teams, "new_team_styles": new_team_styles}
-        return web.json_response({**build_overlay_state(db, user_id), **access, "version": OVERLAY_VERSION}, headers=no_store)
+        extra = {"can_show_teams": can_show_teams, "version": OVERLAY_VERSION}
+        return web.json_response({**build_overlay_state(db, user_id), **extra}, headers=no_store)
 
     async def save_settings(request: web.Request) -> web.Response:
         user_id = user_for(request)
@@ -170,7 +169,9 @@ def create_overlay_app(
     app.router.add_get("/overlay/{token}/customise", customise)
     app.router.add_put("/overlay/{token}/settings", save_settings)
     if dashboard is not None and dashboard.dashboard_enabled:
-        add_dashboard_routes(app, db, dashboard, admin_source=admin_source, on_auto_race=on_auto_race)
+        add_dashboard_routes(
+            app, db, dashboard, admin_source=admin_source, on_auto_race=on_auto_race, find_post_place=find_post_place
+        )
     return app
 
 
@@ -179,9 +180,10 @@ async def start_overlay_server(
     settings: OverlaySettings,
     admin_source: AdminSource | None = None,
     on_auto_race: OnAutoRace | None = None,
+    find_post_place: FindPostPlace | None = None,
 ) -> web.AppRunner | None:
     """Start the web server. Returns None if its port is taken, so the bot can run without it."""
-    app = create_overlay_app(db, settings.icons_dir, settings, admin_source, on_auto_race)
+    app = create_overlay_app(db, settings.icons_dir, settings, admin_source, on_auto_race, find_post_place)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     try:
@@ -291,7 +293,7 @@ OVERLAY_PAGE = """<!doctype html>
   .newui .art .abbr { background: rgba(255, 255, 255, 0.12); }
   /* Team scores. Compact sits above the bar, with the player's own team on the left and the others taking turns on the
      right. The row sits there too, with every team next to each other. Full is a list in its own browser source (?teams), 420 units wide,
-     and full_compact is the player's own team there with the others taking turns below. */
+     and full_compact is a thinner one without the gaps. */
   .board { position: relative; background: rgba(18, 19, 22, var(--bg-alpha, 0.82)); border: 1px solid rgba(255, 255, 255, 0.12); line-height: 1; }
   .board[hidden] { display: none !important; }
   .board .place { flex: none; }
@@ -331,7 +333,9 @@ OVERLAY_PAGE = """<!doctype html>
   #full .own { background: rgba(240, 178, 50, 0.9); color: #241700; text-shadow: none; }
   body.teams-only { --u: calc(var(--fit, 1) * 100vw / 420); justify-content: flex-start; }
   body.teams-only #full { box-sizing: border-box; width: calc(420 * var(--u)); align-self: flex-start; }
-  body.teams-only #full.pair { width: auto; min-width: calc(345 * var(--u)); max-width: calc(420 * var(--u)); }
+  body.teams-only #full.thin { width: calc(308 * var(--u)); }
+  #full.thin .team { grid-template-columns: calc(46 * var(--u)) 1fr auto; gap: calc(10 * var(--u)); }
+  #full.thin .gap { display: none; }
   body.teams-only .bar { display: none; }
   .newui .board {
     border: none; background: rgba(24, 24, 24, var(--bg-alpha, 0.68));
@@ -418,7 +422,7 @@ function renderTeams() {
   compact.hidden = style !== "compact";
   line.hidden = style !== "row";
   full.hidden = !style.startsWith("full");
-  full.classList.toggle("pair", style === "full_compact");
+  full.classList.toggle("thin", style === "full_compact");
   if (style === "off") return;
   const own = teamScores.teams.find((team) => team.own);
   const teams = teamScores.teams.map((team, order) => ({
@@ -427,20 +431,19 @@ function renderTeams() {
     place: 1 + teamScores.teams.filter((other) => other.points > team.points).length,
     gap: team.points - own.points,
   }));
-  if (style.endsWith("compact")) {
-    const small = style === "compact", others = document.createElement("div");
+  if (style === "compact") {
+    const others = document.createElement("div");
     others.className = "others";
-    others.append(...teams.filter((team) => !team.own).map((team) => teamRow(team, small)));
+    others.append(...teams.filter((team) => !team.own).map((team) => teamRow(team, true)));
     others.firstChild.classList.add("on");
-    (small ? compact : full).replaceChildren(teamRow(teams.find((team) => team.own), small), others);
-    if (!small) fitList(full, 0);
+    compact.replaceChildren(teamRow(teams.find((team) => team.own), true), others);
   } else if (style === "row") {
     line.replaceChildren(...teams.map((team) => teamRow(team, false)));
     showTeamPage(false);
   } else {
     const head = document.createElement("div");
     head.className = "head";
-    head.append("Teams", span("", "Race " + teamScores.races + " / 12"));
+    head.append("Teams", span("", (style === "full" ? "Race " : "") + teamScores.races + " / 12"));
     full.replaceChildren(head, ...teams.map((team) => teamRow(team, false)));
     showTeamPage(false);
   }
@@ -449,7 +452,7 @@ function renderTeams() {
 // The full list and the row take turns showing part of the teams if they don't all fit. The player's own team always stays:
 // in its place next to the others shown, or else first.
 function showTeamPage(moving) {
-  const board = document.querySelector("#row:not([hidden]), #full:not([hidden], .pair)"), rows = [...(board?.querySelectorAll(".team") || [])];
+  const board = document.querySelector("#row:not([hidden]), #full:not([hidden])"), rows = [...(board?.querySelectorAll(".team") || [])];
   if (!rows.length) return;
   rows.sort((a, b) => a.dataset.order - b.dataset.order);
   for (const row of rows) row.hidden = false;
@@ -491,15 +494,11 @@ setInterval(() => {
   teamPage++;
   showTeamPage(true);
 }, NEXT_PAGE_MS);
-addEventListener("resize", () => {
-  const pair = document.querySelector("#full.pair:not([hidden])");
-  if (pair) fitList(pair, 0);
-  else showTeamPage(false);
-});
+addEventListener("resize", () => showTeamPage(false));
 
 // The closest to the top comes first, then the rest in order.
 setInterval(() => {
-  const shown = document.querySelector(".board:not([hidden]) .others .on");
+  const shown = document.querySelector("#compact:not([hidden]) .others .on");
   if (!shown) return;
   shown.classList.remove("on");
   (shown.nextSibling || shown.parentElement.firstChild).classList.add("on");

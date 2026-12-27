@@ -38,6 +38,8 @@ class AutoRace:
 
 # Saves the race for the user with this ID, and returns the answer for auto mode: {"status", "message"}.
 OnAutoRace = Callable[[int, AutoRace], Awaitable[dict[str, Any]]]
+# Where races get posted if the user with this ID starts a mogi on the page, such as "#mogis". None if they won't be.
+FindPostPlace = Callable[[int], "str | None"]
 
 
 def _course_abbr(name: Any) -> str | None:
@@ -72,6 +74,14 @@ def parse_auto_race(body: Any) -> AutoRace:
     if any(type(age) not in (int, float) or not 0 <= age <= MAX_AGE_SECONDS for age in ages):
         raise ValueError("started_ago and finished_ago must be seconds, up to a day")
     return AutoRace(race_id, gamemode, track_abbr, placement, *ages)
+
+
+def parse_start(body: Any) -> int:
+    """The gamemode of a mogi started on the page, from {"gamemode"}. Raises ValueError if it's wrong."""
+    gamemode = body.get("gamemode") if isinstance(body, dict) else None
+    if type(gamemode) is not int or gamemode not in POINTS_BY_GAMEMODE:
+        raise ValueError("gamemode must be 12 or 24")
+    return gamemode
 
 
 def parse_unclear_route(body: Any) -> tuple[str, int, int]:

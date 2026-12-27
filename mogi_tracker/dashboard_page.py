@@ -2,6 +2,8 @@
 its data from /dashboard/api/*. On desktop it has a sidebar; under 760px wide the sidebar turns into a tab bar
 and everything stacks into one column."""
 
+from mogi_tracker.overlay_tab import OVERLAY_TAB_CSS, OVERLAY_TAB_JS
+
 DASHBOARD_PAGE = r"""<!doctype html>
 <html lang="en">
 <head>
@@ -150,6 +152,10 @@ tr.detail td { padding: 6px 12px 14px; }
 .fixes { margin: 0 0 14px; padding-left: 20px; line-height: 1.9; color: var(--muted); }
 .fixes b { color: var(--text); }
 .automode button, .fix button { background: var(--line); border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+.start { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 12px; }
+.automode .start button { padding: 10px 26px; font-size: 16px; font-weight: 600; }
+.automode .where { margin: 0; font-size: 14px; }
+.where b { color: var(--text); }
 .automode .small { padding: 3px 12px; font-size: 14px; }
 .automode .save { background: var(--accent); color: #fff; }
 .automode button:disabled { opacity: .45; cursor: default; }
@@ -250,6 +256,7 @@ dialog .danger { background: #da373c; color: #fff; }
   .automode > #auto-table { grid-area: 5 / 2; }
   .automode .teamscores table { width: 100%; }
 }
+__OVERLAY_TAB_CSS__
 @media (max-width: 760px) {
   .app { display: block; }
   .head { flex: 1; padding: 0; }
@@ -300,6 +307,7 @@ dialog .danger { background: #da373c; color: #fff; }
       <a href="#routes" data-page="routes"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5M3.5 19a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M15.5 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span class="label">Routes</span></a>
       <a href="#mogis" data-page="mogis"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="label">Mogis</span></a>
       <a href="#auto" data-page="auto" id="auto-link" hidden><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M15 10.5 22 7v10l-7-3.5"/></svg><span class="label">Auto mode</span><span class="new" id="auto-new" hidden>New</span></a>
+      <a href="#overlay" data-page="overlay"><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM6 15.5h12M6 12.5h5"/></svg><span class="label">Overlay</span></a>
       <a href="/dashboard/admin" id="admin-link" hidden><svg class="icn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.5 3 7.8 7.5 9.5 4.5-1.7 7.5-5 7.5-9.5V6z"/></svg><span class="label">Admin</span></a>
     </nav>
     <div class="site">
@@ -336,7 +344,7 @@ dialog .danger { background: #da373c; color: #fff; }
 
 <script>
 "use strict";
-const TITLES = { overview: "Overview", tracks: "Tracks", routes: "Routes", mogis: "Mogis", auto: "Auto mode" };
+const TITLES = { overview: "Overview", tracks: "Tracks", routes: "Routes", mogis: "Mogis", auto: "Auto mode", overlay: "Overlay" };
 const state = { me: null, mode: 12, month: "all", page: "overview", sort: { key: "average", dir: 1 }, rows: [] };
 const historyCache = new Map();
 const $ = (id) => document.getElementById(id);
@@ -686,6 +694,7 @@ async function renderAuto() {
   return autoMode.html();
 }
 
+__OVERLAY_TAB_JS__
 let renderToken = 0, statsOld = false;
 async function render() {
   const token = ++renderToken;
@@ -694,7 +703,7 @@ async function render() {
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === state.page));
   document.querySelectorAll("#modes button").forEach((b) => b.classList.toggle("on", Number(b.dataset.mode) === state.mode));
   $("title").textContent = TITLES[state.page];
-  $("modes").hidden = $("month").hidden = state.page === "auto";
+  $("modes").hidden = $("month").hidden = state.page === "auto" || state.page === "overlay";
   const courses = state.page === "tracks" || state.page === "routes";
   $("search").hidden = !courses;
   $("search").placeholder = state.page === "routes" ? "Find a route" : "Find a track";
@@ -704,11 +713,12 @@ async function render() {
     html = await pageHtml();
   } catch (error) {
     if (error.message === "logged out") return;
-    html = `<p class="empty">Couldn't load your stats. Please refresh the page.</p>`;
+    html = `<p class="empty">Couldn't load this page. Please refresh it.</p>`;
   }
   if (token !== renderToken) return;
   $("content").innerHTML = html;
   if (state.page === "auto" && autoMode) autoMode.drawn();
+  if (state.page === "overlay") overlayTab.drawn();
   if (state.pendingOpen) {
     const target = document.querySelector(`[data-abbr="${CSS.escape(state.pendingOpen)}"], [data-mogi="${CSS.escape(state.pendingOpen)}"]`);
     state.pendingOpen = null;
@@ -716,7 +726,7 @@ async function render() {
   }
 }
 function pageHtml() {
-  return { overview: renderOverview, tracks: renderCourses, routes: renderCourses, mogis: renderMogis, auto: renderAuto }[state.page]();
+  return { overview: renderOverview, tracks: renderCourses, routes: renderCourses, mogis: renderMogis, auto: renderAuto, overlay: overlayTab.html }[state.page]();
 }
 let shownMonths = "";
 function drawMonths() {
@@ -728,7 +738,7 @@ function drawMonths() {
 }
 
 // Shows a mogi that has just finished, once nothing is open that this would close.
-const isBusy = () => state.page === "auto" || Boolean(document.querySelector("#content tr.open")) || $("confirm").open;
+const isBusy = () => state.page === "auto" || state.page === "overlay" || Boolean(document.querySelector("#content tr.open")) || $("confirm").open;
 async function updateStats() {
   if (!statsOld || isBusy()) return;
   drawMonths();
@@ -825,4 +835,4 @@ start();
 </script>
 </body>
 </html>
-"""
+""".replace("__OVERLAY_TAB_CSS__", OVERLAY_TAB_CSS).replace("__OVERLAY_TAB_JS__", OVERLAY_TAB_JS)

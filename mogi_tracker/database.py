@@ -709,6 +709,12 @@ class Database:
             row = conn.execute("SELECT guild_id, channel_id FROM mogis WHERE id = ?", (mogi_id,)).fetchone()
         return int(row["guild_id"]), None if row["channel_id"] is None else int(row["channel_id"])
 
+    def get_last_mogi_place(self, user_id: int) -> tuple[int, int | None]:
+        """Where the user started their latest mogi, like `get_mogi_place`. 0 (DMs) and None if they never have."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT id FROM mogis WHERE user_id = ? ORDER BY id DESC LIMIT 1", (str(user_id),)).fetchone()
+        return (0, None) if row is None else self.get_mogi_place(row["id"])
+
     def get_overlay_token(self, user_id: int, rotate: bool = False) -> str:
         """Return the user's secret overlay token, creating (or replacing, if rotate) it."""
         with self.connect() as conn:
@@ -863,6 +869,20 @@ class Database:
             )
 
         return StopMogiResult(race_count=int(race_count), status=next_status)
+
+    def cancel_empty_mogi(self, user_id: int, mogi_id: int) -> bool:
+        """Cancel the user's active mogi if it has no races yet. Returns whether it did."""
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE mogis
+                SET status = ?, stopped_at = ?
+                WHERE id = ? AND user_id = ? AND status = 'ACTIVE'
+                  AND NOT EXISTS (SELECT 1 FROM race_entries WHERE mogi_id = mogis.id)
+                """,
+                (STATUS_CANCELLED, _utc_now(), mogi_id, str(user_id)),
+            )
+        return cursor.rowcount == 1
 
     def reopen_stopped_mogi(self, user_id: int, mogi_id: int) -> bool:
         """Undo /mogi_stop: make a mogi stopped early active again. False if the user has started

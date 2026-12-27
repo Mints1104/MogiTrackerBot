@@ -168,6 +168,24 @@ def test_api_only_shows_the_logged_in_users_data(tmp_path: Path) -> None:
     run(db, scenario)
 
 
+def test_the_overlay_tab_gets_only_your_own_link(tmp_path: Path) -> None:
+    """The link is the only thing protecting someone's overlay settings."""
+    db = build_db(tmp_path)
+    other = db.get_overlay_token(OTHER)
+
+    async def scenario(client: TestClient) -> None:
+        assert (await client.get("/dashboard/api/overlay")).status == 401
+        await log_in(client)
+        response = await client.get("/dashboard/api/overlay")
+        assert response.headers["Cache-Control"] == "no-store"
+        path = (await response.json())["path"]
+        # The same link as /overlay gives in Discord, so overlays already in OBS keep working.
+        assert path == f"/overlay/{db.get_overlay_token(USER)}" and other not in path
+        assert (await client.get(path + "/state.json")).status == 200
+
+    run(db, scenario)
+
+
 def test_api_rejects_bad_parameters(tmp_path: Path) -> None:
     db = build_db(tmp_path)
 

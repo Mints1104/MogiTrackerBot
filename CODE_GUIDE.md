@@ -84,6 +84,7 @@ Scores for everyone else come from the same pictures: `team_scores.js` for 12 pl
 | The charts or the recap card | `mogi_tracker/charts.py`, `mogi_tracker/recap.py` |
 | How the overlay looks | `OVERLAY_PAGE` in `mogi_tracker/overlay.py` |
 | How the dashboard looks | `mogi_tracker/dashboard_page.py` |
+| The dashboard's Overlay tab | `mogi_tracker/overlay_tab.py` |
 | What the dashboard shows | `mogi_tracker/dashboard.py` |
 | The Auto mode page's text | the functions ending in `Html` in `mogi_tracker/auto_js/auto.js` |
 | The website or docs | `site/` |

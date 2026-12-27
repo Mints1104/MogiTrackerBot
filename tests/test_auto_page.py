@@ -71,6 +71,53 @@ def test_the_page_adds_races_to_its_own_users_mogi(tmp_path: Path) -> None:
     assert db.list_entries(others) == []
 
 
+def test_the_page_starts_and_cancels_only_its_own_users_mogi(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    last, _ = db.create_mogi_or_get_active(5, USER, 12, 77)
+    db.stop_mogi(last)
+    others, _ = db.create_mogi_or_get_active(5, OTHER, 12, 77)
+    path = "/dashboard/api/auto/mogi"
+
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        assert (await client.post(path, json={"gamemode": 24}, headers=page)).status == 401
+        await log_in(client)
+        assert (await client.post(path, json={"gamemode": 24}, headers={"Origin": "https://evil.example"})).status == 403
+        for wrong in ({"gamemode": 6}, {"gamemode": "24"}, {"gamemode": True}, {}, []):
+            assert (await client.post(path, json=wrong, headers=page)).status == 400
+        assert db.get_active_mogi(0, USER) is None
+
+        assert (await client.post(path, json={"gamemode": 24}, headers=page)).status == 200
+        mogi = db.get_active_mogi(0, USER)
+        assert mogi.gamemode == 24
+        assert db.get_mogi_place(mogi.mogi_id) == (5, 77)  # the same place as the last one
+        # Pressing Start twice, or after /mogi_start, keeps the mogi that's running.
+        assert (await client.post(path, json={"gamemode": 12}, headers=page)).status == 200
+        assert db.get_active_mogi(0, USER) == mogi
+
+        assert (await client.delete(f"{path}/{others}", headers=page)).status == 404
+        assert (await client.delete(f"{path}/{mogi.mogi_id}", headers={"Origin": "https://evil.example"})).status == 403
+        db.add_race_entry(mogi.mogi_id, "FO", 5)
+        assert (await client.delete(f"{path}/{mogi.mogi_id}", headers=page)).status == 404
+        assert db.get_active_mogi(0, USER) == mogi  # it has a race, so it can't be cancelled
+        db.delete_active_race(USER, db.list_entries(mogi.mogi_id)[0].entry_id)
+        assert (await client.delete(f"{path}/{mogi.mogi_id}", headers=page)).status == 200
+        assert db.get_active_mogi(0, USER) is None
+
+    run(db, scenario)
+    assert db.get_active_mogi(0, OTHER).mogi_id == others
+
+
+def test_only_auto_mode_users_can_start_a_mogi_on_the_page(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+        assert (await client.post("/dashboard/api/auto/mogi", json={"gamemode": 12}, headers=page)).status == 404
+        assert db.get_active_mogi(0, USER) is None
+
+    run(db, scenario, admin=OTHER)
+
+
 def test_a_race_needs_the_owners_login_and_page(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     path = "/dashboard/api/auto/race"
@@ -83,7 +130,7 @@ def test_a_race_needs_the_owners_login_and_page(tmp_path: Path) -> None:
         assert (await client.post(path, json=RACE, headers={"Origin": "https://evil.example"})).status == 403
         assert (await client.post(path, json={**RACE, "placement": 25}, headers=page)).status == 400
         assert (await client.post(path, data="{", headers=page)).status == 400
-        assert (await (await client.get("/dashboard/api/auto/mogi")).json()) == {"mogi": None}
+        assert (await (await client.get("/dashboard/api/auto/mogi")).json()) == {"mogi": None, "posts_in": None}
 
     async def someone_else(client: TestClient, page: dict[str, str]) -> None:
         await log_in(client)
@@ -140,7 +187,6 @@ def test_the_customise_page_offers_team_scores_to_auto_mode_users(tmp_path: Path
             for user, offered in ((USER, True), (OTHER, True), (USER + 100, False)):
                 state = await (await client.get(f"/overlay/{db.get_overlay_token(user)}/state.json")).json()
                 assert state["can_show_teams"] is offered
-                assert state["new_team_styles"] is (user == OTHER)
 
     asyncio.run(main())
 

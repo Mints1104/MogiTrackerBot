@@ -19,7 +19,15 @@ from aiohttp import web
 
 from mogi_tracker.admin import AdminData, AdminSource
 from mogi_tracker.admin_page import ADMIN_PAGE
-from mogi_tracker.auto_races import OnAutoRace, parse_auto_race, parse_report, parse_team_scores, parse_unclear_route
+from mogi_tracker.auto_races import (
+    FindPostPlace,
+    OnAutoRace,
+    parse_auto_race,
+    parse_report,
+    parse_start,
+    parse_team_scores,
+    parse_unclear_route,
+)
 from mogi_tracker.config import OverlaySettings
 from mogi_tracker.dashboard_page import DASHBOARD_PAGE
 from mogi_tracker.database import (
@@ -57,6 +65,8 @@ RECENT_MOGIS_SHOWN = 5
 WEB_EDIT = "web:edit mogi"
 WEB_DELETE = "web:delete mogi"
 WEB_DELETE_RACE = "web:delete race"
+WEB_START = "web:start mogi"
+WEB_CANCEL = "web:cancel mogi"
 AUTO_JS = Path(__file__).with_name("auto_js")
 MONTH_PATTERN = re.compile(r"20[0-9]{2}-(0[1-9]|1[0-2])")
 # Every track and route a race can be changed to, by abbreviation.
@@ -375,6 +385,7 @@ def add_dashboard_routes(
     fetch_user: FetchUser | None = None,
     admin_source: AdminSource | None = None,
     on_auto_race: OnAutoRace | None = None,
+    find_post_place: FindPostPlace | None = None,
 ) -> None:
     """Adds /dashboard, and /dashboard/admin when there's an `admin_source` and ADMIN_USER_IDS is set.
     The Auto mode page is on when there are admins or testers."""
@@ -510,6 +521,11 @@ def add_dashboard_routes(
         session = require_session(request)
         return web.json_response({**build_me(db, session), "admin": is_admin(session), "auto": settings.can_use_auto_mode(session.user_id), "auto_public": settings.auto_mode_public}, headers=NO_STORE)
 
+    async def overlay(request: web.Request) -> web.Response:
+        """Where the user's own overlay is, for the Overlay tab. The path is secret, so only they may get it."""
+        session = require_session(request)
+        return web.json_response({"path": f"/overlay/{db.get_overlay_token(session.user_id)}"}, headers=NO_STORE)
+
     async def overview(request: web.Request) -> web.Response:
         session = require_session(request)
         data = build_overview(db, session.user_id, parse_mode(request), parse_month(request))
@@ -604,7 +620,30 @@ def add_dashboard_routes(
 
     async def auto_mogi(request: web.Request) -> web.Response:
         session = require_auto_user(request)
-        return web.json_response({"mogi": build_auto_mogi(db, session.user_id)}, headers=NO_STORE)
+        place = find_post_place(session.user_id) if find_post_place is not None else None
+        return web.json_response({"mogi": build_auto_mogi(db, session.user_id), "posts_in": place}, headers=NO_STORE)
+
+    async def start_auto_mogi(request: web.Request) -> web.Response:
+        """Starts a mogi in the same place as the user's last one. If one is already running, that one carries on."""
+        session = require_auto_user(request)
+        require_own_page(request)
+        try:
+            gamemode = parse_start(await request.json())
+        except (ValueError, LookupError, RecursionError) as error:
+            raise web.HTTPBadRequest(text=str(error))
+        guild_id, channel_id = db.get_last_mogi_place(session.user_id)
+        _, created = db.create_mogi_or_get_active(guild_id, session.user_id, gamemode, channel_id)
+        if created:
+            count_use(WEB_START, session.user_id)
+        return web.json_response({}, headers=NO_STORE)
+
+    async def cancel_auto_mogi(request: web.Request) -> web.Response:
+        session = require_auto_user(request)
+        require_own_page(request)
+        if not db.cancel_empty_mogi(session.user_id, int(request.match_info["mogi_id"])):
+            raise web.HTTPNotFound()
+        count_use(WEB_CANCEL, session.user_id)
+        return web.json_response({}, headers=NO_STORE)
 
     async def auto_race(request: web.Request) -> web.Response:
         session = require_auto_user(request)
@@ -675,6 +714,7 @@ def add_dashboard_routes(
     app.router.add_post(f"{COOKIE_PATH}/logout", logout)
     app.router.add_get(f"{COOKIE_PATH}/api/me", me)
     app.router.add_get(f"{COOKIE_PATH}/api/overview", overview)
+    app.router.add_get(f"{COOKIE_PATH}/api/overlay", overlay)
     app.router.add_get(f"{COOKIE_PATH}/api/courses", courses)
     app.router.add_get(f"{COOKIE_PATH}/api/history", history)
     app.router.add_get(f"{COOKIE_PATH}/api/mogis", mogis)
@@ -685,6 +725,8 @@ def add_dashboard_routes(
     if settings.auto_mode_enabled:
         app.router.add_get(COOKIE_PATH + "/auto/{name:[a-z_]+}.js", auto_file)
         app.router.add_get(f"{COOKIE_PATH}/api/auto/mogi", auto_mogi)
+        app.router.add_post(f"{COOKIE_PATH}/api/auto/mogi", start_auto_mogi)
+        app.router.add_delete(COOKIE_PATH + "/api/auto/mogi/{mogi_id:[0-9]{1,18}}", cancel_auto_mogi)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/teams", auto_teams)
         app.router.add_delete(COOKIE_PATH + "/api/auto/race/{race_id:[0-9]{1,18}}", delete_auto_race)
         app.router.add_post(f"{COOKIE_PATH}/api/auto/unclear_route", auto_unclear_route)

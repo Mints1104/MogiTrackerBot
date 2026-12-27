@@ -29,7 +29,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 - `mogi_tracker/customise.py` — HTML/JS for `/overlay/<token>/customise`, where users change their overlay's look.
 - `mogi_tracker/dashboard.py` — the web dashboard on the overlay server under `/dashboard`: Discord OAuth login
   (`identify` scope, sessions in `web_sessions`), and a JSON API (`/dashboard/api/*`) over the stats queries.
-  `dashboard_page.py` holds its HTML/JS. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
+  `dashboard_page.py` holds its HTML/JS, and `overlay_tab.py` the Overlay tab's. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
 - `mogi_tracker/auto_races.py` — checks what the Auto mode page sends. The bot saves and posts its races (`MogiTrackerBot.add_auto_race`).
 - `mogi_tracker/auto_js/` — the dashboard's Auto mode page (`/dashboard#auto`): reads OBS's virtual camera in Chrome, Edge
   or Firefox (which needs a hidden video, see `sendPicture`). `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p),
@@ -169,6 +169,8 @@ same messages, each with its own database.
   (`clear_outside_frame`), then trims every icon's transparent padding (`trim_padding`) so the art
   fills its slot; the page draws wide icons (the SNES and sub-course tiles) smaller to even out their weight. After
   changing that processing, re-run it with `--force` on the VM.
+- The dashboard's Overlay tab (`overlay_tab.py`) and the customise page change the same settings through the same secret link, so change
+  both when adding a setting. The tab gets the link from `/dashboard/api/overlay` and never shows it as text, as people open the dashboard on stream.
 - Overlay updates: `state.json` sends `OVERLAY_VERSION` (a hash of the page), and an open overlay reloads itself when that isn't its own
   version, after checking that the new page loads. So a change to `OVERLAY_PAGE` reaches OBS without anyone refreshing.
 - Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
@@ -179,7 +181,8 @@ same messages, each with its own database.
   through `edit_mogi`, which checks the owner and allows active mogis too (the Auto mode page's Edit buttons). The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
 - Auto mode: the page sends races to `/dashboard/api/auto/race` with the login session, so its routes may only touch that user's own active mogi. Races it
   added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
-  within 10 minutes correct it. They're posted in the mogi's `channel_id`. It's private for now, so it isn't in
+  within 10 minutes correct it. They're posted in the mogi's `channel_id`. The page can also start a mogi, which goes in the same
+  place as the user's last one (`get_last_mogi_place`), and cancel one with no races. Auto mode is private for now, so it isn't in
   `HELP_COMMANDS`, the README or the docs.
 - Who can use auto mode: `OverlaySettings.can_use_auto_mode`, the admins plus `AUTO_TESTER_IDS`, until `AUTO_MODE_PUBLIC=true` opens it to
   everyone. That also turns on `/auto_mode`, its line in `/overlay`, a one-time message after race 12 and the menu's "New" label
@@ -200,11 +203,12 @@ same messages, each with its own database.
   on from them after a reload. Anything new that `TeamScores` remembers has to be in its `save` and `restore`.
 - Team scores come from the Auto mode page as tags and points only: players' names must never be sent. They're
   kept in `team_scores` and shown by the overlay (`OverlayLook.teams`): `row` or `compact` above the bar, or `full` or
-  `full_compact` in their own `?teams` source. The customise page calls these Horizontal and Vertical, with a Compact switch.
-  Only admins get those for now (`new_team_styles`); everyone else has the old Compact and Full.
+  `full_compact` (thinner, without the gaps) in their own `?teams` source. The customise page and the dashboard's Overlay tab call these Horizontal and Vertical, with a Compact switch.
   Without teams the page lists every player's points instead (`playerScores`), which are never sent.
   The overlay hides them once they're over a race behind. The customise page only offers them to
   auto mode users.
+- The page keeps looking for teams until it finds them. Team colours only count when the teams are even and most races had them, because
+  scenery can look like them (Bowser's Castle gave a free for all teams).
 - In 12p, once all 12 players are known, a new name takes over the spot (and points) of whoever is missing: a CPU, a substitute
   or a rename (`seatNewcomers`). If two could have been replaced, the page asks (`openSwaps`).
 - Players with the same name in 12p are told apart by their totals on the results (`splitSameNames`). Someone who

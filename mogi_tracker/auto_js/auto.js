@@ -37,6 +37,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   const checkingPicture = () => reading() && pictureCheck !== "";
   // The mogi from the server, and the one races went into, which stays on the page once it's finished.
   let mogi = null, playedMogi = null;
+  // Where races of a mogi started here get posted, or null. And whether one is being started or cancelled, and what went wrong.
+  let postsIn = null, starting = false, startProblem = "";
   // The race being played: { track, started }. The track is null until enough reads agree.
   let current = null, mapSeen = 0;
   // Races that need the player: { id, track, place, started, finished, text, canAdd }.
@@ -190,10 +192,12 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   }
   // Gets the mogi from the bot again, and redraws the page if it changed. `added` is whether this page just added a race.
   async function refresh(added = false) {
-    const found = (await api("auto/mogi")).mogi;
+    const { mogi: found, posts_in: place } = await api("auto/mogi");
     if (added && found) playedMogi = found.id;
-    const changed = added || JSON.stringify(found) !== JSON.stringify(mogi);
+    const otherMogi = JSON.stringify(found) !== JSON.stringify(mogi), changed = added || place !== postsIn || otherMogi;
+    if (otherMogi) startProblem = "";
     mogi = found;
+    postsIn = place;
     pickScores();
     loadShots();
     forgetFormat();
@@ -587,10 +591,10 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (checkingPicture()) return "";
     const found = shown();
     if (!found && reading()) {
-      return `<div class="panel"><h2>You're ready</h2><p class="status">Type <b>/mogi_start</b> in Discord when your mogi begins. Your races show up here as you play.</p></div>`;
+      return `<div class="panel"><h2>You're ready</h2><p class="status">Press Start when your mogi begins. Your races show up here as you play.</p>${startHtml()}</div>`;
     }
     if (!found) {
-      return `<div class="panel"><h2>Your mogi</h2><p class="status">You don't have a mogi running. Start one in Discord with <b>/mogi_start</b>, and races will go into it from then on.</p></div>`;
+      return `<div class="panel"><h2>Your mogi</h2><p class="status">You don't have a mogi running. Connect OBS, then start one here.</p></div>`;
     }
     const rows = [...found.races].reverse().map((race) => (editing?.mogi === found.id && editing.number === race.number ? editHtml(race, found) : `<tr><td class="num gap">${race.number}</td>
       <td><span class="course">${courseIcon(race.abbr)}<b>${esc(race.name)}</b></span></td>
@@ -598,15 +602,50 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       <td class="num"><button class="small" data-auto-do="edit" data-race="${race.number}" aria-label="Edit race ${race.number}">Edit</button></td></tr>`)).join("");
     const list = `<div class="panel">${rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="status">No races yet.</p>`}</div>`;
     const all = shots.size ? `<button data-auto-do="shots">Download screenshots</button>` : "";
-    if (!found.active) return `<div class="panel"><h2>Mogi finished: ${points(found)} pts${all}</h2><p class="status">Start the next one in Discord with <b>/mogi_start</b>.</p></div>${list}`;
+    if (!found.active) return `<div class="panel"><h2>Mogi finished: ${points(found)} pts${all}</h2><p class="status">${reading() ? "Playing another? Start it here." : "Connect OBS to start another."}</p>${reading() ? startHtml() : ""}</div>${list}`;
     if (!reading() && phase !== "lost") return list;
     let now = `<small>Race ${found.races.length + 1}</small><h2>Waiting for the track</h2>`;
     if (current) {
       const abbr = Object.keys(courses).find((key) => courses[key] === current.track);
       now = `<small>Race ${found.races.length + 1}, racing now</small>${abbr ? courseIcon(abbr) : ""}<h2>${esc(routeEnd(current.track) ? `Route to ${routeEnd(current.track)}` : current.track || "Reading the track...")}</h2><p class="status">Your place gets added when the results show.</p>`;
     }
+    if (!found.races.length) {
+      now += `<button class="small" data-auto-do="cancel-mogi"${starting ? " disabled" : ""}>Cancel mogi</button>${startProblem ? `<p class="bad" role="alert">${esc(startProblem)}</p>` : ""}`;
+    }
     return `<div class="racing"><div class="panel now">${now}</div>${list}</div>`;
   }
+
+  // The buttons that start a mogi, and where its races will be posted.
+  function startHtml() {
+    const off = starting ? " disabled" : "";
+    const where = postsIn
+      ? `Races get posted in <b>${esc(postsIn)}</b>, like last time. To post them somewhere else, type <b>/mogi_start</b> there.`
+      : `Races get saved, but not posted in Discord. To post them in a channel, type <b>/mogi_start</b> there.`;
+    return `<div class="start"><button class="save" data-auto-do="start-mogi" data-gamemode="12"${off}>Start 12p</button>
+      <button class="save" data-auto-do="start-mogi" data-gamemode="24"${off}>Start 24p</button></div>
+      ${startProblem ? `<p class="bad" role="alert">${esc(startProblem)}</p>` : ""}<p class="status where">${where}</p>`;
+  }
+  // Starts or cancels a mogi, with `ask` sending it to the bot.
+  async function changeMogi(ask, trouble) {
+    if (starting) return;
+    starting = true;
+    startProblem = "";
+    draw("main");
+    try {
+      await ask();
+    } catch (error) {
+      // Not found: it already has a race or isn't running, which shows once the mogi is loaded again.
+      if (error.message !== "HTTP 404") startProblem = trouble;
+    }
+    await refresh().catch((error) => console.warn("Couldn't get the mogi:", error));
+    starting = false;
+    draw("main");
+  }
+  const startMogi = (gamemode) => changeMogi(
+    () => api("auto/mogi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gamemode }) }),
+    "Couldn't start it. Please try again.",
+  );
+  const cancelMogi = () => changeMogi(() => api("auto/mogi/" + mogi.id, { method: "DELETE" }), "Couldn't cancel it. Please try again.");
 
   function shotHtml(race) {
     const shot = shots.get(race.id);
@@ -802,6 +841,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     else if (action === "cancel-edit") { editing = null; draw("main"); }
     else if (action === "ask-delete" || action === "keep-race") askDelete(action === "ask-delete");
     else if (action === "delete-race") deleteRace();
+    else if (action === "start-mogi") startMogi(Number(button.dataset.gamemode));
+    else if (action === "cancel-mogi") cancelMogi();
     else if (action === "skip") { help = help.filter((race) => race.id !== button.closest("[data-help]").dataset.help); draw("help"); }
   });
   document.addEventListener("pointerdown", () => { if (audio?.state === "suspended") audio.resume(); });

@@ -104,12 +104,12 @@ CUSTOMISE_PAGE = r"""<!doctype html>
           <span id="teams-label">Team scores (from Auto mode)</span>
           <div class="choices">
             <label><input type="radio" name="teams" value="off" autocomplete="off" checked>Off</label>
-            <label><input type="radio" name="teams" value="horizontal" autocomplete="off"><span>Horizontal</span></label>
-            <label><input type="radio" name="teams" value="vertical" autocomplete="off"><span>Vertical</span></label>
+            <label><input type="radio" name="teams" value="horizontal" autocomplete="off">Horizontal</label>
+            <label><input type="radio" name="teams" value="vertical" autocomplete="off">Vertical</label>
           </div>
         </div>
         <label class="row" id="compact-row" hidden>
-          <span>Compact team scores<small>Your team, and one other team at a time</small></span>
+          <span>Compact team scores<small id="compact-note"></small></span>
           <input type="checkbox" id="compact" autocomplete="off">
         </label>
       </div>
@@ -132,7 +132,7 @@ CUSTOMISE_PAGE = r"""<!doctype html>
       <div class="link-row" id="teams-link" hidden>
         <div>
           <h3>Team table</h3>
-          <p><b>280 × 300</b> (1440p: 373 × 400)<span id="scroll-note"><br>It shrinks to fit 6 teams, and scrolls if there are more</span><br>Add this as a new browser source</p>
+          <p><b>280 × 300</b> (1440p: 373 × 400)<br>It shrinks to fit 6 teams, and scrolls if there are more<br>Add this as a new browser source</p>
         </div>
         <button type="button" id="copy-teams" aria-label="Copy team table link">Copy link</button>
       </div>
@@ -144,16 +144,6 @@ CUSTOMISE_PAGE = r"""<!doctype html>
 const DEFAULTS = { style: "classic", opacity: null, show_points: true, teams: "off" };
 // How team scores are saved, as [normal, compact].
 const TEAM_STYLES = { off: ["off", "off"], horizontal: ["row", "compact"], vertical: ["full", "full_compact"] };
-// Everyone but admins keeps the old choices, Compact and Full, while the new ones are being tried out.
-let newTeamStyles = true;
-function useOldTeamStyles() {
-  newTeamStyles = false;
-  TEAM_STYLES.horizontal = ["compact", "compact"];
-  TEAM_STYLES.vertical = ["full", "full"];
-  for (const [name, label] of [["horizontal", "Compact"], ["vertical", "Full"]]) {
-    document.querySelector(`input[name=teams][value=${name}] + span`).textContent = label;
-  }
-}
 const STYLE_OPACITY = { classic: 82, hud: 68 };
 const DEAD_LINK = "This link no longer works. Run /overlay in Discord for a new one.";
 const overlayPath = location.pathname.replace(/\/customise\/?$/, "");
@@ -176,8 +166,8 @@ function showLook() {
   document.querySelector(`input[name=teams][value=${direction}]`).checked = true;
   // Off keeps the switch as it was, for when they're turned on again.
   if (direction !== "off") byId("compact").checked = look.teams.endsWith("compact");
-  byId("compact-row").hidden = direction === "off" || !newTeamStyles;
-  byId("scroll-note").hidden = look.teams === "full_compact";
+  byId("compact-row").hidden = direction === "off";
+  byId("compact-note").textContent = direction === "vertical" ? "A thinner list, without the points gaps" : "Your team, and one other team at a time";
   // Horizontal sits above the race bar, in the same source.
   const taller = direction === "horizontal";
   byId("bar-size").hidden = taller;
@@ -281,7 +271,6 @@ async function load() {
     const state = await response.json();
     look = saved = state.settings;
     byId("teams-row").hidden = !state.can_show_teams;
-    if (!state.new_team_styles) useOldTeamStyles();
     showLook();
     byId("settings").disabled = false;
     showStatus("");

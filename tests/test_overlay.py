@@ -140,7 +140,7 @@ def test_overlay_routes_require_a_valid_token(tmp_path: Path) -> None:
         state = await client.get(f"/overlay/{token}/state.json")
         assert state.status == 200
         assert state.headers["Cache-Control"] == "no-store"
-        assert await state.json() == {"mogi": None, "settings": DEFAULT_LOOK, "can_show_teams": False, "new_team_styles": False, "version": OVERLAY_VERSION}
+        assert await state.json() == {"mogi": None, "settings": DEFAULT_LOOK, "can_show_teams": False, "version": OVERLAY_VERSION}
 
         assert (await client.get("/overlay/not-a-token")).status == 404
         assert (await client.get("/overlay/not-a-token/state.json")).status == 404
