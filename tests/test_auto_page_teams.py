@@ -106,6 +106,37 @@ def test_adds_up_each_team(orders: list[list[str]], size: int | None, coloured: 
             assert [team["tag"] for team in teams if team["own"]] == ["A" if "A" in totals(teams) else "#6"]
 
 
+FFA = ["Ann", "Bob", "Cat", "Dan", "Eve", "Flo", "Gus", "Hal", "Ian", "Jo", "Kay", "Lou"]
+
+
+@pytest.mark.parametrize("reload", [False, True])
+@pytest.mark.parametrize(
+    ("coloured_race", "yellow"), [(11, 8), (11, 6), (1, 8), (1, 11)], ids=["uneven", "even", "first race", "one other"]
+)
+def test_scenery_that_looks_like_team_colours_makes_no_teams(coloured_race: int, yellow: int, reload: bool) -> None:
+    """On Bowser's Castle, a free for all got a yellow and a red team."""
+    names, races = Names(), []
+    for number in range(1, 13):
+        race = race_of(names, FFA[number % 12 :] + FFA[: number % 12])
+        if number == coloured_race:
+            for place, row in enumerate(race["rows"]):
+                row["colour"] = "Yellow" if place < yellow else "Red"
+        races.append(race)
+    assert run_page(None, races, reload) == [None] * 12
+
+
+def test_team_colours_still_count_when_the_first_race_had_none() -> None:
+    names = Names()
+    unclear = ["Qa", "Wb", "Ec", "Rd", "Ta", "Yb", "Uc", "Id", "Oa", "Pb", "Sc", "Fd"]  # no tags to go by
+    races = [race_of(names, FOURS, "A1", coloured, texts=unclear) for coloured in (False, True, True)]
+    for race in races:
+        for row, name in zip(race["rows"], unclear):
+            row["name"] = names.row(name).as_json()["name"]
+    found = [totals(teams) for teams in run_page(None, races)]
+    assert found[0] is None
+    assert set(found[2]) == {"Red", "Blue", "Green"}
+
+
 def test_a_team_named_after_its_colour_gets_its_tag_once_that_is_clear() -> None:
     names = Names()
     unclear = [{"A1": "Qa", "A2": "Wb", "A3": "Ec", "A4": "Rd"}.get(name, name) for name in FOURS]

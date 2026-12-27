@@ -365,7 +365,10 @@ export class TeamScores {
       return this.nameUnread();
     }
     const players = playing.map((index) => this.players[index]);
-    const teams = coloured && this.couldHaveColours ? teamsByColour(players) : teamsByTag(players, this.teamSize === null ? TEAM_SIZES : [this.teamSize]);
+    // Scenery can look like team colours, but in most races only if they really are.
+    const seen = sum(players.map((player) => sum([...player.colours.values()])));
+    const byColour = coloured && this.couldHaveColours && seen * 2 > players.length * this.races.length;
+    const teams = byColour ? teamsByColour(players, this.teamSize === null ? COLOURED_TEAM_SIZES : [this.teamSize]) : teamsByTag(players, this.teamSize === null ? TEAM_SIZES : [this.teamSize]);
     if (!teams) return;
     for (const [tag, members] of teams) for (const player of members) player.tag = tag;
     this.settled = true;
@@ -424,14 +427,17 @@ export function firstLetter(picture) {
   return letter;
 }
 
-// The game's own teams, named after their tags, or their colours if those can't be read.
-function teamsByColour(players) {
+// The game's own teams, named after their tags, or their colours if those can't be read. Null if they aren't even, apart
+// from players who left.
+function teamsByColour(players, sizes) {
   const colours = new Map();
   for (const player of players) {
     const colour = mostCommon(player.colours)?.[0];
     if (colour) colours.set(colour, [...(colours.get(colour) || []), player]);
   }
-  return colours.size < 2 ? null : nameTeams([...colours.values()], [...colours.keys()]);
+  const largest = Math.max(...[...colours.values()].map((members) => members.length));
+  if (!sizes.some((size) => colours.size * size === PLAYERS && largest <= size)) return null;
+  return nameTeams([...colours.values()], [...colours.keys()]);
 }
 
 // Even teams of players with the same first letter. Null if there's no clear way to make them.
