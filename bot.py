@@ -187,7 +187,7 @@ AUTO_MODE_OVERLAY_LINE: Final[str] = (
 )
 # Sent once per person, after a mogi's last race.
 AUTO_MODE_NOTICE: Final[str] = (
-    "> **New: auto mode.** Tired of typing races? If you use OBS, the bot can add them for you. Try `/auto_mode`."
+    "> **New: auto mode.** If you use OBS, the bot can add your races for you. Try `/auto_mode`."
 )
 
 T = TypeVar("T")
@@ -2057,9 +2057,9 @@ class MogiTrackerBot(discord.Client):
             "",
             "**Setup:** in OBS, add a Browser Source with this URL and place it at the bottom of your scene. "
             "Size it to your OBS canvas (Settings → Video → Base Resolution), width × height:",
-            "• 1080p: 1920 × 200",
-            "• 1440p: 2560 × 267",
-            "• 4K: 3840 × 400",
+            "• 1080p: 1920 × 280",
+            "• 1440p: 2560 × 374",
+            "• 4K: 3840 × 560",
             "",
             "**Customise:** change the style, opacity and points here:",
             f"<{customise_url(self.overlay, token)}>",

@@ -76,7 +76,7 @@ const overlayTab = (() => {
           <div class="actions"><button type="button" class="save" data-ov="save">Save</button><button type="button" data-ov="reset">Reset to defaults</button></div>
         </fieldset><p class="ov-note" data-ov="status" role="status"></p></div>
         <div class="panel"><h2>Add to OBS</h2>
-          <div class="ov-link"><div><b>Race bar</b><small data-ov="bar-size"></small></div><button type="button" data-copy="" aria-label="Copy race bar link">Copy link</button></div>
+          <div class="ov-link"><div><b>Race bar</b><small>1920 × 280 (1440p: 2560 × 374)<span data-ov="taller-note"><br>If yours is shorter, change it in OBS</span></small></div><button type="button" data-copy="" aria-label="Copy race bar link">Copy link</button></div>
           <div class="ov-link" data-ov="teams-link"><div><b>Team scores</b><small>280 × 300 (1440p: 373 × 400)<br>Add as a second browser source</small></div><button type="button" data-copy="?teams" aria-label="Copy team scores link">Copy link</button></div>
           <p class="ov-note">Your links are private, so don't share them or show them on stream.</p>
           <p class="ov-note" data-ov="copy-status" role="status"></p>
@@ -106,8 +106,8 @@ const overlayTab = (() => {
       part("compact-row").hidden = teams === "off";
       part("compact-note").textContent = teams === "vertical" ? "A thinner list, without the points gaps" : "Your team, and one other team at a time";
     }
-    // Horizontal sits above the race bar, in the same source.
-    part("bar-size").innerHTML = teams === "horizontal" ? "1920 × 280 (1440p: 2560 × 374)<br>Taller than before, so resize it in OBS" : "1920 × 200 (1440p: 2560 × 267)";
+    // Horizontal sits above the race bar, in the same source. The recommended height used to be 200, which has no room for it.
+    part("taller-note").hidden = teams !== "horizontal";
     part("teams-link").hidden = part("teams-preview").hidden = teams !== "vertical";
     for (const name of ["horizontal", "vertical"]) part("stage").classList.toggle(name, teams === name);
     send();

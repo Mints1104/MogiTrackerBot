@@ -182,11 +182,11 @@ same messages, each with its own database.
 - Auto mode: the page sends races to `/dashboard/api/auto/race` with the login session, so its routes may only touch that user's own active mogi. Races it
   added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
   within 10 minutes correct it. They're posted in the mogi's `channel_id`. The page can also start a mogi, which goes in the same
-  place as the user's last one (`get_last_mogi_place`), and cancel one with no races. Auto mode is private for now, so it isn't in
-  `HELP_COMMANDS`, the README or the docs.
-- Who can use auto mode: `OverlaySettings.can_use_auto_mode`, the admins plus `AUTO_TESTER_IDS`, until `AUTO_MODE_PUBLIC=true` opens it to
-  everyone. That also turns on `/auto_mode`, its line in `/overlay`, a one-time message after race 12 and the menu's "New" label
-  (`MogiTrackerBot.auto_mode_on`). The docs need an `#auto-mode` section first. Testers get only the Auto mode
+  place as the user's last one (`get_last_mogi_place`), and cancel one with no races. The docs explain it in
+  `#auto-mode`, which `/auto_mode` links to. `/help` adds the command itself (`build_help_embeds`).
+- Who can use auto mode: `OverlaySettings.can_use_auto_mode`, everyone while `AUTO_MODE_PUBLIC=true` (production, since 2026-12-27),
+  otherwise the admins plus `AUTO_TESTER_IDS`. That also turns on `/auto_mode`, its line in `/overlay`, a one-time message after race 12 and the menu's "New" label
+  (`MogiTrackerBot.auto_mode_on`). Everyone but admins gets only the Auto mode
   page and team scores, so its routes use `require_auto_user`, and everything else for admins `require_admin`.
 - Its track and route lists are checked by `tests/test_auto_page.py`. It loads tesseract.js from jsDelivr with pinned hashes (`track_reader.js`), which must be redone when the
   version changes.

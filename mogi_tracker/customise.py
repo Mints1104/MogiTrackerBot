@@ -96,12 +96,12 @@ CUSTOMISE_PAGE = r"""<!doctype html>
         </div>
       </div>
       <label class="row">
-        <span>Show points per race</span>
+        <span>Points per race</span>
         <input type="checkbox" id="points" autocomplete="off" checked>
       </label>
       <div id="teams-row" hidden>
         <div class="row" role="radiogroup" aria-labelledby="teams-label">
-          <span id="teams-label">Team scores (from Auto mode)</span>
+          <span id="teams-label">Team scores<small>From Auto mode</small></span>
           <div class="choices">
             <label><input type="radio" name="teams" value="off" autocomplete="off" checked>Off</label>
             <label><input type="radio" name="teams" value="horizontal" autocomplete="off">Horizontal</label>
@@ -120,21 +120,20 @@ CUSTOMISE_PAGE = r"""<!doctype html>
     </fieldset>
     <p id="status" role="status">Loading your settings…</p>
     <section class="links" aria-labelledby="links-label">
-      <h2 id="links-label">OBS links</h2>
+      <h2 id="links-label">Add to OBS</h2>
       <div class="link-row">
         <div>
           <h3>Race bar</h3>
-          <p id="bar-size"><b>1920 × 200</b> (1440p: 2560 × 267)</p>
-          <p id="taller-size" hidden><b>1920 × 280</b> (1440p: 2560 × 374)<br>Taller than before, so resize it in OBS</p>
+          <p><b>1920 × 280</b> (1440p: 2560 × 374)<span id="taller-note" hidden><br>If yours is shorter, change it in OBS</span></p>
         </div>
         <button type="button" id="copy" aria-label="Copy race bar link">Copy link</button>
       </div>
       <div class="link-row" id="teams-link" hidden>
         <div>
-          <h3>Team table</h3>
-          <p><b>280 × 300</b> (1440p: 373 × 400)<br>It shrinks to fit 6 teams, and scrolls if there are more<br>Add this as a new browser source</p>
+          <h3>Team scores</h3>
+          <p><b>280 × 300</b> (1440p: 373 × 400)<br>Add as a second browser source</p>
         </div>
-        <button type="button" id="copy-teams" aria-label="Copy team table link">Copy link</button>
+        <button type="button" id="copy-teams" aria-label="Copy team scores link">Copy link</button>
       </div>
       <p class="tip">Not updating? Refresh the source in OBS. <span id="copy-status" role="status"></span></p>
     </section>
@@ -170,8 +169,8 @@ function showLook() {
   byId("compact-note").textContent = direction === "vertical" ? "A thinner list, without the points gaps" : "Your team, and one other team at a time";
   // Horizontal sits above the race bar, in the same source.
   const taller = direction === "horizontal";
-  byId("bar-size").hidden = taller;
-  byId("taller-size").hidden = !taller;
+  // The recommended height used to be 200, which has no room for these.
+  byId("taller-note").hidden = !taller;
   byId("teams-link").hidden = teamsPreview.hidden = direction !== "vertical";
   byId("stage").classList.toggle("taller", taller);
   sendLook();
