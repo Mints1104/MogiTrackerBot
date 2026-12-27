@@ -1,8 +1,9 @@
 """Deploy the bot to the server from this PC.
 
     .venv/Scripts/python.exe scripts/deploy.py --remote opc@HOST --key PATH_TO_KEY [--dry-run]
+    .venv/Scripts/python.exe scripts/deploy.py --test
 
-Runs the tests, then copies over bot.py, mogi_tracker/*.py, mogi_tracker/auto_js/*.js and requirements.txt where
+Runs the tests (unless this exact version passed them in the last day; --test only does this part), then copies over bot.py, mogi_tracker/*.py, mogi_tracker/auto_js/*.js and requirements.txt where
 they differ from the server's, and restarts the bot. It stops if:
   - someone has started a mogi or logged a race in the last 30 minutes (--even-if-busy overrides this)
   - the server's copy of a file was never in git, so deploying would lose changes (--force overrides this;
@@ -15,6 +16,7 @@ packages or database migrations; a copy of the database from just before is kept
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import hashlib
 import io
 import shlex
@@ -22,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +32,10 @@ PATTERNS = ["bot.py", "mogi_tracker/*.py", "mogi_tracker/auto_js/*.js", "require
 TEST_TEMP = ROOT / ".pytest_tmp"
 # These take about as long as half of the others together, so each runs on its own.
 SLOW_TESTS = ["test_auto_page_reading.py", "test_auto_page_teams.py"]
+# Everything the tests' results depend on. Their pictures aren't in git, so those are added separately.
+TESTED = [*PATTERNS, "tests", "scripts"]
+# A day, as a few tests use today's date.
+TESTS_COUNT_FOR = 24 * 60 * 60
 
 # Exits 3 if the bot is busy, 1 if the new version was rolled back. $1 app folder, $2 service,
 # $3 "busy-ok" or "check-busy", $4 uploaded tar, then the files in it.
@@ -137,17 +144,56 @@ def run_tests() -> bool:
     return passed
 
 
+def tested_version() -> str:
+    """A hash of everything that could change the tests' results, including untracked files and installed packages."""
+    listed = git("ls-files", "--cached", "--others", "--exclude-standard", "--", *TESTED)
+    if listed.returncode != 0:
+        sys.exit(f"Couldn't list the files to test. {listed.stderr}")
+    version = hashlib.sha256(sys.version.encode())
+    for package in sorted(f"{found.metadata['Name']} {found.version}" for found in importlib.metadata.distributions()):
+        version.update(package.encode() + b"\0")
+    names = [name for name in sorted(set(listed.stdout.splitlines())) if (ROOT / name).is_file()]
+    for name in names:
+        content = unix((ROOT / name).read_bytes())
+        version.update(f"{name} {len(content)}\0".encode() + content)
+    pictures = [file for file in (ROOT / "tests" / "samples").rglob("*") if file.is_file()]
+    for name in sorted(f"{file.relative_to(ROOT).as_posix()} {file.stat().st_size}" for file in pictures):
+        version.update(name.encode() + b"\0")
+    return version.hexdigest()
+
+
+def tests_pass() -> bool:
+    """Run the tests, unless they already passed for this exact version."""
+    # In .git, so it's never committed and every worktree shares it.
+    passed_file = Path(ROOT, git("rev-parse", "--git-common-dir").stdout.strip()) / "tests-passed"
+    version = tested_version()
+    if passed_file.is_file() and passed_file.read_text() == version and time.time() - passed_file.stat().st_mtime < TESTS_COUNT_FOR:
+        print("This version already passed the tests.")
+        return True
+    if not run_tests():
+        return False
+    # A file edited while they ran may not have been tested.
+    if tested_version() == version:
+        passed_file.write_text(version)
+    return True
+
+
 def main() -> int:
     """Test, compare, copy, restart and check, stopping at the first problem."""
     parser = argparse.ArgumentParser(description="Deploy the bot to the server.")
-    parser.add_argument("--remote", required=True, help="e.g. opc@203.0.113.5")
-    parser.add_argument("--key", required=True, help="SSH private key")
+    parser.add_argument("--remote", help="e.g. opc@203.0.113.5")
+    parser.add_argument("--key", help="SSH private key")
     parser.add_argument("--app-dir", default="/home/opc/mogi-bot")
     parser.add_argument("--service", default="mogitracker")
     parser.add_argument("--dry-run", action="store_true", help="only show which files differ")
     parser.add_argument("--even-if-busy", action="store_true", help="restart even if someone is mid-mogi")
     parser.add_argument("--force", action="store_true", help="overwrite server files that were never in git")
+    parser.add_argument("--test", action="store_true", help="only run the tests, so that deploying can skip them")
     args = parser.parse_args()
+    if args.test:
+        return 0 if tests_pass() else 1
+    if not args.remote or not args.key:
+        parser.error("--remote and --key are needed to deploy")
 
     options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-i", args.key]
 
@@ -185,7 +231,7 @@ def main() -> int:
         sys.exit("Stopped: check what's on the server first, or use --force to overwrite it.")
 
     sys.stdout.flush()  # Keep our output in order with the test output.
-    if not run_tests():
+    if not tests_pass():
         sys.exit("Stopped: the tests failed.")
 
     buffer = io.BytesIO()

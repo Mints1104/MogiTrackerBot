@@ -62,6 +62,9 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
 .venv/Scripts/python.exe -m pytest -q --basetemp=.pytest_tmp
 rm -rf .pytest_tmp
 
+# all tests, four groups at once. Deploying the same version within a day then skips them
+.venv/Scripts/python.exe scripts/deploy.py --test
+
 # overlay, customise page and web dashboard with example data (no token needed)
 .venv/Scripts/python.exe scripts/preview_overlay.py
 
@@ -237,7 +240,7 @@ same messages, each with its own database.
 ## Deploying
 
 The bot runs as the `mogitracker` systemd service on an Oracle Cloud VM (see `DEPLOY_ORACLE.md`).
-Deploy with `scripts/deploy.py` (full command in `CLAUDE.local.md`). It runs the tests, copies `bot.py`,
+Deploy with `scripts/deploy.py` (full command in `CLAUDE.local.md`). It runs the tests (unless that version just passed them), copies `bot.py`,
 `mogi_tracker/*.py`, `mogi_tracker/auto_js/*.js` and `requirements.txt`, restarts the bot, and puts the old version back if it doesn't log
 in. It refuses while someone is mid-mogi. Other files (`scripts/`, `deploy/`) need copying with `scp`.
 
