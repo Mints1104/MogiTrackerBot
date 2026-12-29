@@ -176,7 +176,7 @@ class AddRaceResult:
 @dataclass(frozen=True)
 class AutoRaceResult:
     """What happened to a race from auto mode. `status` is one of:
-    "saved"; "repeat" (this same race was saved by an earlier try); "typed" (the player already typed it, as `entry`);
+    "saved"; "repeat" (this same race was saved by an earlier try, or by another tab); "typed" (the player already typed it, as `entry`);
     "no_mogi"; "wrong_gamemode"; or "too_old" (it finished before the current mogi started)."""
 
     status: str
@@ -591,11 +591,14 @@ class Database:
             conn.execute("ALTER TABLE leaderboard_members ADD COLUMN name TEXT")
 
     def _migrate_auto_mode(self, conn: sqlite3.Connection) -> None:
-        """Where each mogi was started, and which races auto mode added (its ID for the race; NULL if typed)."""
+        """Where each mogi was started, and which races auto mode added (its ID for the race; NULL if typed) and when they
+        finished."""
         if "channel_id" not in {row["name"] for row in conn.execute("PRAGMA table_info(mogis)")}:
             conn.execute("ALTER TABLE mogis ADD COLUMN channel_id TEXT")
         if "auto_id" not in {row["name"] for row in conn.execute("PRAGMA table_info(race_entries)")}:
             conn.execute("ALTER TABLE race_entries ADD COLUMN auto_id TEXT")
+        if "finished_at" not in {row["name"] for row in conn.execute("PRAGMA table_info(race_entries)")}:
+            conn.execute("ALTER TABLE race_entries ADD COLUMN finished_at TEXT")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_race_entries_auto_id ON race_entries(auto_id) WHERE auto_id IS NOT NULL"
         )
@@ -1005,6 +1008,26 @@ class Database:
                 mogi = ActiveMogi(sent["mogi_id"], sent["gamemode"])
                 return AutoRaceResult("repeat", mogi, _entry_at(conn, mogi.mogi_id, sent["race_number"]))
 
+            # The page can be open twice, and each one makes its own ID. A race on the same track that finished after this
+            # one's map came up is this one. Checked before the active mogi, because race 12 finishes it.
+            copy = conn.execute(
+                """
+                SELECT race_entries.mogi_id, race_entries.race_number, mogis.gamemode
+                FROM race_entries
+                JOIN mogis ON mogis.id = race_entries.mogi_id
+                WHERE mogis.user_id = ?
+                  AND mogis.status IN ('ACTIVE', 'COMPLETED')
+                  AND race_entries.track_abbr = ?
+                  AND julianday(race_entries.finished_at) > julianday(?)
+                ORDER BY race_entries.id DESC
+                LIMIT 1
+                """,
+                (str(user_id), track_abbr, started.isoformat()),
+            ).fetchone()
+            if copy is not None:
+                mogi = ActiveMogi(copy["mogi_id"], copy["gamemode"])
+                return AutoRaceResult("repeat", mogi, _entry_at(conn, mogi.mogi_id, copy["race_number"]))
+
             active = _active_mogi_row(conn, user_id)
             if active is None:
                 return AutoRaceResult("no_mogi")
@@ -1027,10 +1050,10 @@ class Database:
             race_number = max((row["race_number"] for row in rows), default=0) + 1
             conn.execute(
                 """
-                INSERT INTO race_entries (mogi_id, race_number, track_abbr, placement, created_at, auto_id)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO race_entries (mogi_id, race_number, track_abbr, placement, created_at, auto_id, finished_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (mogi.mogi_id, race_number, track_abbr, placement, now.isoformat(), auto_id),
+                (mogi.mogi_id, race_number, track_abbr, placement, now.isoformat(), auto_id, finished.isoformat()),
             )
             return AutoRaceResult("saved", mogi, _entry_at(conn, mogi.mogi_id, race_number))
 

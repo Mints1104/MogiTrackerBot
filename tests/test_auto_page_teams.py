@@ -236,6 +236,17 @@ def test_the_page_names_a_team_once_its_tag_can_be_read() -> None:
     assert [teams[0]["tag"] for teams in run_page(None, races)] == ["#1", "#1", "A"]
 
 
+@pytest.mark.parametrize("texts, tag", [
+    (["TVC", "10200bye"], "1"),  # how "1 VC" and "10200 bye" were read in a real 2v2 with a T team
+    (["XVC", "10200bye"], "#1"),  # no X team, so either could be right
+])
+def test_a_tag_another_team_has_is_a_wrong_read(texts: list[str], tag: str) -> None:
+    names = Names()
+    rows = [names.row(name).as_json() for name in PAIRS]
+    races = [{"place": 1, "texts": [*texts, "Tieuntigre", "Thrive", *PAIRS[4:]], "rows": rows}] * 3
+    assert [teams[0]["tag"] for teams in run_page(None, races)] == [tag] * 3
+
+
 def test_the_page_can_name_a_team_after_a_japanese_tag() -> None:
     names = Names()
     rows = [names.row(name).as_json() for name in PAIRS]

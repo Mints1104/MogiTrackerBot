@@ -16,6 +16,9 @@ const FIRST_RETRY_MS = 5000, LONGEST_RETRY_MS = 60000;
 const RACE_MS = 180000;
 // Reconnecting to OBS while the map is up reads the same map again.
 const SAME_RACE_MS = 60000;
+// How long to wait for another tab to stop reading.
+const TURN_MS = 1500;
+const OTHER_TAB = "Auto mode is already running in another tab. Use that one, or close it and press Connect OBS here.";
 const FORMATS = [["", "Work it out"], [String(FREE_FOR_ALL), "FFA"], ["2", "2v2"], ["3", "3v3"], ["4", "4v4"], ["6", "6v6"]];
 const MAX_TAG = 8;
 const SOUND_KEY = "auto-sound", TEAMS_KEY = "auto-teams", CHECKED_KEY = "auto-picture-checked";
@@ -31,6 +34,7 @@ const SHORTEST_RACE_MS = 30000;
 // `guide` links to the setup guide, or is empty.
 export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen, onSaved, guide }) {
   // "off", "starting", "on", "still" (the picture isn't changing) or "lost".
+  let endTurn = null;  // lets another tab read, or null if this one isn't
   let phase = "off", problem = "", unreachable = false, reconnecting = false;
   // The first time OBS is connected, the player is asked if the picture is right: "ask", "fix" (it isn't) or "" once it is.
   let pictureCheck = localStorage.getItem(CHECKED_KEY) ? "" : "ask";
@@ -401,6 +405,19 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     reader.postMessage({ frame }, [frame]);
   }
 
+  // Only one tab can read at a time, because each would send every race. The browser gives the turn to the next tab once this
+  // one lets go or closes. Gives whether this tab has it.
+  async function takeTurn() {
+    if (endTurn) return true;
+    return new Promise((resolve, reject) => {
+      // Waits a little, as the page from before a refresh can take a moment to go.
+      navigator.locks.request("auto-mode", { signal: AbortSignal.timeout(TURN_MS) }, () => {
+        resolve(true);
+        return new Promise((done) => { endTurn = done; });
+      }).catch((error) => (error.name === "TimeoutError" || error.name === "AbortError" ? resolve(false) : reject(error)));
+    });
+  }
+
   // Everything behind the Connect OBS button: opens the camera, starts the worker and sends it the pictures.
   async function connect(id = "") {
     problem = "";
@@ -412,6 +429,11 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (pictureCheck) pictureCheck = "ask";
     draw();
     try {
+      if (!await takeTurn()) {
+        disconnect();
+        problem = OTHER_TAB;
+        return draw();
+      }
       audio ??= new AudioContext();  // silent until a click, which it may not have had after a refresh
       stream?.getTracks().forEach((track) => track.stop());
       stream = await openCamera(id);
@@ -486,6 +508,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     stream = video.srcObject = hiddenVideo.srcObject = null;
     current = null;
     phase = "off";
+    endTurn?.();
+    endTurn = null;
   }
   // The worker looked at a picture. `still` is how long they've all been the same.
   function onPicture(still) {
@@ -529,7 +553,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       return `<div class="panel strip"><b>Connecting to OBS again...</b><span class="status">If your browser asks to use your camera, press Allow.</span></div>`;
     }
     if (phase === "off" || phase === "starting") {
-      const warning = phase === "off" && mogi?.active
+      const warning = phase === "off" && mogi?.active && problem !== OTHER_TAB
         ? `<div class="panel strip warn" role="alert"><b><span class="bad">●</span> Not reading your game</b><span class="status">You have a mogi running, but its races won't be added until you connect OBS.</span><button data-auto-do="connect">Connect OBS</button></div>`
         : "";
       return `${warning}<div class="panel"><h2>Add your races automatically</h2>

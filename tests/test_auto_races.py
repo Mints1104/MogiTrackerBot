@@ -71,7 +71,7 @@ def test_a_race_is_saved_and_posted_where_the_mogi_started(setup: Setup) -> None
 def test_a_whole_mogi_is_saved_with_its_recap_card(setup: Setup) -> None:
     mogi_id = setup.start_mogi()
     for _ in range(MAX_MOGI_RACES):
-        setup.send("Faraway Oasis", 1)
+        setup.send("Faraway Oasis", 1, started_ago=0)
 
     assert setup.db.get_mogi_for_user(0, USER, mogi_id).status == "COMPLETED"
     assert len(setup.posts()) == MAX_MOGI_RACES + 1
@@ -90,6 +90,29 @@ def test_a_lost_answer_never_adds_a_race_twice(setup: Setup, races_before: int) 
         assert setup.send("Faraway Oasis", 3, id="b" * 32) == f"Added to your mogi as race {races_before + 1}."
 
     assert setup.races(mogi_id) == [("BC", 5)] * races_before + [("FO", 3)]
+
+
+@pytest.mark.parametrize("races_before", [0, MAX_MOGI_RACES - 1])
+def test_two_open_pages_add_a_race_once(setup: Setup, races_before: int) -> None:
+    mogi_id = setup.start_mogi()
+    for _ in range(races_before):
+        setup.db.add_race_entry(mogi_id, "BC", 5)
+
+    # Each page has its own ID for the race, and one can be a bit behind or read the place differently.
+    for race in ({}, {}, {"started_ago": 160, "finished_ago": 10}):
+        assert setup.send("Faraway Oasis", 3, **race) == f"Added to your mogi as race {races_before + 1}."
+    setup.send("Faraway Oasis", 4)
+
+    assert setup.races(mogi_id) == [("BC", 5)] * races_before + [("FO", 3)]
+    assert sum("Race" in post for post in setup.posts()) == 1
+
+
+def test_the_same_track_twice_in_a_row_is_two_races(setup: Setup) -> None:
+    mogi_id = setup.start_mogi()
+    # Both sent at once, after the connection came back.
+    setup.send("Faraway Oasis", 3, started_ago=400, finished_ago=250)
+    setup.send("Faraway Oasis", 5, started_ago=200, finished_ago=50)
+    assert setup.races(mogi_id) == [("FO", 3), ("FO", 5)]
 
 
 @pytest.mark.parametrize(
@@ -116,7 +139,7 @@ def test_typing_a_race_after_auto_mode_replaces_it(setup: Setup) -> None:
 
     # Another track is another race, and so is the same track much later.
     setup.bot.record_race_entry(active, "BC", 1)
-    setup.send("Faraway Oasis", 2)
+    setup.send("Faraway Oasis", 2, started_ago=0)
     with sqlite3.connect(setup.db.db_path) as conn:
         conn.execute("UPDATE race_entries SET created_at = '2026-01-01T01:00:00+00:00'")
     setup.bot.record_race_entry(active, "FO", 5)
@@ -197,6 +220,7 @@ def test_older_databases_get_the_new_columns(tmp_path: Path) -> None:
     with sqlite3.connect(db.db_path) as conn:
         conn.execute("DROP INDEX idx_race_entries_auto_id")
         conn.execute("ALTER TABLE race_entries DROP COLUMN auto_id")
+        conn.execute("ALTER TABLE race_entries DROP COLUMN finished_at")
         conn.execute("ALTER TABLE mogis DROP COLUMN channel_id")
         conn.execute("INSERT INTO mogis (guild_id, user_id, gamemode, status, created_at) VALUES ('5', '1', 12, 'ACTIVE', '2026-01-01T00:00:00+00:00')")
     db.initialize()

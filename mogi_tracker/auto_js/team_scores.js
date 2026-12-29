@@ -384,15 +384,20 @@ export class TeamScores {
       for (const player of this.players) {
         if (player.tag === tag) for (const [reading, times] of player.readings) add(letters, [...reading][0].toUpperCase(), times);
       }
-      let [letter, times] = mostCommonLetter(letters) || ["", 0];
-      const total = sum([...letters.values()]);
+      const taken = new Set(this.players.map((player) => player.tag));
+      let [letter, times] = mostCommonLetter(letters) || ["", 0], total = sum([...letters.values()]);
+      // If the reads don't agree, another team's tag is a wrong read: "1 VC" was read as "TVC" with a T team in the room.
+      if (times * 2 <= total) {
+        for (const read of [...letters.keys()]) if (taken.has(read)) letters.delete(read);
+        [letter, times] = mostCommonLetter(letters) || ["", 0];
+        total = sum([...letters.values()]);
+      }
       // I, l and 1 look the same in the game's font, so together they can be one tag. An I on its own is often read as 1,
       // so 1 only counts as how many there are.
       const strokes = new Map([...letters].filter(([read]) => STROKES.includes(read))), strokeTimes = sum([...strokes.values()]);
       strokes.delete("1");
       if (times * 2 <= total && strokes.size) [letter, times] = [mostCommon(strokes)[0], strokeTimes];
-      const taken = this.players.some((player) => player.tag === letter);
-      if (/^[\p{L}\p{N}]$/u.test(letter) && !taken && times * 2 > total) this.renameTeam(tag, letter);
+      if (/^[\p{L}\p{N}]$/u.test(letter) && !taken.has(letter) && times * 2 > total) this.renameTeam(tag, letter);
     }
   }
 

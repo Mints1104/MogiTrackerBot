@@ -180,7 +180,7 @@ same messages, each with its own database.
   except the admin page's. Requests that change data must also call `require_own_page` (Origin check). Mogi edits go
   through `edit_mogi`, which checks the owner and allows active mogis too (the Auto mode page's Edit buttons). The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
 - Auto mode: the page sends races to `/dashboard/api/auto/race` with the login session, so its routes may only touch that user's own active mogi. Races it
-  added have an `auto_id` in `race_entries`, which stops retries adding them twice, and lets someone typing the same track
+  added have an `auto_id` in `race_entries`, which stops retries adding them twice (`finished_at` does that for a second open page, which makes its own IDs; tabs of one browser take turns with a Web Lock, `takeTurn`), and lets someone typing the same track
   within 10 minutes correct it. They're posted in the mogi's `channel_id`. The page can also start a mogi, which goes in the same
   place as the user's last one (`get_last_mogi_place`), and cancel one with no races. The docs explain it in
   `#auto-mode`, which `/auto_mode` links to. `/help` adds the command itself (`build_help_embeds`).

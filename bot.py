@@ -169,7 +169,8 @@ DASHBOARD_NOTICE: Final[str] = (
 # Notices shown once per person, as stored in seen_notices.
 SEEN_DASHBOARD: Final[str] = "dashboard"
 SEEN_LEADERBOARD: Final[str] = "leaderboard"
-SEEN_AUTO_MODE: Final[str] = "auto mode"
+# A new name, so people who were sent the first version (as "auto mode") get this one too.
+SEEN_AUTO_MODE: Final[str] = "auto mode 2"
 
 # Auto mode. All of this only shows once it's public (`auto_mode_on`).
 AUTO_MODE_GUIDE_URL: Final[str] = "https://mogitracker.com/docs/#auto-mode"
@@ -178,11 +179,13 @@ AUTO_MODE_MESSAGE: Final[str] = (
     "You need OBS showing your game in English, and Chrome, Edge or Firefox on the same PC."
 )
 AUTO_MODE_OVERLAY_LINE: Final[str] = (
-    "**Auto mode** can add your races for you through OBS. Set it up with `/auto_mode`."
+    "**Auto mode** tracks your races automatically through OBS, and can show live team scores on your overlay. "
+    "Set it up with `/auto_mode`."
 )
 # Sent once per person, after a mogi's last race.
 AUTO_MODE_NOTICE: Final[str] = (
-    "> **New: auto mode.** If you use OBS, the bot can add your races for you. Try `/auto_mode`."
+    "> **New: Auto mode.** Tracks your races automatically through OBS. In team mogis, it can show live team scores "
+    "on your stream overlay too! Use `/auto_mode` to set it up."
 )
 
 T = TypeVar("T")
