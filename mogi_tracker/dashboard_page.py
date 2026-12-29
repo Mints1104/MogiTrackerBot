@@ -160,7 +160,7 @@ tr.detail td { padding: 6px 12px 14px; }
 .automode .save { background: var(--accent); color: #fff; }
 .automode button:disabled { opacity: .45; cursor: default; }
 .automode tbody tr:last-child td { border: 0; }
-.automode .ok { color: var(--good); }
+.automode .ok { color: var(--good); } .automode .unsure { color: #f0b429; }
 .strip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; }
 .strip button { margin-left: auto; }
 .strip button + button { margin-left: 0; }

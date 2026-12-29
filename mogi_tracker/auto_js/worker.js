@@ -1,5 +1,5 @@
 // Reads the camera's pictures away from the page, because browsers slow a hidden page's own timers down.
-import { EXTRA_ROW, EXTRA_ROW_NUMBER, LABEL, findMapLabel, findPlace, findRouteLabels } from "./recognise.js";
+import { EXTRA_ROW, EXTRA_ROW_NUMBER, LABEL, findMapLabel, findPlace, findRouteLabels, isCameraOff } from "./recognise.js";
 import { chooseListPictures, hasTotals, readFinalStandings, readMapStandings, readRaceList, readResults } from "./standings.js";
 import { middle } from "./team_scores.js";
 
@@ -76,7 +76,7 @@ async function postListPhotos(chosen) {
 }
 
 // A few pixels of the last picture, and when they last changed: OBS keeps sending one picture when its camera is off.
-let sample = null, changed = 0;
+let sample = null, changed = 0, cameraOff = false;
 function checkMoving(data, now) {
   const next = new Uint8Array(400);
   for (let i = 0; i < next.length; i++) next[i] = data[((i * 2311) % (1280 * 720)) * 4 + 1];
@@ -91,6 +91,7 @@ function look(frame, now) {
   context.drawImage(frame, 0, 0, 1280, 720);
   const { data } = context.getImageData(0, 0, 1280, 720);
   checkMoving(data, now);
+  cameraOff = isCameraOff(data);
   if (mapPhotoWanted) postPhoto("map");
   mapPhotoWanted = false;
   const spots = findRouteLabels(data), top = spots.length ? null : findMapLabel(data);
@@ -157,7 +158,7 @@ function take(frame, now) {
   try {
     last = now;
     look(frame, now);
-    postMessage({ type: "picture", still: now - changed });
+    postMessage({ type: "picture", still: now - changed, cameraOff });
   } catch (error) {
     postMessage({ type: "error", message: String(error) });
   } finally {

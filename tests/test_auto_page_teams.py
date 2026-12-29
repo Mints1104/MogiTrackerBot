@@ -263,6 +263,31 @@ def test_a_japanese_tag_counts_when_its_marks_are_missed() -> None:
     assert run_page(None, races)[-1][0]["tag"] == "\u3054"
 
 
+@pytest.mark.parametrize("people, teams", [
+    # A real free for all, where 9 players shared a first letter with someone.
+    ("Mints Baveux ErwanH JulusM Amphinobi Bjorkinglt a-hisa J4M ASuka Facundo Mitya Taha", False),
+    ("Ann Abe Bob Bea Cat Cy Dan Dee Eve Ed Flo Gus", True),  # 2v2, with one tag that can't be matched
+    ("Ann Abe Ali Bob Bea Ben Cat Cy Col Dan Eve Flo", True),  # 3v3
+    ("Ann Abe Ali Ada Bob Bea Ben Bo Cat Dan Eve Flo", True),  # 4v4
+    ("Ann Abe Bob Bea Cat Cy Dan Dee Eve Ed Flo", True),  # 2v2, with someone missing
+    ("Ann Abe Ali Ada Bob Bea Ben Bo Cat Cy Col", True),  # 4v4, with someone missing
+    ("Ann Abe Ali Ada Bob Bea Ben Cat Cy Dan Eve Flo", False),
+])
+def test_teams_need_first_letters_that_make_even_teams(people: str, teams: bool) -> None:
+    script = """
+import { readFileSync } from "node:fs";
+const { Player, looksLikeTeams } = await import(process.argv[1] + "team_scores.js");
+const { names, texts } = JSON.parse(readFileSync(0, "utf8"));
+const players = names.map((name, i) => {
+  const bytes = Buffer.from(name, "base64");
+  return Object.assign(new Player(new Float32Array(new Uint8Array(bytes).buffer)), { readings: new Map([[texts[i], 1]]) });
+});
+console.log(JSON.stringify(looksLikeTeams({ teamSize: null, players, places: new Map(players.map((_, i) => [i + 1, i])) })));"""
+    names, texts = Names(), people.split()
+    data = {"names": [names.row(name).as_json()["name"] for name in texts], "texts": texts}
+    assert run_node(script, json.dumps(data).encode()) is teams
+
+
 @pytest.mark.parametrize("reload", [False, True])
 def test_a_free_for_all_shows_every_player(reload: bool) -> None:
     """Someone who disconnects and comes back keeps the points the game took from them."""

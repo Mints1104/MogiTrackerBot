@@ -11,6 +11,8 @@ import { ROOM, RoomScores } from "./room_scores.js";
 import { FREE_FOR_ALL, TeamScores, looksLikeTeams } from "./team_scores.js";
 
 const NO_PICTURE_MS = 5000, STILL_MS = 30000;
+// How long OBS's "camera off" picture has to show, as it can flash up while the camera starts.
+const CAMERA_OFF_MS = 1000;
 const FIRST_RETRY_MS = 5000, LONGEST_RETRY_MS = 60000;
 // How long before its result a race is taken to have started, if its map wasn't seen.
 const RACE_MS = 180000;
@@ -21,7 +23,7 @@ const TURN_MS = 1500;
 const OTHER_TAB = "Auto mode is already running in another tab. Use that one, or close it and press Connect OBS here.";
 const FORMATS = [["", "Work it out"], [String(FREE_FOR_ALL), "FFA"], ["2", "2v2"], ["3", "3v3"], ["4", "4v4"], ["6", "6v6"]];
 const MAX_TAG = 8;
-const SOUND_KEY = "auto-sound", TEAMS_KEY = "auto-teams", CHECKED_KEY = "auto-picture-checked";
+const SOUND_KEY = "auto-sound", TEAMS_KEY = "auto-teams", CHECKED_KEY = "auto-picture-checked", CLOSED_KEY = "auto-picture-closed";
 // The camera this tab is reading, so it can connect again after a refresh. Gone once the player presses Stop.
 const CAMERA_KEY = "auto-camera";
 // The race being played, so a refresh doesn't forget its track. After this long, it must be over.
@@ -33,12 +35,12 @@ const SHORTEST_RACE_MS = 30000;
 // `tools` are the dashboard's own helpers, and `isOpen` says whether this page is the one showing.
 // `guide` links to the setup guide, or is empty.
 export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen, onSaved, guide }) {
-  // "off", "starting", "on", "still" (the picture isn't changing) or "lost".
   let endTurn = null;  // lets another tab read, or null if this one isn't
+  // "off", "starting", "on", "still" (the picture isn't changing), "camera off" (OBS's virtual camera is) or "lost".
   let phase = "off", problem = "", unreachable = false, reconnecting = false;
   // The first time OBS is connected, the player is asked if the picture is right: "ask", "fix" (it isn't) or "" once it is.
   let pictureCheck = localStorage.getItem(CHECKED_KEY) ? "" : "ask";
-  const checkingPicture = () => reading() && pictureCheck !== "";
+  const checkingPicture = () => reading() && phase !== "camera off" && pictureCheck !== "";
   // The mogi from the server, and the one races went into, which stays on the page once it's finished.
   let mogi = null, playedMogi = null;
   // Where races of a mogi started here get posted, or null. And whether one is being started or cancelled, and what went wrong.
@@ -64,7 +66,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   const pickScores = () => { if (mogi) scores = mogi.gamemode === ROOM ? roomScores : smallScores; };
   const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true });
 
-  const reading = () => phase === "on" || phase === "still";
+  const reading = () => phase === "on" || phase === "still" || phase === "camera off";
   const report = createReport({ api, esc, ordinal, mogi: () => shown(), draw: () => draw("report"), facts: () => ({
     phase, problem, unreachable, waiting: help.length, track: current?.track ?? null, camera: stream?.getVideoTracks()[0]?.getSettings().height ?? null,
     // Tags and points, without the players' names.
@@ -447,7 +449,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       loadNameReader().catch((error) => console.error(error));  // early, as the first time is a big download
       made.onmessage = ({ data }) => {
         if (worker !== made) return;
-        if (data.type === "picture") onPicture(data.still);
+        if (data.type === "picture") onPicture(data);
         else if (data.type === "next") sendPicture(made);
         else if (data.type === "ended") setPhase("lost");
         else if (data.type === "photo") {
@@ -512,15 +514,17 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     endTurn = null;
   }
   // The worker looked at a picture. `still` is how long they've all been the same.
-  function onPicture(still) {
+  function onPicture({ still, cameraOff }) {
     lastPicture = performance.now();
-    setPhase(still > STILL_MS ? "still" : "on");
+    if (cameraOff) {
+      if (still > CAMERA_OFF_MS) setPhase("camera off");
+    } else setPhase(still > STILL_MS ? "still" : "on");
   }
   function setPhase(next) {
     if (phase === next || phase === "off" || phase === "starting") return;
     phase = next;
-    if (next === "lost") beep();
-    draw("status");
+    if (next === "lost" || next === "camera off") beep();
+    draw(pictureCheck ? undefined : "status");  // the picture moves up while the player's asked about it
   }
 
   // Two short notes, if the player turned the sound on.
@@ -573,12 +577,17 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         <span class="status">Races won't be added until it's back. Start the virtual camera again in OBS.</span>
         <button data-auto-do="report">Report a problem</button><button data-auto-do="connect">Reconnect</button></div>`;
     }
+    if (phase === "camera off") {
+      return `<div class="panel strip warn" role="alert"><b><span class="bad">●</span> Your virtual camera is off</b>
+        <span class="status">Press Start Virtual Camera in OBS. Your races won't be added until you do.</span>
+        <button data-auto-do="report">Report a problem</button><button data-auto-do="stop">Stop</button></div>`;
+    }
     if (checkingPicture()) return pictureCheck === "ask" ? askPictureHtml() : fixPictureHtml();
     const found = shown();
     const facts = !found ? "" : `${found.gamemode}p mogi · ${found.races.length} of 12 races · ${points(found)} pts`;
     let state = `<b><span class="ok">●</span> Reading OBS</b>`, note = facts;
     if (unreachable) [state, note] = [`<b><span class="bad">●</span> Can't reach the bot</b>`, "Your races are kept and will be added once it answers. Keep this tab open."];
-    else if (phase === "still") note = "The picture isn't moving. If your game is, start the virtual camera again in OBS.";
+    else if (phase === "still") [state, note] = [`<b><span class="unsure">●</span> The picture isn't moving</b>`, "If your game is, start the virtual camera again in OBS."];
     return `<div class="panel strip${unreachable || phase === "still" ? " warn" : ""}">${state}<span class="status">${note}</span><button data-auto-do="report">Report a problem</button><button data-auto-do="stop">Stop</button></div>`;
   }
 
@@ -819,7 +828,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     const picker = cameras.length < 2 ? "" : cameraPicker();
     return `<p class="status">You can switch to another tab, but keep this one open.</p>
       <label class="status"><input type="checkbox" id="auto-sound"${localStorage.getItem(SOUND_KEY) === "on" ? " checked" : ""}> Play a sound when a race needs me</label>
-      <details><summary class="status">Check the picture</summary><div id="auto-video"></div>${picker}</details>`;
+      <details id="auto-picture"${localStorage.getItem(CLOSED_KEY) ? "" : " open"}><summary class="status">Check the picture</summary><div id="auto-video"></div>${picker}</details>`;
   }
 
   const parts = { status: statusHtml, report: report.html, help: helpHtml, main: mainHtml, teams: teamsHtml, table: table.html, foot: footHtml };
@@ -919,7 +928,13 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       beep();
     }
   });
-  document.addEventListener("toggle", (event) => { if (event.target.id === "auto-fix") fixing = event.target.open; }, true);
+  document.addEventListener("toggle", (event) => {
+    if (event.target.id === "auto-fix") fixing = event.target.open;
+    else if (event.target.id === "auto-picture") {
+      if (event.target.open) localStorage.removeItem(CLOSED_KEY);
+      else localStorage.setItem(CLOSED_KEY, "yes");
+    }
+  }, true);
   addEventListener("beforeunload", (event) => {
     if (reading() || unreachable) event.preventDefault();
   });

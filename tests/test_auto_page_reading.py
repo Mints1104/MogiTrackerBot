@@ -6,7 +6,7 @@ import re
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from mogi_tracker.dashboard import AUTO_JS
 from tests.auto_mode_helpers import (
@@ -17,7 +17,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="needs Node.js")
 needs_samples = pytest.mark.skipif(not (SAMPLES / "races.json").is_file(), reason="needs the game pictures, which aren't in the repo")
 
 READ = """
-const { findPlace, findMapLabel } = await import(process.argv[1] + "recognise.js");
+const { findPlace, findMapLabel, isCameraOff } = await import(process.argv[1] + "recognise.js");
 const { readFileSync } = await import("node:fs");
 const all = readFileSync(0), size = 1280 * 720 * 4, found = [];
 for (let at = 0; at < all.length; at += size) found.push(%s(all.subarray(at, at + size), true));
@@ -113,6 +113,23 @@ def test_takes_one_result_and_ignores_the_scroll_and_standings() -> None:
 def test_nothing_is_a_result_just_after_the_map() -> None:
     frames = [with_numbers(results_frame(7), 12)]
     assert watch(frames, [(13_000, [0] * 4), (LONG_AGO, [0] * 4)]) == [[], [7]]
+
+
+def test_knows_the_picture_obs_sends_when_its_camera_is_off() -> None:
+    picture = Image.new("RGB", (1280, 720), (33, 41, 84))
+    draw = ImageDraw.Draw(picture)
+    draw.polygon([(0, 80), (1255, 415), (0, 592)], fill=(35, 48, 108))
+    draw.polygon([(0, 592), (1280, 414), (1280, 720), (0, 720)], fill=(24, 26, 48))
+    draw.ellipse((479, 90, 801, 413), fill=(255, 255, 255))
+    draw.ellipse((493, 104, 787, 399), fill=(20, 20, 20))
+    draw.rectangle((588, 540, 672, 612), fill=(143, 143, 143))
+    off = np.asarray(picture)
+    # Its colours without the logo, and with the game showing in a corner.
+    no_logo, part = off.copy(), off.copy()
+    no_logo[80:420, 470:810] = (35, 48, 108)
+    part[:200, :300] = (90, 160, 60)
+    others = [results_frame(3), no_logo, part, np.zeros((720, 1280, 3), np.uint8)]
+    assert run_node(READ % "isCameraOff", rgba([off, *others])) == [True, False, False, False, False]
 
 
 def test_finds_the_map_label_at_both_heights() -> None:

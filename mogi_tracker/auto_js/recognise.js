@@ -133,6 +133,16 @@ export function findMapLabel(data) {
   return null;
 }
 
+// Some spots of the picture OBS sends while its virtual camera is off, a blue background with its logo: [x, y, red, green, blue].
+const CAMERA_OFF = [
+  [60, 40, 33, 42, 84], [1200, 60, 33, 42, 84], [1100, 330, 33, 42, 84], [60, 300, 34, 49, 109], [250, 400, 34, 49, 109], [900, 420, 34, 49, 109],
+  [60, 690, 24, 26, 48], [1100, 650, 24, 26, 48], [640, 97, 255, 255, 255], [640, 407, 255, 255, 255], [610, 580, 143, 143, 143],
+];
+const MOST_COLOUR_CHANGE = 16;  // browsers and OBS's settings change the colours a little
+export const isCameraOff = (data) => CAMERA_OFF.every(([x, y, ...colour]) => (
+  colour.every((value, i) => Math.abs(data[(y * 1280 + x) * 4 + i] - value) <= MOST_COLOUR_CHANGE)
+));
+
 // Where a route's name could be: like a track's, but anywhere on the map. Best first, because dark parts of the map can look
 // more like a name than the name does. Empty if there isn't one, or the best is in a track's spot.
 // It starts below the top right corner, where the game names the track while everyone waits for the next race. No route's name

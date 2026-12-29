@@ -15,10 +15,11 @@ const POINTS = [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1], DISCONNECTED_POINTS = 1;
 // different ones under 0.75.
 export const LETTER_WIDTH = 20, SAME_NAME = 0.65, SAME_LETTER = 0.77;
 // How much of a name's height is compared, as an overlay can cover the rest in 12th. More new players than MOST_NEW_PLAYERS in one
-// race means it's another room. Names are read in a few races, as some readings are wrong. A few names in a free for all share a
-// first letter by chance, so fewer than TAGGED_NEEDED isn't a team event.
-const COMPARED_HEIGHT = 25, MOST_NEW_PLAYERS = 5, RACES_TO_READ = 4, TAGGED_NEEDED = 9;
+// race means it's another room. Names are read in a few races, as some readings are wrong.
+const COMPARED_HEIGHT = 25, MOST_NEW_PLAYERS = 5, RACES_TO_READ = 4;
 const STROKES = ["I", "L", "1"];
+// Letters that read differently have to look this alike to be the same one, as the game's E and F score 0.77.
+const MISREAD_LETTER = 0.85;
 // How much more alike each player has to be to their own team than to any other.
 const CLEAR_LEAD = 0.02;
 // When a player is back while whoever took over from them is still in the room, their spot is theirs again.
@@ -535,13 +536,23 @@ function nameTeams(teams, fallbacks) {
   return named;
 }
 
-// Whether enough players share a first letter for this to be a team event, when the teams aren't clear.
+// Whether this could be a team event, when the teams aren't clear: for one of the sizes, the first letters make teams of everyone
+// but one team, which could be misread. Names in a free for all can share letters too, but rarely that evenly.
 export function looksLikeTeams(scores) {
   if (scores.teamSize !== null) return scores.teamSize !== FREE_FOR_ALL;
   if (scores.players.length > PLAYERS) return false;  // with 24 players, plenty share a letter anyway
   const players = [...scores.places.values()].map((index) => scores.players[index]);
-  const paired = likenesses(players, true).filter((row, own) => Math.max(0, ...row.filter((_, i) => i !== own)) >= SAME_LETTER);
-  return paired.length >= TAGGED_NEEDED;
+  const likeness = likenesses(players, true), missing = PLAYERS - players.length;
+  players.forEach((one, first) => players.forEach((other, second) => {
+    const differ = one.likelyTag !== "?" && other.likelyTag !== "?" && withoutMarks(one.likelyTag) !== withoutMarks(other.likelyTag);
+    if (differ && likeness[first][second] < MISREAD_LETTER) likeness[first][second] = 0;
+  }));
+  const isTeam = (members, size) => members.length >= Math.max(2, size - missing)
+    && members.every((index) => mean(members.filter((other) => other !== index).map((other) => likeness[index][other])) >= SAME_LETTER);
+  return TEAM_SIZES.some((size) => {
+    const inTeams = group(likeness, size, PLAYERS).filter((members) => isTeam(members, size)).flat();
+    return inTeams.length >= players.length - size;
+  });
 }
 
 // How alike two pictures are, allowing for them being a couple of pixels apart.
