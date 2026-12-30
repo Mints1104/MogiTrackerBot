@@ -116,6 +116,15 @@ def test_command_usage_is_grouped_by_day_command_and_user(tmp_path: Path) -> Non
     assert sorted(row[1:5] for row in db.get_command_usage()) == [["race", str(USER), 2, 1], ["race", str(OTHER), 1, 0]]
 
 
+def test_people_who_only_used_a_command_get_a_name(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    db.record_command_use("help", USER)
+    db.record_command_use("race", OTHER)
+    data = asyncio.run(AdminData(db, make_source(broken=(OTHER,))).load())
+    assert data["users"] == []
+    assert data["names"] == {str(USER): [f"Name {USER}", f"user{USER}"]}
+
+
 def test_names_are_remembered_and_a_failed_lookup_is_retried(tmp_path: Path) -> None:
     db = build_db(tmp_path)
     complete_mogi(db, USER)

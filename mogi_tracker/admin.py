@@ -43,13 +43,14 @@ class AdminData:
         self._names: dict[int, tuple[float, UserName]] = {}
 
     async def load(self) -> dict[str, Any]:
-        """All the page's data, with names added to the users, errors and reports."""
+        """All the page's data, with names for everyone in it."""
         # In a thread, because these read every user's races and the bot has to keep answering meanwhile.
         data = await asyncio.to_thread(self._read_database)
         user_ids = [int(user["id"]) for user in data["users"]]
-        # Someone can hit an error before tracking their first mogi.
+        # Someone can use a command or hit an error before tracking their first mogi.
         user_ids += [int(error["user"]) for error in data["errors"] if error["user"] is not None]
         user_ids += [int(report["user"]) for report in data["reports"]]
+        user_ids += [int(user) for _, _, user, *_ in data["usage"]]
         names, servers = await asyncio.gather(self._find_names(list(dict.fromkeys(user_ids))), self._servers())
         for user in data["users"]:
             found = names.get(int(user["id"]))
@@ -61,6 +62,11 @@ class AdminData:
         for report in data["reports"]:
             found = names.get(int(report["user"]))
             report["name"] = found.name if found else None
+        # The usage rows are short lists, so their names come separately: {user: [name, username]}.
+        data["names"] = {
+            user: [names[int(user)].name, names[int(user)].username]
+            for user in {row[2] for row in data["usage"]} if int(user) in names
+        }
         return {**data, "servers": servers, "commands": sorted(self.source.command_names())}
 
     def _read_database(self) -> dict[str, Any]:

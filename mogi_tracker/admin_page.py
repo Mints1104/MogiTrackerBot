@@ -77,6 +77,19 @@ th[aria-sort] button { color: var(--text); }
 th[aria-sort="descending"] button::after { content: " ↓"; }
 th[aria-sort="ascending"] button::after { content: " ↑"; }
 tr.unused td { color: var(--muted); }
+tr.opens { cursor: pointer; }
+tr.opens:hover td { background: color-mix(in srgb, var(--muted) 10%, transparent); }
+.opener, .more { all: unset; cursor: pointer; }
+.opener::before { content: "▸"; display: inline-block; width: 16px; color: var(--muted); }
+.opener[aria-expanded="true"]::before { content: "▾"; }
+.opener:focus-visible, .more:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.more { color: var(--muted); text-decoration: underline; }
+.more:hover { color: var(--text); }
+.usage td .sub { margin-left: 16px; }
+tr.person td { background: var(--bg); padding-block: 7px; }
+tr.person td:first-child { padding-left: 30px; }
+tr.person .sub { display: inline; margin-left: 8px; }
+@media (max-width: 760px) { tr.person td:first-child { padding-left: 24px; } tr.person td:not(:only-child) .sub { display: none; } }
 .errors { margin-top: 28px; }
 .errors td { vertical-align: top; }
 .errors .what { width: 50%; }
@@ -224,6 +237,8 @@ const $ = id => document.getElementById(id);
 let data = null;
 let descending = true;
 let usageSort = { key: "uses", descending: true };
+const openCommands = new Map(); // the ones showing who used them, and whether that's everyone or just the top PEOPLE_SHOWN
+const PEOPLE_SHOWN = 10;
 let trackSort = { key: "place", descending: false }; // best average placement first
 
 const DIRECTION_LABELS = {
@@ -352,7 +367,7 @@ function renderUsage() {
   // Usage is grouped by UTC day, so a period edge can be a few hours off this device's midnight.
   const from = $("range").value === "all" ? "" : isoDay(rangeStart());
   const commands = new Map();
-  const blank = name => ({ name, uses: 0, failed: 0, people: new Set(), last: "" });
+  const blank = name => ({ name, uses: 0, failed: 0, people: new Map(), last: "" });
   for (const name of data.commands || []) commands.set(name, blank(name));
   // Typed entries always get a row too, so it's clear when nobody types them.
   for (const name of ["typed:race", "typed:edit race", "typed:delete race", "button:undo stop", "button:delete stopped", "button:join leaderboard", "button:leave leaderboard", "web:edit mogi", "web:delete mogi", "web:delete race", "web:start mogi", "web:cancel mogi", "auto:race"]) {
@@ -366,7 +381,11 @@ function renderUsage() {
     const entry = commands.get(name);
     entry.uses += count;
     entry.failed += failed;
-    entry.people.add(user);
+    if (!entry.people.has(user)) entry.people.set(user, { user, uses: 0, failed: 0, last: "" });
+    const person = entry.people.get(user);
+    person.uses += count;
+    person.failed += failed;
+    if (last > person.last) person.last = last;
     if (last > entry.last) entry.last = last;
     people.add(user);
     uses += count;
@@ -381,7 +400,7 @@ function renderUsage() {
   $("typed-share").textContent = typedRaces + slashRaces
     ? Math.round(typedRaces / (typedRaces + slashRaces) * 100) + "%" : "–";
 
-  const rows = [...commands.values()].map(entry => ({ ...entry, people: entry.people.size }));
+  const rows = [...commands.values()].map(entry => ({ ...entry, people: entry.people.size, users: [...entry.people.values()] }));
   const { key } = usageSort;
   rows.sort((a, b) => {
     const order = key === "name" ? compareNames(commandLabel(a.name), commandLabel(b.name))
@@ -389,22 +408,67 @@ function renderUsage() {
       : a[key] - b[key];
     return (usageSort.descending ? -order : order) || compareNames(a.name, b.name);
   });
-  $("commands").replaceChildren(...rows.map(entry => {
+  $("commands").replaceChildren(...rows.flatMap(entry => {
     const kind = entry.name.startsWith("typed:") ? "typed message"
       : entry.name.startsWith("button:") ? "button" : entry.name.startsWith("web:") ? "dashboard" : "";
+    const name = cell("", "", kind);
     const tr = row(
-      cell(commandLabel(entry.name), "", kind),
+      name,
       cell(entry.uses.toLocaleString(), "num"),
       cell(entry.people.toLocaleString(), "num"),
       cell(entry.failed ? entry.failed.toLocaleString() : "–", "num"),
       cell(entry.last ? formatDate(entry.last) : "–", "date"));
-    if (!entry.uses) tr.className = "unused";
-    return tr;
+    if (!entry.uses) {
+      name.prepend(commandLabel(entry.name));
+      tr.className = "unused";
+      return tr;
+    }
+    const open = openCommands.has(entry.name), button = element("button", "opener", commandLabel(entry.name));
+    button.setAttribute("aria-expanded", open);
+    button.dataset.command = entry.name;
+    name.prepend(button);
+    tr.className = "opens";
+    // The button's clicks land here too.
+    tr.onclick = () => showPeople(entry.name, open ? null : "top");
+    return open ? [tr, ...peopleRows(entry)] : tr;
   }));
   for (const th of document.querySelectorAll(".usage th")) {
     if (th.dataset.key === key) th.setAttribute("aria-sort", usageSort.descending ? "descending" : "ascending");
     else th.removeAttribute("aria-sort");
   }
+}
+
+// Shows who used a command: the "top" ones, "all" of them, or null to close it.
+function showPeople(name, which) {
+  if (which) openCommands.set(name, which);
+  else openCommands.delete(name);
+  renderUsage();
+  // The table was drawn again, so keyboard users would lose their place.
+  [...document.querySelectorAll(".opener")].find(button => button.dataset.command === name)?.focus({ preventScroll: true });
+}
+
+// A row for each person who used the command, most uses first.
+function peopleRows({ name, users }) {
+  users.sort((a, b) => b.uses - a.uses || b.last.localeCompare(a.last));
+  const shown = openCommands.get(name) === "all" ? users : users.slice(0, PEOPLE_SHOWN);
+  const rows = shown.map(person => {
+    const [displayName, username] = data.names?.[person.user] || [];
+    return row(
+      cell(displayName || "Unknown user", "", username ? "@" + username : person.user),
+      cell(person.uses.toLocaleString(), "num"),
+      cell(""),
+      cell(person.failed ? person.failed.toLocaleString() : "–", "num"),
+      cell(formatDate(person.last), "date"));
+  });
+  if (shown.length < users.length) {
+    const more = element("button", "more", "Show all " + users.length), last = element("td");
+    more.onclick = () => showPeople(name, "all");
+    last.colSpan = 5;
+    last.append(more);
+    rows.push(row(last));
+  }
+  for (const tr of rows) tr.className = "person";
+  return rows;
 }
 
 // "typed:race" → "race", "button:undo stop" → "Undo stop", "web:edit mogi" → "Edit mogi", "race" → "/race".
