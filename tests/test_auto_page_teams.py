@@ -152,6 +152,25 @@ def test_letters_that_look_the_same_in_the_game_make_one_tag() -> None:
     assert set(totals(teams)) == {"I", "B", "C", "D"}
 
 
+@pytest.mark.parametrize(("size", "small_ls", "foot", "tag"), [(2, 1, False, "I"), (2, 1, True, "L"), (3, 2, False, "I"), (3, 2, True, "L")])
+def test_a_small_l_is_an_i_unless_a_teammate_has_a_capital_l(size: int, small_ls: int, foot: bool, tag: str) -> None:
+    # "le" and "ILoveToBag" were read as "LE" and "ILoveToBag" in a real 2v2.
+    letters, names = "ABCDEF"[: 12 // size], Names()
+    order = [f"{team}{number}" for number in range(size) for team in letters]
+    texts = [("LE" if int(name[1]) < small_ls else "ILove") if name[0] == "A" else name for name in order]
+    race = race_of(names, order, "B1", texts=texts)
+    for name, row in zip(order, race["rows"]):
+        if name[0] == "A":  # a stroke, with the foot of an L if it has one
+            picture = names.row(name).name.copy()
+            picture[:, :22] = 0
+            picture[7:20, 4:8] = 1
+            if foot:
+                picture[17:20, 4:14] = 1
+            row["name"] = ResultsRow(picture, None).as_json()["name"]
+    [teams] = run_page(size, [race])
+    assert set(totals(teams)) == {tag, *letters[1:]}
+
+
 @pytest.mark.parametrize("gone", [1, 2])
 def test_a_whole_mogi_adds_up_to_984_even_when_players_disconnect(gone: int) -> None:
     """With two gone at once it's a point less for each race they miss: both still get 1."""

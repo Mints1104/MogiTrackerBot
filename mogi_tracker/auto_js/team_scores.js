@@ -398,6 +398,7 @@ export class TeamScores {
       const strokes = new Map([...letters].filter(([read]) => STROKES.includes(read))), strokeTimes = sum([...strokes.values()]);
       strokes.delete("1");
       if (times * 2 <= total && strokes.size) [letter, times] = [mostCommon(strokes)[0], strokeTimes];
+      if (letter === "L" && !taken.has("I") && isReallyI(this.players.filter((player) => player.tag === tag))) letter = "I";
       if (/^[\p{L}\p{N}]$/u.test(letter) && !taken.has(letter) && times * 2 > total) this.renameTeam(tag, letter);
     }
   }
@@ -523,13 +524,32 @@ function leadOf(likeness, groups, size, room) {
   return leads.length && lead >= CLEAR_LEAD ? lead : null;
 }
 
+// Whether a team that reads as L is really I: a small l reads as an L too, but only a capital L has a foot.
+const isReallyI = (members) => members.some((player) => [...player.readings.keys()].some((text) => /^i/i.test(text)))
+  && !members.some((player) => hasFoot(player.firstLetter));
+
+// Whether a letter is much wider at the bottom than in the middle, like an L. Each row is measured up to its first gap, as the
+// next letter can be in the picture too.
+export function hasFoot(letter) {
+  const widths = [];
+  for (let y = 0; y < COMPARED_HEIGHT; y++) {
+    const row = [...letter.subarray(y * LETTER_WIDTH, (y + 1) * LETTER_WIDTH)], start = row.findIndex((ink) => ink > 0.5);
+    if (start < 0) continue;
+    const end = row.findIndex((ink, x) => x > start && ink <= 0.5);
+    widths.push((end < 0 ? LETTER_WIDTH : end) - start);
+  }
+  const third = Math.floor(widths.length / 3);
+  return third > 0 && Math.max(...widths.slice(-third)) >= mean(widths.slice(third, -third)) * 1.8;
+}
+
 // Names each team after its tag, if most of its players' read the same and no other team has it.
 function nameTeams(teams, fallbacks) {
   const named = new Map();
   teams.forEach((members, i) => {
     const tags = new Map();
     for (const player of members) add(tags, player.likelyTag);
-    const [tag, times] = mostCommon(tags);
+    let [tag, times] = mostCommon(tags);
+    if (tag === "L" && !named.has("I") && isReallyI(members)) tag = "I";
     const readable = tag !== "?" && /^[\x00-\x7f]+$/.test(tag) && times * 2 > members.length;
     named.set(readable && !named.has(tag) ? tag : fallbacks[i], members);
   });
