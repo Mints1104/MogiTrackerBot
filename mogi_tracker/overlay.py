@@ -606,6 +606,20 @@ function render(state) {
   lastRaceCount = mogi.races.length;
 }
 
+// Without a time limit, one request that never gets an answer would freeze the overlay. Older OBS versions don't have
+// AbortSignal.timeout. `read` is inside the limit too, as an answer can stop halfway. Gives null if the bot says no.
+const LONGEST_WAIT_MS = 10000;
+async function load(url, read) {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), LONGEST_WAIT_MS);
+  try {
+    const response = await fetch(url, { cache: "no-store", signal: limit.signal });
+    return response.ok ? await read(response) : null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // The version of this page, which changes when an update changes the page.
 const VERSION = "__VERSION__", RETRY_RELOAD_MS = 30000;
 let triedReload = -Infinity;
@@ -615,15 +629,14 @@ let triedReload = -Infinity;
 async function reloadIfUpdated(version) {
   if (!version || version === VERSION || performance.now() - triedReload < RETRY_RELOAD_MS) return;
   triedReload = performance.now();
-  const response = await fetch(location.href, { cache: "no-store" });
-  if (response.ok && (await response.text()).includes('"' + version + '"')) location.reload();
+  const page = await load(location.href, (response) => response.text());
+  if (page && page.includes('"' + version + '"')) location.reload();
 }
 
 async function poll() {
   try {
-    const response = await fetch(stateUrl, { cache: "no-store" });
-    if (response.ok) {
-      const state = await response.json();
+    const state = await load(stateUrl, (response) => response.json());
+    if (state) {
       // Every poll, as settings can be saved without the mogi changing.
       applyLook(state.settings || DEFAULT_LOOK);
       render(state);

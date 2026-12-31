@@ -177,6 +177,7 @@ same messages, each with its own database.
   both when adding a setting. The tab gets the link from `/dashboard/api/overlay` and never shows it as text, as people open the dashboard on stream.
 - Overlay updates: `state.json` sends `OVERLAY_VERSION` (a hash of the page), and an open overlay reloads itself when that isn't its own
   version, after checking that the new page loads. So a change to `OVERLAY_PAGE` reaches OBS without anyone refreshing.
+  Its requests go through `load`, which gives up after 10 seconds, because one that's never answered would freeze the overlay.
 - Overlay look: saved per user in `overlay_settings` (`OverlayLook`) and sent to OBS in `state.json`. URL
   parameters override saved settings. The customise page previews the real overlay page (`?preview`).
 - Dashboard: the session cookie (`mt_session`, path `/dashboard`, HttpOnly, SameSite=Lax) is the only access
