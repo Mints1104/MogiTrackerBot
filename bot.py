@@ -83,9 +83,9 @@ from mogi_tracker.routes import (
     split_route,
 )
 
-# Phones type ’ for an apostrophe.
+# Phones type ’ for an apostrophe. A full stop only counts in "Mario Bros. Circuit", so other sentences stay chat.
 ENTRY_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^([A-Za-z][A-Za-z0-9'’?\-=>→ ]{1,80})\s+(\d{1,2})$"
+    r"^([A-Za-z](?:[A-Za-z0-9'’?\-=>→ ]|(?<=[Bb][Rr][Oo][Ss])\.){1,80})\s+(\d{1,2})$"
 )
 DELETE_RACE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^delete\s+race\s+(\d{1,2})$",

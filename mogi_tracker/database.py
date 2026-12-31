@@ -93,6 +93,9 @@ ERROR_KEEP_DAYS = 30
 MAX_SAVED_ERRORS = 500
 MAX_AUTO_REPORTS = 100
 MAX_DAILY_REPORTS = 20
+# Per user. A mogi has 12 races, and hardly any of their routes are unclear.
+MAX_DAILY_UNCLEAR_ROUTES = 20
+UNCLEAR_ROUTE_SOURCE = "auto mode: route start"
 ERRORS_SHOWN = 50
 # How long a web dashboard login lasts.
 WEB_SESSION_DAYS = 30
@@ -480,6 +483,20 @@ class Database:
                     (source, message, details, user, _utc_now()),
                 )
                 self._prune_errors(conn)
+
+    def add_unclear_route(self, user_id: int, finish: str, x: int, y: int) -> bool:
+        """Keep where a route's name was with the errors, so its start can be fixed. False if the user has sent too many
+        today. The same spot again only counts up on its row, so it doesn't use up more of them."""
+        day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        with self.connect() as conn:
+            sent = conn.execute(
+                "SELECT COUNT(*) FROM error_log WHERE source = ? AND user_id = ? AND last_at >= ?",
+                (UNCLEAR_ROUTE_SOURCE, str(user_id), day_ago),
+            ).fetchone()[0]
+        if sent >= MAX_DAILY_UNCLEAR_ROUTES:
+            return False
+        self.record_error(UNCLEAR_ROUTE_SOURCE, f"Route to {finish}, name at {x}, {y}", "", user_id)
+        return True
 
     def _prune_auto_reports(self, conn: sqlite3.Connection) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(days=ERROR_KEEP_DAYS)

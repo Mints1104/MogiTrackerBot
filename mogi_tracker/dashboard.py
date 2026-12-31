@@ -662,7 +662,8 @@ def add_dashboard_routes(
             finish, x, y = parse_unclear_route(await request.json())
         except (ValueError, LookupError, RecursionError) as error:
             raise web.HTTPBadRequest(text=str(error))
-        db.record_error("auto mode: route start", f"Route to {finish}, name at {x}, {y}", "", session.user_id)
+        if not db.add_unclear_route(session.user_id, finish, x, y):
+            raise web.HTTPTooManyRequests()
         return web.json_response({}, headers=NO_STORE)
 
     async def auto_report(request: web.Request) -> web.Response:

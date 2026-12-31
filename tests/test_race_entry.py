@@ -244,6 +244,23 @@ def test_typed_entries_accept_the_apostrophes_phones_type(bot: MogiTrackerBot) -
     assert len(bot.db.list_entries(active.mogi_id)) == 2
 
 
+def test_typed_entries_accept_the_full_stop_in_mario_bros(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+
+    assert typed_reply(bot, "Mario Bros. Circuit 3").startswith("Race 1\nMario Bros Circuit\nPlacement : 3")
+    assert typed_reply(bot, "mario bros. circuit 2 5").startswith("Race 2\nMario Bros Circuit 2\nPlacement : 5")
+    assert "Did you mean **MBC** (Mario Bros Circuit)?" in typed_reply(bot, "Mario Bros. Circut 4")
+    assert typed_reply(bot, "Mario Bros. Circuit to WS 6").startswith("Race 3\n")
+    assert typed_reply(bot, "edit 1 Mario Bros. Circuit 7") is not None
+    entries = [(entry.track_abbr, entry.placement) for entry in bot.db.list_entries(active.mogi_id)]
+    assert entries == [("MBC", 7), ("MBC2", 5), ("MBC→WS", 6)]
+
+    # The last two would be saved if a full stop was allowed anywhere.
+    for chat in ("nice one bros. 5", "ok. 3", "gg. see you at 9", "BC. 4", "D.K. Pass 2"):
+        assert typed_reply(bot, chat) is None, chat
+    assert len(bot.db.list_entries(active.mogi_id)) == 3
+
+
 def test_edit_race_entry_changes_placement_and_optionally_course(bot: MogiTrackerBot) -> None:
     active = start_mogi(bot)
     bot.record_race_entry(active, "FO", 2)

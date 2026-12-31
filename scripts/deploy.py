@@ -51,9 +51,9 @@ tar -xf "$TAR" -C "$STAGE"
 for f in "$@"; do
   case $f in *.py) "$PY" -c 'import sys; compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")' "$STAGE/$f";; esac
 done
-if [ -f "$STAGE/requirements.txt" ]; then "$APP/.venv/bin/pip" install -q -r "$STAGE/requirements.txt"; fi
 
-if [ "$BUSY" = check-busy ]; then
+stop_if_busy() {
+  if [ "$BUSY" != check-busy ]; then return; fi
   "$PY" - <<'PYTHON' || exit 3
 import sqlite3, sys
 db = sqlite3.connect("file:data/mogi.db?mode=ro", uri=True)
@@ -66,6 +66,14 @@ if count:
     print(f"{count} mogi(s) in progress. Try again later.")
     sys.exit(1)
 PYTHON
+}
+
+# The running bot uses the same packages, so they're left alone while someone is mid-mogi.
+stop_if_busy
+if [ -f "$STAGE/requirements.txt" ]; then
+  "$APP/.venv/bin/pip" install -q -r "$STAGE/requirements.txt"
+  # Installing can take minutes, so someone may have started since.
+  stop_if_busy
 fi
 
 SAVED=~/deploy-backups/auto-$(date +%Y%m%d-%H%M%S)

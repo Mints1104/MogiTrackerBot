@@ -198,7 +198,7 @@ same messages, each with its own database.
   version changes.
 - Routes (`routes.js`): the map only names the finish, so the start comes from where that name is. The name is below its track when
   the road comes from above, and the map is zoomed to fit the route. If two starts fit, the page asks, and `/dashboard/api/auto/unclear_route` keeps
-  where the name was in `error_log`. `tests/test_auto_page_routes.py` has the real maps.
+  where the name was in `error_log` (20 a day per user). `tests/test_auto_page_routes.py` has the real maps.
 - Before race 1 is saved, players can open the map themselves, and it names whatever they point at. So until then
   (`beforeRace1`), a new name replaces the last one and nothing counts as a missed race.
 - A race's results only count when at least 8 of the 12 totals can be read (`hasTotals`), because scenery can look like the

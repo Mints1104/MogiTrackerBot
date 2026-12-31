@@ -6,6 +6,7 @@ import base64
 import json
 import re
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -15,7 +16,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from mogi_tracker.auto_races import REPORT_PROBLEMS, AutoRace
 from mogi_tracker.dashboard import AUTO_JS, DiscordUser, add_dashboard_routes
-from mogi_tracker.database import MAX_AUTO_REPORTS, MAX_DAILY_REPORTS, TRACK_SEED, Database
+from mogi_tracker.database import MAX_AUTO_REPORTS, MAX_DAILY_REPORTS, MAX_DAILY_UNCLEAR_ROUTES, TRACK_SEED, Database
 from mogi_tracker.overlay import create_overlay_app
 from mogi_tracker.routes import ROUTES_BY_DESTINATION
 from tests.test_admin import make_source
@@ -238,6 +239,35 @@ def test_unclear_routes_are_kept_for_the_admin(tmp_path: Path) -> None:
         assert (await client.post(path, json=body, headers=page)).status == 200
         with db.connect() as conn:
             assert [row["message"] for row in conn.execute("SELECT message FROM error_log")] == ["Route to rWSh, name at 1016, 539"]
+
+    run(db, scenario)
+
+
+def test_unclear_routes_have_a_daily_limit_for_each_user(tmp_path: Path) -> None:
+    db = build_db(tmp_path)
+    path = "/dashboard/api/auto/unclear_route"
+
+    def saved(user: int) -> int:
+        with db.connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM error_log WHERE user_id = ?", (str(user),)).fetchone()[0]
+
+    async def scenario(client: TestClient, page: dict[str, str]) -> None:
+        await log_in(client)
+
+        async def send(x: int) -> int:
+            return (await client.post(path, json={"finish": "Wario Shipyard", "x": x, "y": 5}, headers=page)).status
+
+        # Other errors, and the same spot again, don't use up any.
+        db.record_error("/race", "ValueError: no", "", USER)
+        for x in [0, 0, *range(1, MAX_DAILY_UNCLEAR_ROUTES)]:
+            assert await send(x) == 200
+        assert await send(500) == 429
+        assert saved(USER) == MAX_DAILY_UNCLEAR_ROUTES + 1
+        assert db.add_unclear_route(OTHER, "rWSh", 1, 1) and saved(OTHER) == 1
+
+        with db.connect() as conn:
+            conn.execute("UPDATE error_log SET last_at = ?", ((datetime.now(timezone.utc) - timedelta(hours=25)).isoformat(),))
+        assert await send(500) == 200
 
     run(db, scenario)
 
