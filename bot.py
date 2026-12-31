@@ -135,6 +135,13 @@ COMPARE_NAME_LENGTH: Final[int] = 10
 MEMBER_LOOKUP_SIZE: Final[int] = 100
 # /compare has to answer within Discord's 3 seconds.
 COMPARE_LOOKUP_SECONDS: Final[float] = 1.5
+# How long after a mogi ends that typing a fix for one of its races gets a reply saying how to make it.
+FIX_FINISHED_MOGI_TIME: Final[timedelta] = timedelta(minutes=10)
+# The most races auto mode posts for one user in an hour. Real mogis are far below it, even after an outage. Races above it are
+# still saved.
+MAX_AUTO_POSTS_PER_HOUR: Final[int] = 40
+# How long posting a race waits for the bot to connect to Discord, as the web server starts first.
+AUTO_POST_READY_SECONDS: Final[float] = 20
 # Stored as the mogi's guild_id when it is started from a DM; stats are per user, not per guild.
 DM_GUILD_ID: Final[int] = 0
 # Typed messages in command_usage. Slash commands are stored by their own name, which never has a ":".
@@ -2086,6 +2093,9 @@ class MogiTrackerBot(discord.Client):
         guild_id = message.guild.id if message.guild is not None else DM_GUILD_ID
         active = self.db.get_active_mogi(guild_id, message.author.id)
         if active is None:
+            reply = self.finished_mogi_reply(message.author.id, delete_match, edit_match, match)
+            if reply is not None:
+                await message.reply(reply)
             return
 
         if delete_match is not None:
@@ -2113,6 +2123,64 @@ class MogiTrackerBot(discord.Client):
         for extra in replies[1:]:
             await self.send_mogi_saved(message.channel.send, extra, message.author, active, guild_id)
         self.count_command_use(TYPED_RACE, message.author.id)
+
+    def finished_mogi_reply(
+        self,
+        user_id: int,
+        delete_match: re.Match[str] | None,
+        edit_match: re.Match[str] | None,
+        entry_match: re.Match[str] | None,
+    ) -> str | None:
+        """What to say to someone without an active mogi who typed a fix for the one that just ended. None if it could be
+        chat: a fix has to name a race in that mogi, with a real track and placement."""
+        mogi = self.db.get_overlay_mogi(user_id)
+        if mogi is None or mogi.stopped_at is None:
+            return None
+        if datetime.now(timezone.utc) - datetime.fromisoformat(mogi.stopped_at) > FIX_FINISHED_MOGI_TIME:
+            return None
+
+        races = {entry.race_number for entry in self.db.list_entries(mogi.mogi_id)}
+        ended = f"Mogi #{mogi.mogi_id} has already ended"
+        if delete_match is not None:
+            number = int(delete_match.group(1))
+            if number not in races:
+                return None
+            return (
+                f"{ended}, so its races can't be deleted. You can still change race {number} with "
+                f"`/edit_race race_number:{number} mogi_id:{mogi.mogi_id}`."
+            )
+
+        if edit_match is not None:
+            race_text, raw_course, placement_text = edit_match.groups()
+        else:
+            race_text, (raw_course, placement_text) = None, entry_match.groups()
+        placement = int(placement_text)
+        if not 1 <= placement <= mogi.gamemode:
+            return None
+        track_abbr = None
+        if raw_course is not None:
+            try:
+                track_abbr, _ = resolve_course(self.db, raw_course)
+            except CourseError:
+                return None
+
+        if race_text is not None:
+            number = int(race_text)
+            if number not in races:
+                return None
+        else:
+            # Typing a track only means a race in this mogi if auto mode has just added it.
+            added = self.db.find_auto_race_to_replace(mogi.mogi_id, track_abbr)
+            if added is None:
+                return None
+            number, track_abbr = added.race_number, None
+            if added.placement == placement:
+                return f"Auto mode already added this as race {number}, so nothing changed."
+        track = "" if track_abbr is None else f" track:{track_abbr}"
+        return (
+            f"{ended}. To change race {number}, use "
+            f"`/edit_race race_number:{number} placement:{placement}{track} mogi_id:{mogi.mogi_id}`."
+        )
 
     async def send_mogi_saved(
         self,
@@ -2260,13 +2328,34 @@ class MogiTrackerBot(discord.Client):
         channel = guild.get_channel_or_thread(channel_id)
         return f"#{channel.name}" if channel is not None else "the same channel as last time"
 
+    async def may_post_for(self, user_id: int, guild_id: int, channel_id: int) -> bool:
+        """Whether the user can still write in the server channel where they started their mogi. If they've left or been
+        banned, auto mode mustn't keep posting there for them."""
+        # A race can come in before the bot has connected, when it doesn't know its servers yet.
+        await asyncio.wait_for(self.wait_until_ready(), AUTO_POST_READY_SECONDS)
+        guild = self.get_guild(guild_id)
+        if guild is None:  # a server where only the user added the bot
+            return False
+        channel = guild.get_channel_or_thread(channel_id) or await self.fetch_channel(channel_id)
+        # Asks Discord, because the bot isn't told when members leave.
+        allowed = channel.permissions_for(await guild.fetch_member(user_id))
+        can_send = allowed.send_messages_in_threads if isinstance(channel, discord.Thread) else allowed.send_messages
+        return allowed.view_channel and can_send
+
     async def post_auto_race(self, user_id: int, mogi: ActiveMogi, replies: list[str]) -> bool:
-        """Returns whether it could post. It can't in servers it isn't in, or without permission to."""
+        """Returns whether it could post. It can't in servers it isn't in, without permission to, where the user can't
+        write any more, or once they've had MAX_AUTO_POSTS_PER_HOUR."""
         board_id, channel_id = self.db.get_mogi_place(mogi.mogi_id)
         if channel_id is None:
             return False
         channel = self.get_partial_messageable(channel_id)
         try:
+            # This race has been counted already. Counting uses means deleting races doesn't make room for more.
+            hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+            if self.db.count_command_uses_since(AUTO_RACE, user_id, hour_ago) > MAX_AUTO_POSTS_PER_HOUR:
+                return False
+            if board_id != DM_GUILD_ID and not await self.may_post_for(user_id, board_id, channel_id):
+                return False
             await channel.send(f"**Auto mode** · <@{user_id}>\n{replies[0]}")
             if len(replies) > 1:
                 user = await self.fetch_user(user_id)

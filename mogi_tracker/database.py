@@ -574,6 +574,15 @@ class Database:
                 (command, str(user_id), _utc_now(), int(ok)),
             )
 
+    def count_command_uses_since(self, command: str, user_id: int, since_utc: str) -> int:
+        """How many times the user used one command at or after `since_utc` (ISO, UTC)."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM command_usage WHERE command = ? AND user_id = ? AND used_at >= ?",
+                (command, str(user_id), since_utc),
+            ).fetchone()
+        return int(row["n"])
+
     # --- Updating databases made by older versions ---
 
     def _drop_obsolete_indexes(self, conn: sqlite3.Connection) -> None:
@@ -1303,6 +1312,11 @@ class Database:
                 """,
                 (str(user_id),),
             ).rowcount
+            # Before the mogis, which these point at.
+            conn.execute(
+                "DELETE FROM team_scores WHERE mogi_id IN (SELECT id FROM mogis WHERE user_id = ?)",
+                (str(user_id),),
+            )
             mogis_deleted = conn.execute(
                 "DELETE FROM mogis WHERE user_id = ?",
                 (str(user_id),),

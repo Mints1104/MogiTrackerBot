@@ -405,6 +405,10 @@ def test_reset_user_data_deletes_only_that_users_mogis_and_races(tmp_path: Path)
     other_user_id, _ = db.create_mogi_or_get_active(1, 800, 12)
     db.add_race_entry(other_user_id, "PS", 1)
 
+    teams = [{"tag": "A", "points": 40, "own": True}]
+    for user_id, mogi_id in ((700, target_id), (700, other_active_id), (800, other_user_id)):
+        assert db.set_team_scores(user_id, mogi_id, 1, teams)
+
     assert db.count_user_data(700) == (2, 3)
 
     result = db.reset_user_data(700)
@@ -414,6 +418,8 @@ def test_reset_user_data_deletes_only_that_users_mogis_and_races(tmp_path: Path)
     assert result.races_deleted == 3
     assert db.get_active_mogi(1, 700) is None
     assert db.get_mogi_for_user(1, 700, target_id) is None
+    assert db.get_team_scores(target_id) is None and db.get_team_scores(other_active_id) is None
+    assert db.get_team_scores(other_user_id) == (1, teams)
 
     remaining = db.get_mogi_for_user(1, 800, other_user_id)
     assert remaining is not None

@@ -306,6 +306,45 @@ def test_typing_the_last_race_sends_the_saved_message(bot: MogiTrackerBot) -> No
     assert f"/edit_race mogi_id:{active.mogi_id}" in saved
 
 
+def typed_reply(bot: MogiTrackerBot, content: str) -> str | None:
+    msg = chat_message(content)
+    asyncio.run(bot.on_message(msg))
+    return msg.reply.await_args.args[0] if msg.reply.await_args else None
+
+
+def test_fixes_typed_after_the_mogi_ended_say_how_to_make_them(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+    for _ in range(MAX_MOGI_RACES):
+        bot.record_race_entry(active, "FO", 1)
+    ended = f"Mogi #{active.mogi_id} has already ended"
+
+    assert typed_reply(bot, "edit 12 3") == (
+        f"{ended}. To change race 12, use `/edit_race race_number:12 placement:3 mogi_id:{active.mogi_id}`."
+    )
+    assert f"placement:3 track:BC mogi_id:{active.mogi_id}`" in typed_reply(bot, "edit race 12 bc 3")
+    deleting = typed_reply(bot, "delete race 12")
+    assert deleting.startswith(f"{ended}, so its races can't be deleted.")
+    assert f"`/edit_race race_number:12 mogi_id:{active.mogi_id}`" in deleting
+    assert [entry.placement for entry in bot.db.list_entries(active.mogi_id)] == [1] * MAX_MOGI_RACES
+
+    # Chat, races that aren't in it, and new races.
+    for text in ("edit 2 videos by 5", "edit 12 13", "edit 13 3", "delete race 13", "FO 3", "gg 2"):
+        assert typed_reply(bot, text) is None, text
+
+    with bot.db.connect() as conn:
+        conn.execute("UPDATE mogis SET stopped_at = '2026-01-01T00:00:00+00:00'")
+    assert typed_reply(bot, "edit 12 3") is None
+
+
+def test_fixes_typed_after_mogi_stop_get_a_reply_too(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+    bot.record_race_entry(active, "FO", 1)
+    bot.db.stop_mogi(active.mogi_id)
+
+    assert "To change race 1, use" in typed_reply(bot, "edit 1 3")
+    assert typed_reply(bot, "edit 2 3") is None
+
+
 def test_slash_commands_let_discord_validate_inputs(bot: MogiTrackerBot) -> None:
     bot.register_commands()
 

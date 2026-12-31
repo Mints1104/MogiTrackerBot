@@ -31,6 +31,12 @@ class Setup:
         self.bot = MogiTrackerBot(self.db, None)
         self.channel = SimpleNamespace(send=AsyncMock())
         self.bot.get_partial_messageable = MagicMock(return_value=self.channel)
+        self.bot.wait_until_ready = AsyncMock()
+        self.allowed = discord.Permissions(view_channel=True, send_messages=True)
+        self.guild = MagicMock()
+        self.guild.get_channel_or_thread = {CHANNEL: SimpleNamespace(permissions_for=lambda member: self.allowed)}.get
+        self.guild.fetch_member = AsyncMock()
+        self.bot.get_guild = {SERVER: self.guild}.get
         self.bot.fetch_user = AsyncMock(return_value=SimpleNamespace(id=USER, display_name="Me", name="me"))
 
     def start_mogi(self, gamemode: int = 12) -> int:
@@ -174,6 +180,75 @@ def test_a_race_is_saved_even_if_it_cannot_be_posted(setup: Setup, error: type[E
     with sqlite3.connect(setup.db.db_path) as conn:
         saved = [row[0] for row in conn.execute("SELECT source FROM error_log")]
     assert saved == ([] if error is discord.Forbidden else ["auto mode: post"])
+
+
+@pytest.mark.parametrize("why", ["left", "hidden", "timed out", "bot not there"])
+def test_nothing_is_posted_where_the_user_cannot_write_any_more(setup: Setup, why: str) -> None:
+    mogi_id = setup.start_mogi()
+    if why == "left":
+        setup.guild.fetch_member.side_effect = discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Member")
+    elif why == "hidden":
+        setup.allowed = discord.Permissions(send_messages=True)
+    elif why == "timed out":
+        setup.allowed = discord.Permissions(view_channel=True)
+    else:
+        setup.bot.get_guild = {}.get
+
+    assert "It couldn't post in the channel" in setup.send("Faraway Oasis", 3)
+    assert setup.races(mogi_id) == [("FO", 3)] and setup.posts() == []
+
+
+def test_threads_need_their_own_permission_and_dms_need_none(setup: Setup) -> None:
+    thread = MagicMock(spec=discord.Thread)
+    thread.permissions_for = lambda member: setup.allowed
+    setup.guild.get_channel_or_thread = {}.get  # an archived thread isn't in the bot's memory
+    setup.bot.fetch_channel = AsyncMock(return_value=thread)
+    setup.start_mogi()
+    setup.send("Faraway Oasis", 3)
+    assert setup.posts() == []
+    setup.allowed = discord.Permissions(view_channel=True, send_messages_in_threads=True)
+    setup.send("Boo Cinema", 3)
+    assert len(setup.posts()) == 1
+
+    setup.db.stop_mogi(setup.db.get_active_mogi(0, USER).mogi_id)
+    setup.db.create_mogi_or_get_active(0, USER, 12, CHANNEL)
+    setup.guild.fetch_member.reset_mock()
+    setup.send("Crown City", 3)
+    assert len(setup.posts()) == 2
+    setup.guild.fetch_member.assert_not_awaited()
+
+
+def test_posts_stop_at_the_hourly_limit_but_races_are_saved(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bot_module, "MAX_AUTO_POSTS_PER_HOUR", 2)
+    mogi_id = setup.start_mogi()
+    # Deleting races doesn't make room for more posts.
+    for _ in range(3):
+        setup.send("Faraway Oasis", 3, started_ago=0)
+        setup.db.delete_race_entry(mogi_id, 1)
+    assert len(setup.posts()) == 2
+    assert "It couldn't post in the channel" in setup.send("Boo Cinema", 1, started_ago=0)
+    assert setup.races(mogi_id) == [("BCi", 1)]
+
+    with sqlite3.connect(setup.db.db_path) as conn:
+        conn.execute("UPDATE command_usage SET used_at = '2026-01-01T00:00:00+00:00'")
+    setup.send("Crown City", 1, started_ago=0)
+    assert len(setup.posts()) == 3
+
+
+def test_typing_race_12_after_auto_mode_says_how_to_change_it(setup: Setup) -> None:
+    mogi_id = setup.start_mogi()
+    for _ in range(MAX_MOGI_RACES):
+        setup.send("Faraway Oasis", 1, started_ago=0)
+
+    def typed(content: str) -> str | None:
+        message = MagicMock(guild=None, content=content, reply=AsyncMock())
+        message.author.bot, message.author.id = False, USER
+        asyncio.run(setup.bot.on_message(message))
+        return message.reply.await_args.args[0] if message.reply.await_args else None
+
+    assert f"`/edit_race race_number:12 placement:3 mogi_id:{mogi_id}`" in typed("FO 3")
+    assert typed("FO 1") == "Auto mode already added this as race 12, so nothing changed."
+    assert typed("BC 3") is None
 
 
 def test_a_race_only_reaches_its_own_users_mogi(setup: Setup) -> None:

@@ -101,6 +101,8 @@ same messages, each with its own database.
 - Typed entries that name no track stay silent (it's usually chat) unless `suggest_tracks(..., strong_only=True)`
   finds a close match (`STRONG_MATCH`); slash commands always reply, with looser suggestions (`WEAK_MATCH`).
   If you loosen the cutoffs, keep `tests/test_suggestions.py`'s chat phrases unanswered.
+- For 10 minutes after a mogi ends, typed fixes for its races get a reply with the `/edit_race` to use
+  (`finished_mogi_reply`). It stays silent unless the race, track and placement are real, as `EDIT_RACE_PATTERN` matches chat.
 - Let Discord validate slash-command inputs: `gamemode` is typed `Gamemode` (`Literal[12, 24]`, a picker),
   placements `Placement` and race numbers `RaceNumber` (`app_commands.Range`). Placement still has to be
   checked against the mogi's own gamemode, since a 12p mogi caps it at 12.
@@ -181,7 +183,8 @@ same messages, each with its own database.
   through `edit_mogi`, which checks the owner and allows active mogis too (the Auto mode page's Edit buttons). The page builds HTML from data, so anything user- or Discord-provided goes through `esc()`.
 - Auto mode: the page sends races to `/dashboard/api/auto/race` with the login session, so its routes may only touch that user's own active mogi. Races it
   added have an `auto_id` in `race_entries`, which stops retries adding them twice (`finished_at` does that for a second open page, which makes its own IDs; tabs of one browser take turns with a Web Lock, `takeTurn`), and lets someone typing the same track
-  within 10 minutes correct it. They're posted in the mogi's `channel_id`. The page can also start a mogi, which goes in the same
+  within 10 minutes correct it. They're posted in the mogi's `channel_id`, if the user can
+  still write there (`may_post_for`) and hasn't had `MAX_AUTO_POSTS_PER_HOUR`. Otherwise they're only saved. The page can also start a mogi, which goes in the same
   place as the user's last one (`get_last_mogi_place`), and cancel one with no races. The docs explain it in
   `#auto-mode`, which `/auto_mode` links to. `/help` adds the command itself (`build_help_embeds`).
 - Who can use auto mode: `OverlaySettings.can_use_auto_mode`, everyone while `AUTO_MODE_PUBLIC=true` (production, since 2026-12-27),

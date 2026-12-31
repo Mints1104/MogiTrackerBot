@@ -27,7 +27,8 @@ This is the heart of the bot, and the shortest path through it. Someone types `F
 
 1. `on_message` in `bot.py` gets the message. `ENTRY_PATTERN` checks that it looks like a track and a number. If not, the
    bot ignores it.
-2. `get_active_mogi` in `database.py` finds the mogi they're playing.
+2. `get_active_mogi` in `database.py` finds the mogi they're playing. If there isn't one, `finished_mogi_reply` in `bot.py`
+   checks whether they're fixing a race in the mogi that just ended, and tells them how.
 3. `record_race_entry` in `bot.py` does the main work. It calls `resolve_course` to turn `FO` into Faraway Oasis, and
    checks the placement isn't higher than the number of players.
 4. `add_race_entry` in `database.py` saves the race.
