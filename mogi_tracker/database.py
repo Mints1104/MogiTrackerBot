@@ -177,7 +177,8 @@ class AddRaceResult:
 class AutoRaceResult:
     """What happened to a race from auto mode. `status` is one of:
     "saved"; "repeat" (this same race was saved by an earlier try, or by another tab); "typed" (the player already typed it, as `entry`);
-    "no_mogi"; "wrong_gamemode"; or "too_old" (it finished before the current mogi started)."""
+    "no_mogi"; "wrong_gamemode"; "too_old" (it finished before the current mogi started); or "full" (the mogi has all its
+    races but is still running, because the bot stopped before it could end it)."""
 
     status: str
     mogi: ActiveMogi | None = None
@@ -1057,6 +1058,8 @@ class Database:
                     return AutoRaceResult("typed", mogi, _entry_at(conn, mogi.mogi_id, row["race_number"]))
 
             race_number = max((row["race_number"] for row in rows), default=0) + 1
+            if race_number > MAX_MOGI_RACES:
+                return AutoRaceResult("full", mogi)
             conn.execute(
                 """
                 INSERT INTO race_entries (mogi_id, race_number, track_abbr, placement, created_at, auto_id, finished_at)

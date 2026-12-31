@@ -33,7 +33,8 @@ This is the heart of the bot, and the shortest path through it. Someone types `F
    checks the placement isn't higher than the number of players.
 4. `add_race_entry` in `database.py` saves the race.
 5. `race_added` in `bot.py` writes the reply. After race 12 it also ends the mogi.
-6. `on_message` sends the reply. After race 12, `send_mogi_saved` sends the recap card too.
+6. `on_message` sends the reply with `answer_typed`, which tries the channel and then their DMs if replying fails. After
+   race 12, `send_mogi_saved` sends the recap card too. If saving fails, they're told to type it again.
 
 The `/race` command does the same from step 3, so both always behave the same way. `tests/test_race_entry.py` shows what
 should happen in each case.

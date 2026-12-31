@@ -9,7 +9,7 @@ import discord
 import pytest
 from discord import app_commands
 
-from bot import DM_GUILD_ID, SEEN_LEADERBOARD, MogiTrackerBot
+from bot import DM_GUILD_ID, SEEN_LEADERBOARD, TYPED_ERROR_NOTICE, MogiTrackerBot
 from mogi_tracker.database import MAX_MOGI_RACES, ActiveMogi, Database
 
 
@@ -230,6 +230,20 @@ def chat_message(content: str, author_id: int = 42) -> MagicMock:
     return msg
 
 
+def test_typed_entries_accept_the_apostrophes_phones_type(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+
+    assert typed_reply(bot, "Toad’s Factory 3").startswith("Race 1\nToad's Factory\nPlacement : 3")
+    assert typed_reply(bot, "bowser’s castle 5").startswith("Race 2\nBowser's Castle\nPlacement : 5")
+    assert "Did you mean **rTF** (Toad's Factory)?" in typed_reply(bot, "Toad’s Factry 3")
+    assert typed_reply(bot, "edit 1 Bowser’s Castle 4") is not None
+    assert [(entry.track_abbr, entry.placement) for entry in bot.db.list_entries(active.mogi_id)] == [("BC", 4), ("BC", 5)]
+
+    for chat in ("I’ve got 5", "that’s 3", "don’t know 2", "it’s 12", "we’re 1", "let’s play 24", "who’s in 4"):
+        assert typed_reply(bot, chat) is None, chat
+    assert len(bot.db.list_entries(active.mogi_id)) == 2
+
+
 def test_edit_race_entry_changes_placement_and_optionally_course(bot: MogiTrackerBot) -> None:
     active = start_mogi(bot)
     bot.record_race_entry(active, "FO", 2)
@@ -304,6 +318,90 @@ def test_typing_the_last_race_sends_the_saved_message(bot: MogiTrackerBot) -> No
     saved = last.channel.send.await_args.args[0]
     assert "saved successfully" in saved
     assert f"/edit_race mogi_id:{active.mogi_id}" in saved
+
+
+def broken(*args, **kwargs):
+    raise sqlite3.OperationalError("database is locked")
+
+
+def forbidden() -> discord.Forbidden:
+    return discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "Missing Permissions")
+
+
+def saved_errors(bot: MogiTrackerBot) -> list[str]:
+    return [error["source"] for error in bot.db.get_all_errors()]
+
+
+@pytest.mark.parametrize(
+    ("typed", "fails"),
+    [("FO 3", "add_race_entry"), ("edit 1 4", "update_race_entry"), ("delete race 1", "delete_race_entry")],
+)
+def test_a_typed_entry_that_cannot_be_saved_says_so(bot: MogiTrackerBot, monkeypatch, typed: str, fails: str) -> None:
+    active = start_mogi(bot)
+    bot.record_race_entry(active, "BC", 5)
+    monkeypatch.setattr(bot.db, fails, broken)
+
+    assert typed_reply(bot, typed) == TYPED_ERROR_NOTICE
+
+    assert [entry.placement for entry in bot.db.list_entries(active.mogi_id)] == [5]
+    assert saved_errors(bot) == ["typed entry"] and command_uses(bot) == []
+
+
+def test_the_notice_is_sent_even_if_the_error_cannot_be_saved(bot: MogiTrackerBot, monkeypatch) -> None:
+    start_mogi(bot)
+    monkeypatch.setattr(bot.db, "add_race_entry", broken)
+    monkeypatch.setattr(bot.db, "record_error", broken)
+    assert typed_reply(bot, "FO 3") == TYPED_ERROR_NOTICE
+
+
+def test_errors_after_saving_never_ask_for_the_race_again(bot: MogiTrackerBot, monkeypatch) -> None:
+    active = start_mogi(bot)
+    with monkeypatch.context() as patch:
+        patch.setattr(bot.db, "list_entries", broken)
+        assert typed_reply(bot, "FO 3") == "Race 1 was saved, but something went wrong after that. Don't add it again."
+        assert typed_reply(bot, "delete race 1") == "Deleted race 1. The races after it have moved up a number."
+    assert bot.db.list_entries(active.mogi_id) == []
+
+    for _ in range(MAX_MOGI_RACES - 1):
+        bot.record_race_entry(active, "FO", 5)
+    with monkeypatch.context() as patch:
+        patch.setattr(bot.db, "stop_mogi", broken)
+        reply = typed_reply(bot, "FO 1")
+    assert reply == "Race 12 was saved, but the mogi couldn't be finished. Use `/mogi_stop` to save it."
+    assert bot.db.stop_mogi(active.mogi_id).status == "COMPLETED"
+
+
+@pytest.mark.parametrize("channel_works", [True, False])
+def test_a_failed_reply_is_sent_another_way(bot: MogiTrackerBot, channel_works: bool) -> None:
+    active = start_mogi(bot)
+    for _ in range(MAX_MOGI_RACES - 1):
+        bot.record_race_entry(active, "FO", 5)
+    last = chat_message("FO 1")
+    last.author.send = AsyncMock()
+    last.reply.side_effect = forbidden()
+    if not channel_works:
+        last.channel.send.side_effect = forbidden()
+
+    asyncio.run(bot.on_message(last))
+
+    # The "mogi saved" message goes the same way.
+    used = last.channel.send if channel_works else last.author.send
+    answer, saved = [call.args[0] for call in used.await_args_list]
+    assert answer.startswith("<@42> Race 12\nFaraway Oasis") and "saved successfully" in saved
+    assert last.author.send.await_count == (0 if channel_works else 2)
+    assert command_uses(bot) == [("typed:race", "42", 1)] and saved_errors(bot) == []
+
+
+def test_a_race_nobody_can_be_told_about_is_on_the_admin_page(bot: MogiTrackerBot) -> None:
+    active = start_mogi(bot)
+    msg = chat_message("FO 3")
+    msg.author.send = AsyncMock(side_effect=forbidden())
+    msg.reply.side_effect = msg.channel.send.side_effect = forbidden()
+
+    asyncio.run(bot.on_message(msg))
+
+    assert len(bot.db.list_entries(active.mogi_id)) == 1
+    assert saved_errors(bot) == ["typed entry: reply"] and command_uses(bot) == [("typed:race", "42", 1)]
 
 
 def typed_reply(bot: MogiTrackerBot, content: str) -> str | None:

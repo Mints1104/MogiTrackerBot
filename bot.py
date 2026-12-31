@@ -83,8 +83,9 @@ from mogi_tracker.routes import (
     split_route,
 )
 
+# Phones type ’ for an apostrophe.
 ENTRY_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^([A-Za-z][A-Za-z0-9'?\-=>→ ]{1,80})\s+(\d{1,2})$"
+    r"^([A-Za-z][A-Za-z0-9'’?\-=>→ ]{1,80})\s+(\d{1,2})$"
 )
 DELETE_RACE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^delete\s+race\s+(\d{1,2})$",
@@ -153,6 +154,7 @@ BUTTON_TIMEOUT_SECONDS: Final[int] = 300
 # Longer than any track or route name.
 MAX_SHOWN_COURSE_LENGTH: Final[int] = 100
 ERROR_NOTICE: Final[str] = "Something went wrong running that. Please try again."
+TYPED_ERROR_NOTICE: Final[str] = "Something went wrong, so nothing was saved or changed. Please type it again."
 NOT_YOUR_BUTTONS_MESSAGE: Final[str] = "Only the user who ran this command can use these buttons."
 NO_ACTIVE_MOGI_MESSAGE: Final[str] = "You have no active mogi. Start one with `/mogi_start`."
 # How often the custom status counts are recounted. The presence is only resent when the text
@@ -2095,34 +2097,56 @@ class MogiTrackerBot(discord.Client):
         if active is None:
             reply = self.finished_mogi_reply(message.author.id, delete_match, edit_match, match)
             if reply is not None:
-                await message.reply(reply)
+                await self.answer_typed(message, reply)
             return
 
-        if delete_match is not None:
-            await message.reply(self.remove_race_entry(active, int(delete_match.group(1))))
-            self.count_command_use(TYPED_DELETE_RACE, message.author.id)
+        try:
+            if delete_match is not None:
+                command = TYPED_DELETE_RACE
+                replies = [self.remove_race_entry(active, int(delete_match.group(1)))]
+            elif edit_match is not None:  # before ENTRY_PATTERN, which "edit 5 3" would also match
+                command = TYPED_EDIT_RACE
+                race_text, raw_course, placement_text = edit_match.groups()
+                _, reply = self.edit_race_entry(
+                    active.mogi_id, active.gamemode, int(race_text), int(placement_text), raw_course
+                )
+                replies = [reply]
+            else:
+                command = TYPED_RACE
+                raw_course, placement_text = match.groups()
+                replies = self.record_race_entry(active, raw_course, int(placement_text), ignore_unknown=True)
+        except Exception as error:
+            logging.exception("Could not save a typed entry")
+            # Told first, because saving the error can be slow when the database is the problem.
+            await self.answer_typed(message, TYPED_ERROR_NOTICE)
+            save_error(self.db, "typed entry", error, message.author.id)
             return
 
-        # Checked before ENTRY_PATTERN, which "edit 5 3" would also match.
-        if edit_match is not None:
-            race_text, raw_course, placement_text = edit_match.groups()
-            _, reply = self.edit_race_entry(
-                active.mogi_id, active.gamemode, int(race_text), int(placement_text), raw_course
-            )
-            await message.reply(reply)
-            self.count_command_use(TYPED_EDIT_RACE, message.author.id)
-            return
-
-        raw_course, placement_text = match.groups()
-        replies = self.record_race_entry(
-            active, raw_course, int(placement_text), ignore_unknown=True
-        )
         if not replies:
             return
-        await message.reply(replies[0])
+        send = await self.answer_typed(message, replies[0])
         for extra in replies[1:]:
-            await self.send_mogi_saved(message.channel.send, extra, message.author, active, guild_id)
-        self.count_command_use(TYPED_RACE, message.author.id)
+            await self.send_mogi_saved(send, extra, message.author, active, guild_id)
+        self.count_command_use(command, message.author.id)
+
+    async def answer_typed(self, message: discord.Message, text: str) -> Callable[..., Awaitable[object]]:
+        """Reply to a typed message. If that fails (their message was deleted, or the bot isn't allowed to), it writes in
+        the channel, then in their DMs, so they always know whether it was saved. Returns how to send them anything else."""
+        try:
+            await message.reply(text)
+            return message.channel.send
+        except Exception as error:
+            logging.warning("Could not reply to a typed message", exc_info=True)
+            failed = error
+        for send in (message.channel.send, message.author.send):
+            try:
+                await send(f"<@{message.author.id}> {text}")
+                return send
+            except Exception as error:
+                logging.warning("Could not send the answer to a typed message", exc_info=True)
+                failed = error
+        save_error(self.db, "typed entry: reply", failed, message.author.id)
+        return message.channel.send
 
     def finished_mogi_reply(
         self,
@@ -2276,7 +2300,15 @@ class MogiTrackerBot(discord.Client):
                 return ["This mogi is already closed. Start a new one with `/mogi_start`."]
             return ["Could not record this race. Please try again."]
 
-        return self.race_added(active, add_result.entry)
+        try:
+            return self.race_added(active, add_result.entry)
+        except Exception as error:  # the race is saved, so they mustn't add it again
+            logging.exception("Could not finish adding a race")
+            save_error(self.db, "race: after saving", error)
+            number = add_result.entry.race_number
+            if number == MAX_MOGI_RACES:
+                return [f"Race {number} was saved, but the mogi couldn't be finished. Use `/mogi_stop` to save it."]
+            return [f"Race {number} was saved, but something went wrong after that. Don't add it again."]
 
     def race_added(self, active: ActiveMogi, entry: RaceEntry) -> list[str]:
         """The replies for a race that was just added (see `record_race_entry`). Ends the mogi after the last one."""
@@ -2404,7 +2436,12 @@ class MogiTrackerBot(discord.Client):
         if not self.db.delete_race_entry(active.mogi_id, race_number):
             return f"Race {race_number} was not found in your active mogi."
 
-        entries = self.db.list_entries(active.mogi_id)
+        try:
+            entries = self.db.list_entries(active.mogi_id)
+        except Exception as error:  # deleting it again would delete the race after it
+            logging.exception("Could not list the races after deleting one")
+            save_error(self.db, "race: after deleting", error)
+            return f"Deleted race {race_number}. The races after it have moved up a number."
         if not entries:
             return f"Deleted race {race_number}. No races are currently recorded."
 
@@ -2427,6 +2464,8 @@ def auto_race_message(result: AutoRaceResult, race: AutoRace) -> str:
         return f"Not added: your current mogi is {result.mogi.gamemode}p, and this race was {race.gamemode}p."
     if result.status == "too_old":
         return "Not added: this race finished before you started your current mogi."
+    if result.status == "full":
+        return f"Not added: your current mogi already has {MAX_MOGI_RACES} races. Run /mogi_stop in Discord to save it."
     number, saved = result.entry.race_number, result.entry.placement
     if result.status == "typed":
         if saved == race.placement:

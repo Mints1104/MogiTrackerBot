@@ -167,6 +167,22 @@ def test_races_without_a_matching_mogi_are_not_added(setup: Setup) -> None:
     assert setup.races(fresh) == [] and setup.posts() == []
 
 
+def test_a_13th_race_is_not_added(setup: Setup) -> None:
+    mogi_id = setup.start_mogi()
+    # The bot stopped after saving race 12, before it could end the mogi.
+    for _ in range(MAX_MOGI_RACES - 1):
+        setup.db.add_race_entry(mogi_id, "BC", 5)
+    assert setup.db.add_auto_race(USER, 12, "b" * 32, "FO", 3, 400, 250).status == "saved"
+    races = setup.races(mogi_id)
+
+    assert setup.send("Faraway Oasis", 3, id="b" * 32) == "Added to your mogi as race 12."  # race 12, sent again
+    answer = setup.send("Rainbow Road", 1)
+
+    assert answer == "Not added: your current mogi already has 12 races. Run /mogi_stop in Discord to save it."
+    assert setup.races(mogi_id) == races and setup.posts() == []
+    assert setup.db.stop_mogi(mogi_id).status == "COMPLETED"
+
+
 @pytest.mark.parametrize("error", [discord.Forbidden, RuntimeError])
 def test_a_race_is_saved_even_if_it_cannot_be_posted(setup: Setup, error: type[Exception]) -> None:
     mogi_id = setup.start_mogi()

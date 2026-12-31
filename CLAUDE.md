@@ -101,6 +101,8 @@ same messages, each with its own database.
 - Typed entries that name no track stay silent (it's usually chat) unless `suggest_tracks(..., strong_only=True)`
   finds a close match (`STRONG_MATCH`); slash commands always reply, with looser suggestions (`WEAK_MATCH`).
   If you loosen the cutoffs, keep `tests/test_suggestions.py`'s chat phrases unanswered.
+- Someone typing a race must always learn whether it was saved, or they add it twice or lose it. So answer typed messages with
+  `answer_typed` (reply, then the channel, then their DMs), and only say "type it again" when nothing was saved.
 - For 10 minutes after a mogi ends, typed fixes for its races get a reply with the `/edit_race` to use
   (`finished_mogi_reply`). It stays silent unless the race, track and placement are real, as `EDIT_RACE_PATTERN` matches chat.
 - Let Discord validate slash-command inputs: `gamemode` is typed `Gamemode` (`Literal[12, 24]`, a picker),
