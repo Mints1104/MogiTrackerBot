@@ -3,13 +3,15 @@
 // A name looks the same every race, so players are recognised by a picture of their name. Teammates' names start with the same tag, so
 // teams are found by comparing pictures of the first letter. That works for symbols too, which can't be read. Reading is for
 // showing names, and for tags that mix capitals and small letters.
+import { DISCONNECTED_POINTS, MOST_TOTAL_CHANGE, POINTS, areSwapped, countedAlready, hasMissedInNewRoom, hasMissedRaces, workOutMissed } from "./missed_races.js";
 import { NAME, TEAM_COLOURS } from "./recognise.js";
 
 export const FREE_FOR_ALL = 1;
 // The game has its own teams, with colours, for all sizes but 2v2.
 const PLAYERS = 12, TEAM_SIZES = [2, 3, 4, 6], COLOURED_TEAM_SIZES = [3, 4, 6], TEAM_ROWS_NEEDED = 8;
-// Lounge scores a race as if the room was full: finishers get the usual points, and whoever disconnected gets 1.
-const POINTS = [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1], DISCONNECTED_POINTS = 1;
+// Lounge scores a race as if the room was full: finishers get the usual points, and whoever disconnected gets 1. Someone who was gone
+// before this page first saw the room has theirs under UNSEEN in `races`.
+const UNSEEN = null;
 // How wide the first letter can be, in pixels, and how alike two pictures have to be (0 to 1) to be the same player or the same
 // letter. Different names can score up to 0.76, so the best match always goes first. Teammates' letters are usually over 0.9, and
 // different ones under 0.75.
@@ -24,8 +26,6 @@ const MISREAD_LETTER = 0.85;
 const CLEAR_LEAD = 0.02;
 // When a player is back while whoever took over from them is still in the room, their spot is theirs again.
 const BACK_BONUS = 0.1;
-// The most a total on the screen can be off by and still be the same player's.
-const MOST_TOTAL_CHANGE = 3;
 const { width: WIDTH, height: HEIGHT } = NAME;
 
 export const sum = (values) => values.reduce((total, value) => total + value, 0);
@@ -84,7 +84,10 @@ export class TeamScores {
     this.players = [];
     this.settled = this.coloured = false;
     this.races = [];  // each player's points, by their position in `players`
-    this.expected = 0;  // what all the points should add up to
+    this.racesSeen = 0;
+    // Where races were missed, for `fillGaps`: everyone's totals in the race after them, which is race `at` in `races`.
+    this.gaps = [];
+    this.guessed = false;  // whether some points in the missed races aren't certain
     this.own = null;
     this.places = new Map();  // who finished where in the latest race
     // Newcomers who could have replaced any of `choices`. They were put in `seat`, for the races before `to` (null if they're
@@ -93,9 +96,9 @@ export class TeamScores {
   }
   // Everything so far as plain data, for `restore` to carry on from after the page is reloaded.
   save() {
-    const { teamSize, settled, coloured, expected, own } = this;
+    const { teamSize, settled, coloured, own, racesSeen, gaps, guessed } = this;
     return {
-      teamSize, settled, coloured, expected, own,
+      teamSize, settled, coloured, own, racesSeen, gaps, guessed,
       places: [...this.places],
       races: this.races.map((points) => [...points]),
       swaps: this.swaps.map(({ name, ...swap }) => ({ ...swap, name: packed(name) })),
@@ -114,6 +117,10 @@ export class TeamScores {
   get raceCount() {
     return this.races.length;
   }
+  // Who was in the latest race, or has points from it.
+  get playing() {
+    return this.races.length ? [...this.races.at(-1).keys()].filter((index) => index !== UNSEEN) : [];
+  }
   get couldHaveColours() {
     return this.teamSize === null || COLOURED_TEAM_SIZES.includes(this.teamSize);
   }
@@ -123,7 +130,7 @@ export class TeamScores {
     this.teamSize = teamSize;
     this.settled = false;
     for (const player of this.players) player.tag = null;
-    if (this.races.length) this.settle(this.coloured, [...this.races.at(-1).keys()]);
+    if (this.races.length) this.settle(this.coloured, this.playing);
   }
 
   // Adds a race from a few pictures of its results, each as `readRows` gives it.
@@ -145,34 +152,90 @@ export class TeamScores {
       this.closeSwaps(index);
     }
     this.seatNewcomers(names, there.filter((row) => !found.has(row)), found);
+    const rowsSeen = there.map((row) => {
+      const index = found.get(row);
+      return { index, place: row + 1, total: before[row], shown: this.players[index].shown, last: this.races.at(-1)?.get(index) ?? 0 };
+    });
+    const sameRoom = hasMissedRaces(rowsSeen);
+    if (sameRoom || hasMissedInNewRoom(rowsSeen)) {
+      const unsure = sameRoom && this.splitAfterMissed(rowsSeen, found);
+      const absent = [...this.players.keys()].filter((index) => !rowsSeen.some((row) => row.index === index));
+      this.gaps.push({ at: this.races.length, own: found.get(ownPlace - 1) ?? null, rows: rowsSeen, absent, unsure });
+    }
+    const counted = countedAlready(rowsSeen);
     const points = new Map();
     for (const row of there) {
       const player = this.players[found.get(row)], { colour } = pictures.at(-1)[row];
       points.set(found.get(row), POINTS[row]);
       player.lastRace = this.races.length + 1;
-      player.shown = (before[row] ?? player.shown) + POINTS[row];
+      player.shown = (before[row] === null ? player.shown : before[row] - Math.min(counted, POINTS[row])) + POINTS[row];
       if (colour) add(player.colours, colour);
       if (!player.standIn) await this.readName(player, names[row]);
     }
     this.places = new Map([...found].sort((a, b) => a[0] - b[0]).map(([row, index]) => [row + 1, index]));
     const gone = this.disconnected(points);
-    this.expected += sum([...points.values()]) + DISCONNECTED_POINTS * (PLAYERS - points.size);
     for (const index of gone) points.set(index, DISCONNECTED_POINTS);
+    if (points.size < PLAYERS) points.set(UNSEEN, DISCONNECTED_POINTS * (PLAYERS - points.size));
     this.races.push(points);
+    this.racesSeen++;
+    this.placeUnseen();
     this.own = found.get(ownPlace - 1) ?? null;
     this.coloured = pictures.at(-1).filter((row) => row.colour).length >= TEAM_ROWS_NEEDED;
-    this.settle(this.coloured, [...points.keys()]);
+    this.settle(this.coloured, this.playing);
   }
 
   // Takes a race out again, because it was deleted.
   removeRace(at) {
-    const [points] = this.races.splice(at, 1);
+    this.races.splice(at, 1);
     if (!this.races.length) return this.reset();
-    this.expected -= sum([...points.values()]) + DISCONNECTED_POINTS * (PLAYERS - points.size);
+    for (const gap of this.gaps) if (gap.at > at) gap.at--;
     for (const player of this.players) if (player.lastRace > at) player.lastRace--;
     const moved = (race) => (race > at ? race - 1 : race);
     this.swaps = this.swaps.map((swap) => Object.assign(swap, { from: moved(swap.from), to: swap.to === null ? null : moved(swap.to) }))
       .filter(({ from, to }) => (to ?? this.races.length) > from);
+  }
+
+  // Adds the races this page missed, if it's clear what everyone got. `missed` has an { id, placement } for each, in order. Returns
+  // where they went in `races`, as { at, ids }, last first. That's nowhere if it isn't clear.
+  fillGaps(missed) {
+    const fill = (number, left) => {
+      if (number === this.gaps.length) return left.length ? null : [];
+      for (let count = 1; count <= left.length; count++) {
+        const found = workOutMissed(this.gaps[number], left.slice(0, count).map(({ placement }) => placement));
+        const rest = found && fill(number + 1, left.slice(count));
+        if (rest) return [...rest, { ...found, at: this.gaps[number].at, ids: left.slice(0, count).map(({ id }) => id) }];
+      }
+      return null;
+    };
+    const filled = missed.length ? fill(0, missed) ?? [] : [];
+    for (const { at, ids, points, guessed } of filled) {
+      // Only what they add up to is known, so each race gets an even share.
+      const races = ids.map((_, n) => {
+        const race = new Map();
+        for (const [index, gain] of points) add(race, index, Math.floor((gain + n) / ids.length));
+        return race;
+      });
+      this.races.splice(at, 0, ...races);
+      for (const player of this.players) if (player.lastRace > at) player.lastRace += ids.length;
+      for (const swap of this.swaps) {
+        if (swap.from >= at) swap.from += ids.length;
+        if (swap.to !== null && swap.to > at) swap.to += ids.length;
+      }
+      if (guessed) this.guessed = true;
+    }
+    if (filled.length) this.gaps = [];
+    this.placeUnseen();
+    return filled.map(({ at, ids }) => ({ at, ids }));
+  }
+  // Once all 12 players are known, the points of anyone who hadn't been seen are theirs.
+  placeUnseen() {
+    if (this.players.length < PLAYERS) return;
+    for (const race of this.races) {
+      if (!race.has(UNSEEN)) continue;
+      const late = [...this.players.keys()].filter((index) => !race.has(index)), points = race.get(UNSEEN);
+      race.delete(UNSEEN);
+      late.forEach((index, n) => race.set(index, Math.floor((points + n) / late.length)));
+    }
   }
 
   // Puts everyone new in the room. Once all 12 players are known, they take over from someone who's missing: a CPU or a
@@ -248,8 +311,7 @@ export class TeamScores {
 
   // Who is missing from a race. Once someone has been replaced the room is full again, so they don't count.
   disconnected(finished) {
-    if (!this.races.length) return [];
-    return [...this.races.at(-1).keys()]
+    return this.playing
       .filter((index) => !finished.has(index))
       .sort((a, b) => this.players[b].lastRace - this.players[a].lastRace)
       .slice(0, PLAYERS - finished.size);
@@ -258,7 +320,7 @@ export class TeamScores {
   // Puts the player in a team, and works out the rest again if they weren't clear.
   movePlayer(index, tag) {
     this.players[index].tag = tag;
-    if (!this.settled && this.races.length) this.settle(false, [...this.races.at(-1).keys()]);
+    if (!this.settled && this.races.length) this.settle(false, this.playing);
   }
   renameTeam(from, to) {
     for (const player of this.players) if (player.tag === from) player.tag = to;
@@ -268,13 +330,25 @@ export class TeamScores {
   teams() {
     if (!this.settled) return null;
     const totals = new Map();
+    let unseen = 0;
     for (const race of this.races) {
       for (const [index, points] of race) {
+        if (index === UNSEEN) {
+          unseen += points;
+          continue;
+        }
         if (this.players[index].tag === null) return null;
         add(totals, this.players[index].tag, points);
       }
     }
-    if (this.own === null || sum([...totals.values()]) !== this.expected) return null;
+    if (this.own === null) return null;
+    if (unseen) {
+      // Whoever this page never saw is in the team that's a player short. With two of them, the teams could be wrong: if they're
+      // teammates, another pair was split up to make enough teams.
+      const size = PLAYERS / totals.size, short = [...totals.keys()].filter((tag) => this.players.filter((player) => player.tag === tag).length < size);
+      if (this.players.length < PLAYERS - 1 || short.length !== 1) return null;
+      add(totals, short[0], unseen);
+    }
     const own = this.players[this.own].tag;
     return [...totals].sort((a, b) => b[1] - a[1]).map(([tag, points]) => ({ tag, points, own: tag === own }));
   }
@@ -282,7 +356,7 @@ export class TeamScores {
   // Each player's { index, points, own }, most points first and the player before anyone tied with them, for a free for all.
   playerScores() {
     const totals = new Map();
-    for (const race of this.races) for (const [index, points] of race) add(totals, index, points);
+    for (const race of this.races) for (const [index, points] of race) if (index !== UNSEEN) add(totals, index, points);
     return this.ranked([...totals]);
   }
   ranked(totals) {
@@ -331,6 +405,20 @@ export class TeamScores {
       for (const row of lost) found.set(row, same.find((index) => !seats.includes(index)));
     }
   }
+  // The same after a missed race, where their totals have gone up. Changes `rows` and `found`, and returns whether any are unsure.
+  splitAfterMissed(rows, found) {
+    const name = ({ index }) => this.players[index].standIn ?? this.players[index].picture;
+    let unsure = false;
+    rows.forEach((one, i) => rows.slice(0, i).forEach((other, j) => {
+      if (alike(name(one), name(other)) < SAME_NAME) return;
+      const swapped = areSwapped(rows, i, j);
+      if (!swapped) unsure = true;
+      if (swapped <= 0) return;
+      [one.index, other.index, one.shown, other.shown] = [other.index, one.index, other.shown, one.shown];
+      for (const { place, index } of [one, other]) found.set(place - 1, index);
+    }));
+    return unsure;
+  }
   // Each row's total from before the race. The game adds the race's points soon after, so it takes the lowest one seen, and
   // takes the points off again if they were already on.
   totalsBefore(pictures, found) {
@@ -339,8 +427,10 @@ export class TeamScores {
       return seen.length ? Math.min(...seen) : null;
     });
     const added = lowest.map((total, row) => (total === null ? null : total - POINTS[row]));
-    const fits = (totals) => [...found].filter(([row, index]) => totals[row] !== null && Math.abs(totals[row] - this.players[index].shown) <= MOST_TOTAL_CHANGE).length;
-    return fits(added) > fits(lowest) ? added : lowest;
+    const isClose = (less) => less >= 0 && less <= MOST_TOTAL_CHANGE;  // the game takes points off, but never adds any
+    const fits = (totals) => [...found].filter(([row, index]) => totals[row] !== null && isClose(this.players[index].shown - totals[row])).length;
+    // After a missed race hardly any fit, so a few that happen to don't count.
+    return fits(added) > fits(lowest) && fits(added) * 3 >= found.size * 2 ? added : lowest;
   }
 
   // Reads a player's name, in their first few races only. The reads are compared to find their tag.
@@ -368,7 +458,7 @@ export class TeamScores {
     const players = playing.map((index) => this.players[index]);
     // Scenery can look like team colours, but in most races only if they really are.
     const seen = sum(players.map((player) => sum([...player.colours.values()])));
-    const byColour = coloured && this.couldHaveColours && seen * 2 > players.length * this.races.length;
+    const byColour = coloured && this.couldHaveColours && seen * 2 > players.length * this.racesSeen;
     const teams = byColour ? teamsByColour(players, this.teamSize === null ? COLOURED_TEAM_SIZES : [this.teamSize]) : teamsByTag(players, this.teamSize === null ? TEAM_SIZES : [this.teamSize]);
     if (!teams) return;
     for (const [tag, members] of teams) for (const player of members) player.tag = tag;

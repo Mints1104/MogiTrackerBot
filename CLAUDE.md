@@ -32,7 +32,7 @@ race-by-race placements entered as chat messages, plus stats and charts via slas
   `dashboard_page.py` holds its HTML/JS, and `overlay_tab.py` the Overlay tab's. On only when `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` are set.
 - `mogi_tracker/auto_races.py` — checks what the Auto mode page sends. The bot saves and posts its races (`MogiTrackerBot.add_auto_race`).
 - `mogi_tracker/auto_js/` — the dashboard's Auto mode page (`/dashboard#auto`): reads OBS's virtual camera in Chrome, Edge
-  or Firefox (which needs a hidden video, see `sendPicture`). `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p),
+  or Firefox (which needs a hidden video, see `sendPicture`). `worker.js` looks at the pictures, `race_reader.js` turns them into races, `team_scores.js` and `room_scores.js` work out team scores (12p and 24p), `missed_races.js` fills in 12p races the page missed,
   `report.js` and `lounge_table.js` are "Report a problem" and the Lounge table, `screenshots.js` keeps each race's screenshots,
   `camera.js` opens OBS's camera, and `auto.js` draws the page and sends everything.
 - `mogi_tracker/errors.py` — `save_error`, which keeps errors in `error_log` for the admin page.
@@ -217,6 +217,10 @@ same messages, each with its own database.
   scenery can look like them (Bowser's Castle gave a free for all teams).
 - In 12p, once all 12 players are known, a new name takes over the spot (and points) of whoever is missing: a CPU, a substitute
   or a rename (`seatNewcomers`). If two could have been replaced, the page asks (`openSwaps`).
+- 12p races the page missed (auto mode started late, or OBS closed) are worked out from the totals in the next results it sees
+  (`missed_races.js`), once the mogi has them: `fillMissed` in `auto.js` calls `fillGaps`. The place the user typed has to fit, or the
+  scores stay hidden. It can't be done if the room was remade after them, before the page saw another race. After a disconnect the game gives fewer points than Lounge,
+  so it goes by the order of the gains. 24p catches up from the map by itself.
 - Players with the same name in 12p are told apart by their totals on the results (`splitSameNames`). Someone who
   comes back starts from 0 on the screen, so they're whoever is left over. If that isn't clear, it goes by the names.
 - 24p team scores (`room_scores.js`) come from all 24 totals on the map before each race and on the final screen, read by

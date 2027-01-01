@@ -210,6 +210,12 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     if (!lookedForSaved) restoreTeams();
     findRemoved();
     if (!changed) return;
+    // A missed race can be typed after the next one has been seen.
+    sending = sending.then(() => {
+      if (!fillMissed()) return;
+      saveTeams();
+      return shareTeams();
+    }).catch((error) => console.error(error));
     draw("main");
     draw("status");
     if (mogi && !(added || document.activeElement?.closest("#auto-teams"))) draw("teams");
@@ -306,10 +312,24 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
       await scores.addRace(pictures, place);
       raceKeys = [...raceKeys, race.id].slice(-scores.raceCount);
       addedAt = Date.now();
+      fillMissed();
       saveTeams();
       await shareTeams();
     }).catch((error) => console.error(error));
     return sending;
+  }
+  // Adds the 12p races this page didn't see, once the mogi has them. Returns whether it did.
+  function fillMissed() {
+    if (scores !== smallScores || mogi?.id !== scoresMogi || !scores.gaps.length) return false;
+    const seen = new Set(raceKeys.map((key) => saved[key])), missed = mogi.races.filter((race) => !seen.has(race.id));
+    // Otherwise one that was seen isn't in the mogi yet, so it's not clear which is which.
+    if (missed.length !== missingRaces()) return false;
+    const filled = scores.fillGaps(missed);
+    for (const { at, ids } of filled) {
+      raceKeys.splice(at, 0, ...ids);
+      for (const id of ids) saved[id] = id;
+    }
+    return filled.length > 0;
   }
   // What everyone got in a 24p race.
   function onRaceList(rows) {
@@ -373,6 +393,8 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
   // Races in the mogi whose results this page didn't see. The teams' points would be short, so the overlay hides them.
   // In 24p, a race's points can have to wait for the next map.
   const missingRaces = () => Math.max(0, mogi.races.length - scores.raceCount - (scores === roomScores ? 1 : 0));
+  // In 12p, missed races can be worked out once the mogi has them, but only if the user's place in them fits.
+  const missingHint = () => (scores === smallScores && scores.gaps.length ? " Check the places of any races you added yourself." : "");
   // Sends the teams' tags and points to the overlay. The players' names stay here.
   async function shareTeams() {
     draw("teams");
@@ -769,17 +791,17 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
     const players = scores.playerScores(), own = players.find((player) => player.own), missing = missingRaces();
     const rows = players.map(({ index, points, own: isOwn }) => `<tr class="${isOwn ? "you" : ""}"><td class="num gap">${ordinal(1 + players.filter((other) => other.points > points).length)}</td>
       <td><img class="player" src="${nameUrl(scores.players[index].picture)}" alt="Player's name"></td><td class="num"><b>${points}</b></td><td class="gap">${isOwn ? "You" : own ? gapText(points - own.points) : ""}</td></tr>`).join("");
-    return `<table><tbody>${rows}</tbody></table>${missing ? `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short.</p>` : ""}<p class="status">${raceNote()}</p>${doubtsHtml()}`;
+    return `<table><tbody>${rows}</tbody></table>${missing ? `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short.${missingHint()}</p>` : ""}<p class="status">${raceNote()}</p>${doubtsHtml()}`;
   }
+  const guessHtml = () => (scores.guessed ? `<p class="status">Some points are a guess, because this page missed a race.</p>` : "");
   // For 12p, when two players were replaced at once.
   const swapsHtml = () => scores.openSwaps().map((swap, number) => `<p class="status"><img class="player" src="${nameUrl(swap.name)}" alt="A new player"> joined in race ${swap.from + 1}. Who did they replace? ${swap.choices.map((seat) => (
     `<button class="small" data-auto-do="swap" data-swap="${number}" data-seat="${seat}" aria-pressed="${seat === swap.seat}"><img class="player" src="${nameUrl(scores.players[seat].picture)}" alt="This player">${seat === swap.seat ? " ✓" : ""}</button>`
   )).join(" ")}</p>`).join("");
   // For 24p, where some points can't be read.
   function doubtsHtml() {
-    if (scores !== roomScores) return swapsHtml();
-    const guess = scores.guessed ? `<p class="status">Some points are a guess, because this page missed a race that someone left.</p>` : "";
-    return guess + scores.openDoubts().map((doubt, number) => `<p class="status">Some points are missing from race ${doubt.race}, so check who got what: ${doubt.seats.map((seat, at) => (
+    if (scores !== roomScores) return guessHtml() + swapsHtml();
+    return guessHtml() + scores.openDoubts().map((doubt, number) => `<p class="status">Some points are missing from race ${doubt.race}, so check who got what: ${doubt.seats.map((seat, at) => (
       `<label><img class="player" src="${nameUrl(scores.players[seat].picture)}" alt=""> <select data-doubt="${number}" data-at="${at}" aria-label="Points">${[...new Set(doubt.values)].map((value) => `<option value="${value}"${value === doubt.values[at] ? " selected" : ""}>+${value}</option>`).join("")}</select></label>`
     )).join(" ")}</p>`).join("");
   }
@@ -803,7 +825,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
           return `<tr class="${team.own ? "own" : ""}"><td class="num gap">${ordinal(place)}</td><td><input data-team="${esc(team.tag)}" value="${esc(team.tag)}" maxlength="${MAX_TAG}" aria-label="Team tag" autocomplete="off"></td><td class="num"><b>${team.points}</b></td><td class="gap">${team.own ? "You" : gapText(gap)}</td></tr>`;
         }).join("")}</tbody></table>`;
         const missing = missingRaces();
-        if (missing) body += `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short and your overlay hides them.</p>`;
+        if (missing) body += `<p class="bad">This page didn't see ${missing} of this mogi's races, so these points are short and your overlay hides them.${missingHint()}</p>`;
         body += (scores === roomScores ? `<p class="status">${raceNote()}</p>` : "") + doubtsHtml();
       } else body = `<p class="bad">Someone isn't in a team yet, so the scores are hidden. Pick their team below.</p>`;
     }

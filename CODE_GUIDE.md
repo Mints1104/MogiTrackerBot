@@ -72,7 +72,7 @@ The hardest part of the code, so leave it for last. It all happens in the browse
 `screenshots.js` keeps a screenshot of each race's results in the player's own browser, and shows them on this page and the Mogis page.
 
 Scores for everyone else come from the same pictures: `team_scores.js` for 12 players, and `room_scores.js` and
-`standings.js` for 24.
+`standings.js` for 24. `missed_races.js` works out 12-player races the page missed.
 
 ## Where to look
 
