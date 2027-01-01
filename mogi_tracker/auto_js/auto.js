@@ -453,7 +453,7 @@ export function createAutoMode({ api, esc, ordinal, courseIcon, options, isOpen,
         else if (data.type === "next") sendPicture(made);
         else if (data.type === "ended") setPhase("lost");
         else if (data.type === "photo") {
-          report.onPhoto(data.kind, data.picture);
+          report.onPhoto(data.kind, data.picture, data.places);
           saveShots(lastRace);
         }
         else if (data.type === "finished") report.onFinish();

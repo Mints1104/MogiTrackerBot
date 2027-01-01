@@ -1,7 +1,7 @@
 // Reads players' names with PaddleOCR (Apache 2.0), which knows English, Japanese and Chinese. It takes about a second
 // for 12 names, so it runs in this worker to keep the page smooth. The names never leave the PC.
 import { NAME } from "./recognise.js";
-import { alike, firstLetter } from "./team_scores.js";
+import { alike, firstLetter, isJoined } from "./team_scores.js";
 
 // Everything it downloads (28 MB), with the hash of each file. The model is kept, so that's only once per browser.
 const RUNTIME = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/";
@@ -134,10 +134,13 @@ const shape = new Float32Array(Q_SHAPE[0].length * NAME.height);
 Q_SHAPE.forEach((row, y) => [...row].forEach((ink, x) => { shape[y * row.length + x] = parseInt(ink, 16) / 15; }));
 const startsWithQ = (name) => alike(shape, firstLetter(name), Q_SHAPE[0].length) >= LOOKS_LIKE_Q;
 
+// A blurred Z can be read as こ, so that's told by its shape too. A repeated name has more than one.
+const withZ = (name, text) => (/^こ/.test(text) && isJoined(firstLetter(name)) ? text.replace(/^こ+/, (read) => "Z".repeat(read.length)) : text);
+
 loaded.then(() => postMessage({ ready: true }), (error) => postMessage({ failed: String(error) }));
 onmessage = async ({ data: { id, name, repeat } }) => {
   try {
-    const text = await read(name, repeat);
+    const text = withZ(name, await read(name, repeat));
     postMessage({ id, text: startsWithQ(name) ? "Q" + [...text].slice(1).join("") : text });
   } catch (error) {
     postMessage({ id, error: String(error) });

@@ -171,6 +171,20 @@ def test_a_small_l_is_an_i_unless_a_teammate_has_a_capital_l(size: int, small_ls
     assert set(totals(teams)) == {tag, *letters[1:]}
 
 
+def test_a_z_is_told_from_a_japanese_ko_by_its_strokes() -> None:
+    """A blurred Z was read as こ in a real 2v2. The marks of a ご fill the gap between its strokes, but don't join them."""
+    script = """
+const { firstLetter, isJoined } = await import(process.argv[1] + "team_scores.js"), { NAME } = await import(process.argv[1] + "recognise.js");
+const drawn = (...boxes) => {
+  const picture = new Float32Array(NAME.width * NAME.height);
+  for (const [left, right, top, bottom] of boxes) for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) picture[y * NAME.width + x] = 1;
+  return isJoined(firstLetter(picture));
+};
+const top = [3, 17, 6, 10], bottom = [3, 17, 19, 23], diagonal = Array.from({ length: 9 }, (_, i) => [12 - i, 16 - i, 10 + i, 11 + i]);
+console.log(JSON.stringify([drawn(top, bottom, ...diagonal), drawn(top, bottom), drawn(top, bottom, [14, 17, 10, 14], [3, 7, 13, 19]), drawn()]));"""
+    assert run_node(script) == [True, False, False, False]
+
+
 @pytest.mark.parametrize("gone", [1, 2])
 def test_a_whole_mogi_adds_up_to_984_even_when_players_disconnect(gone: int) -> None:
     """With two gone at once it's a point less for each race they miss: both still get 1."""

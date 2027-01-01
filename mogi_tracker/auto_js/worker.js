@@ -58,9 +58,24 @@ function lookAtFinalStandings(data) {
 // result can be read. The pictures from around then are kept until a moment after it is.
 const LIST_PICTURES = 16, LIST_PICTURES_AFTER = 4;
 let raceLists = [], listShots = [], listEnds = 0;
-function lookAtRaceList(data) {
+// The player's row stays at the bottom while the others scroll, so in 13th or lower their result can be read before the list gets
+// to 1st. Then this is how many more pictures can replace the race's one, once they show 1st.
+const TOP_PICTURES = 12;
+let topPictures = 0;
+function lookAtRaceList(data, seen) {
+  if (!racing && !listEnds && !topPictures) return;
+  const rows = readRaceList(data);
+  // The player's row can be where another place would be, so it doesn't count as that one.
+  const isExtra = ({ middle }) => seen === EXTRA_ROW && middle > EXTRA_ROW_NUMBER.top;
+  const places = rows.flatMap((row) => (row.place === null || isExtra(row) ? [] : [row.place]));
+  if (topPictures) {
+    topPictures--;
+    if (places.includes(1)) {
+      topPictures = 0;
+      postPhoto("result");
+    }
+  }
   if (!racing && !listEnds) return;
-  const rows = readRaceList(data), places = rows.flatMap(({ place }) => (place === null ? [] : [place]));
   raceLists = [...raceLists, rows].slice(-LIST_PICTURES);
   listShots = [...listShots, { places, picture: places.length ? takePhoto() : null }].slice(-LIST_PICTURES);
   if (listEnds && !--listEnds) {
@@ -109,8 +124,8 @@ function look(frame, now) {
     mapLists = [];
     lookAtFinalStandings(data);
   }
-  lookAtRaceList(data);
   const seen = findPlace(data, teamColours);
+  lookAtRaceList(data, seen);
   if (results) {
     // The list changes to overall standings soon after, usually with the player in another place.
     if (seen === results.place) results.pictures.push(readResults(data));
@@ -132,8 +147,10 @@ function look(frame, now) {
     racing = false;
     listEnds = LIST_PICTURES_AFTER;
     postMessage({ type: "finished" });
-    postPhoto("result");
+    const { places } = listShots.at(-1);
+    postPhoto("result", places);
     if (seen === EXTRA_ROW) {
+      if (!places.includes(1)) topPictures = TOP_PICTURES;
       extraRows = EXTRA_ROW_PICTURES;
       postExtraRow();
     } else {
@@ -143,10 +160,10 @@ function look(frame, now) {
   }
 }
 // A picture for the race's screenshots and "Report a problem": "map", "result", "final" (the final scoreboard), or "list" for the
-// ones from the scrolling results.
+// ones from the scrolling results. `places` are the ones it shows, if they could be read.
 const takePhoto = () => canvas.convertToBlob({ type: "image/jpeg", quality: 0.7 }).catch(() => null);
-function postPhoto(kind) {
-  takePhoto().then((picture) => { if (picture) postMessage({ type: "photo", kind, picture }); });
+function postPhoto(kind, places = []) {
+  takePhoto().then((picture) => { if (picture) postMessage({ type: "photo", kind, picture, places }); });
 }
 function postExtraRow() {
   const { left, top, width, height } = EXTRA_ROW_NUMBER;
@@ -193,7 +210,7 @@ onmessage = async ({ data: { readable, frame, askForPictures, newMap, ago = 0, f
     extraRows = 0;
     raceLists = [];
     listShots = [];
-    listEnds = 0;
+    listEnds = topPictures = 0;
     finalLists = [];
     finalSent = false;
     return;

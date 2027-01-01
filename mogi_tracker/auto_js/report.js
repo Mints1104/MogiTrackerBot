@@ -13,14 +13,15 @@ async function asBase64(blob) {
 
 // `mogi` gives the mogi on the page, or null, and `facts` anything else worth knowing. `draw` draws this part again.
 export function createReport({ api, esc, ordinal, mogi, facts, draw }) {
-  // The pictures of the latest race, { map, result, list, final }, and what was read for each race in the mogi, by its number.
+  // The pictures of the latest race, { map, result, places, list, final }, and what was read for each race in the mogi, by its number.
   let photos = {}, finished = false, reads = new Map(), readsMogi = null;
   // What's being written: { problem, race, note, sending, failed }. `race` is a number, or "" for the latest race.
   let form = null, sent = false;
 
-  function onPhoto(kind, picture) {
+  function onPhoto(kind, picture, places) {
     if (kind === "map") [photos, finished] = [{}, false];
     photos[kind] = picture;
+    if (kind === "result") photos.places = places;
   }
   // The result is on screen. Its picture follows.
   function onFinish() {

@@ -68,3 +68,20 @@ console.log(JSON.stringify([
     assert [shot["caption"] for shot in big] == ["1st to 13th", "13th to 24th", "Final scoreboard"]
     assert [shot["caption"] for shot in last] == ["1st to 12th, and 23rd"]
     assert unseen == []
+
+
+@pytest.mark.parametrize("places, place, caption", [
+    (list(range(4, 16)), 21, "4th to 15th, and 21st"),  # a real one was called "1st to 12th"
+    (list(range(4, 16)), 15, "4th to 15th"),
+    (list(range(1, 13)), 21, "1st to 12th, and 21st"),
+    ([], 21, "1st to 12th, and 21st"),
+])
+def test_a_picture_says_which_places_it_shows(places: list[int], place: int, caption: str) -> None:
+    """If the list was still scrolling, it doesn't start at 1st."""
+    script = ORDINAL + """
+const { shotsFrom } = await import(process.argv[1] + "screenshots.js");
+let text = ""; for await (const part of process.stdin) text += part;
+const { places, place } = JSON.parse(text);
+console.log(JSON.stringify(shotsFrom({ result: "result", places }, { gamemode: 24, place, ordinal })));
+"""
+    assert run_node(script, json.dumps({"places": places, "place": place}).encode()) == [{"caption": caption, "picture": "result"}]

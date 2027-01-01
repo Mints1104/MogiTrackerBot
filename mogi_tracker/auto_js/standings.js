@@ -172,7 +172,7 @@ export function readResults(data) {
 // in 12 recorded mogis, real results had at least 9 that could be read and everything else had none.
 export const hasTotals = (rows) => rows.filter(({ before }) => before !== null).length >= TOTALS_NEEDED;
 
-// The rows of a race's results that are in this picture, wherever they've scrolled to: each one's { name, before, gain }. Empty
+// The rows of a race's results that are in this picture, wherever they've scrolled to: each one's { name, before, gain, place, middle }. Empty
 // if there aren't any. Rows that can't be read are left out.
 //
 // "+8" is small and can be hard to read, but the rows are in the order everyone finished. So the ones that can be read show which
@@ -203,7 +203,7 @@ export function readRaceList(data) {
   return read.flatMap(({ middle }, i) => {
     const before = gains[i] === null ? null : readTotal(data, ...RACE.totals, middle - 13, middle + 14);
     const place = tops.length === 1 ? tops[0] + read[i].row + 1 : null;
-    return before === null ? [] : [{ name: readName(data, RACE.names, middle, 1).name, before, gain: gains[i], place }];
+    return before === null ? [] : [{ name: readName(data, RACE.names, middle, 1).name, before, gain: gains[i], place, middle }];
   });
 }
 

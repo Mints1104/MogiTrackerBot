@@ -51,12 +51,15 @@ export async function removeMogiShots(mogi) {
   for (const race of (await shotsOf(mogi)).keys()) await removeShots(race);
 }
 
-// What to keep from the pictures the worker took of a race: { result, list, final }. In 24p, `list` has the players who don't fit on
-// the results, and `final` is the scoreboard after race 12.
-export function shotsFrom({ result, list = [], final }, { gamemode, place, ordinal }) {
+// What to keep from the pictures the worker took of a race: { result, places, list, final }. `places` are the ones on
+// `result`, if they could be read. In 24p, `list` has the players who don't fit on it, and `final` is the scoreboard after race 12.
+export function shotsFrom({ result, places = [], list = [], final }, { gamemode, place, ordinal }) {
   if (!result) return [];
   if (gamemode !== 24) return [{ caption: "", picture: result }];
-  const shots = [{ caption: place > 12 ? `1st to 12th, and ${ordinal(place)}` : "1st to 13th", picture: result }];
+  // It usually starts at 1st, unless the list was still scrolling. Then the player's row is at the bottom.
+  const first = Math.min(...places), scrolling = places.length > 0 && first > 1;
+  const [from, to] = scrolling ? [first, Math.max(...places)] : [1, place > 12 ? 12 : 13];
+  const shots = [{ caption: `${ordinal(from)} to ${ordinal(to)}${place > to ? `, and ${ordinal(place)}` : ""}`, picture: result }];
   for (const { places: [first, last], picture } of list) shots.push({ caption: `${ordinal(first)} to ${ordinal(last)}`, picture });
   if (final) shots.push({ caption: "Final scoreboard", picture: final });
   return shots;

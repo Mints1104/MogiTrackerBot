@@ -542,6 +542,24 @@ export function hasFoot(letter) {
   return third > 0 && Math.max(...widths.slice(-third)) >= mean(widths.slice(third, -third)) * 1.8;
 }
 
+// Whether a letter's ink joins its top to its bottom, like in a Z. こ and ご have separate strokes.
+export function isJoined(letter) {
+  const inked = (at) => letter[at] > 0.5, size = LETTER_WIDTH * COMPARED_HEIGHT;
+  let top = 0, bottom = size - 1;
+  while (top < size && !inked(top)) top++;
+  while (bottom > top && !inked(bottom)) bottom--;
+  const lastRow = Math.floor(bottom / LETTER_WIDTH), seen = new Set([top]);
+  for (const at of seen) {  // it also goes through the ones added on the way
+    const x = at % LETTER_WIDTH, y = Math.floor(at / LETTER_WIDTH);
+    if (inked(at) && y === lastRow) return true;
+    for (const [toX, toY] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+      const to = toY * LETTER_WIDTH + toX;
+      if (toX >= 0 && toX < LETTER_WIDTH && toY >= 0 && toY <= lastRow && inked(to)) seen.add(to);
+    }
+  }
+  return false;
+}
+
 // Names each team after its tag, if most of its players' read the same and no other team has it.
 function nameTeams(teams, fallbacks) {
   const named = new Map();
